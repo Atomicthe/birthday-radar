@@ -47,7 +47,7 @@ export default async function AdminPage() {
   return (
     <div className="space-y-5 text-sm">
       <h1 className="text-xl font-bold">後台狀態</h1>
-      <p className="text-xs text-mute">資料庫：{storeKind() === "redis" ? "Upstash Redis" : "本機檔案 .data/"}・每日流程由 Vercel Cron 於台灣時間 03:00 啟動</p>
+      <p className="text-xs text-mute">資料庫：{storeKind() === "postgres" ? "Neon Postgres" : "本機檔案 .data/"}・每日流程由 Vercel Cron 於台灣時間 03:00 啟動</p>
       {error && <p className="rounded-xl bg-red-100 p-3 text-red-800">⚠️ 資料庫讀取失敗：{error}</p>}
 
       <div className="grid gap-3 sm:grid-cols-4">

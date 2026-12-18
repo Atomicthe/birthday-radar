@@ -107,11 +107,19 @@ async function collectSignals(): Promise<Signal[]> {
 export async function runDaily({ force = false }: { force?: boolean } = {}): Promise<RunLog> {
   const started = Date.now();
   const log: RunLog = { at: new Date().toISOString(), ms: 0, discovered: 0, read: 0, offersFound: 0, changes: 0, queueLeft: 0, aiCalls: 0, feeds: [], errors: [], notes: [] };
-  if (!(await tryLock("daily", 600))) {
+  let locked = false;
+  try {
+    locked = await tryLock("daily", 600);
+  } catch (e) {
+    // 資料庫連不上：照樣往下走到 finally，讓監控寄出警報
+    log.errors.push(`流程中斷：資料庫連不上（${(e as Error).message.slice(0, 120)}）`);
+  }
+  if (!locked && !log.errors.length) {
     log.notes.push("另一個流程正在跑，這次跳過");
     return log;
   }
   try {
+    if (!locked) throw new Error("資料庫連不上，今天不執行");
     const [offersRaw, queueRaw, seenRaw, meta] = await Promise.all([
       readJson<Offer[]>(K.offers),
       readJson<QueueItem[]>(K.queue),
@@ -218,14 +226,16 @@ export async function runDaily({ force = false }: { force?: boolean } = {}): Pro
     log.errors.push(`流程中斷：${(e as Error).message}`);
   } finally {
     log.ms = Date.now() - started;
+    let runs: RunLog[] = [];
     try {
-      const runs = (await readJson<RunLog[]>(K.runs)) ?? [];
+      runs = (await readJson<RunLog[]>(K.runs)) ?? [];
       await writeJson(K.runs, [log, ...runs].slice(0, 60));
-      await sendAlert(log, runs);
     } catch (e) {
       console.error("[run] 寫入執行紀錄失敗", e);
     }
-    await unlock("daily").catch(() => {});
+    // 警報不依賴資料庫：資料庫掛了更要寄
+    await sendAlert(log, runs).catch((e) => console.error("[run] 警報寄送失敗", e));
+    if (locked) await unlock("daily").catch(() => {});
   }
   return log;
 }

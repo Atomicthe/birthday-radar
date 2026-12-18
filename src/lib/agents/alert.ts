@@ -20,7 +20,8 @@ function problem(log: RunLog, prev: RunLog[]): string | null {
 
 export async function sendAlert(log: RunLog, prev: RunLog[]) {
   const issue = problem(log, prev);
-  const state = (await readJson<AlertState>("alert")) ?? {};
+  // 資料庫連不上時讀不到上次寄信時間，就直接寄（排程一天只跑一次，不會洗信箱）
+  const state: AlertState = (await readJson<AlertState>("alert").catch(() => null)) ?? {};
   const key = process.env.BREVO_API_KEY;
   const to = process.env.ALERT_EMAIL;
   const from = process.env.BREVO_SENDER_EMAIL;
@@ -42,5 +43,5 @@ export async function sendAlert(log: RunLog, prev: RunLog[]) {
     await send("✅ 壽星雷達已恢復正常", `每日流程恢復正常。\n時間：${log.at}`);
     state.failing = false;
   }
-  await writeJson("alert", state);
+  await writeJson("alert", state).catch(() => {});
 }
