@@ -1,6 +1,6 @@
 import "server-only";
 import { unstable_cache } from "next/cache";
-import type { Offer } from "./offers";
+import { trustOf, type Branch, type Offer } from "./offers";
 import { SEED_OFFERS } from "./seed";
 import { readJson, StorageError } from "./store";
 
@@ -35,5 +35,17 @@ export async function getOffer(slug: string) {
 
 /** 列表排序：可信度高、最近有人提到的在前 */
 export function sortOffers(list: Offer[]) {
-  return [...list].sort((a, b) => Number(Boolean(b.verifiedAt)) - Number(Boolean(a.verifiedAt)) || b.sources.length - a.sources.length || b.lastSeen.localeCompare(a.lastSeen));
+  const stale = (o: Offer) => Number(trustOf(o) === "stale");
+  return [...list].sort((a, b) => stale(a) - stale(b) || Number(Boolean(b.verifiedAt)) - Number(Boolean(a.verifiedAt)) || b.sources.length - a.sources.length || b.lastSeen.localeCompare(a.lastSeen));
 }
+
+/** 分店（品牌 → 分店清單）；沒有資料就是空的 */
+async function loadBranches(): Promise<Record<string, Branch[]>> {
+  try {
+    return (await readJson<Record<string, Branch[]>>("branches")) ?? {};
+  } catch (e) {
+    if (e instanceof StorageError && process.env.NEXT_PHASE === "phase-production-build") return {};
+    throw e;
+  }
+}
+export const getBranches = unstable_cache(loadBranches, ["branches-v1"], { revalidate: 21600, tags: [OFFERS_TAG] });

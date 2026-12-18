@@ -56,7 +56,7 @@ export default async function MonthPage({ params }: { params: Promise<{ m: strin
         <h2 className="font-semibold">⏰ {m} 月壽星，{prev} 月就要先做的事</h2>
         <ol className="space-y-2 text-sm">
           {todo.map((g) => (
-            <li key={g.day + g.what} className="rounded-xl bg-white/80 p-3">
+            <li key={g.day + g.what} className="rounded-xl bg-card p-3">
               <span className="font-bold">{prev}/{g.day} 前</span>・{g.what}
               <div className="text-xs text-mute">{g.offers.map((o) => o.brand).join("、")}</div>
             </li>

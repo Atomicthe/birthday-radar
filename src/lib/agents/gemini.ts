@@ -10,26 +10,32 @@ import { readJson, writeJson } from "../store";
 const LITE = ["gemini-flash-lite-latest", "gemini-3.1-flash-lite"];
 const FLASH = ["gemini-3.6-flash", "gemini-3-flash-preview"];
 
-const taipeiDay = () => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+/** Google 免費額度在美西午夜（台灣 15:00／16:00）重置，用量也照美西日期算 */
+const quotaDay = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(new Date());
+/** 每分鐘上限：Flash Lite 15 次、Flash 5 次 → 同一個模型兩次呼叫之間至少隔這麼久 */
+const GAP_MS = (m: string) => (m.includes("lite") ? 4_300 : 12_500);
+const lastCall = new Map<string, number>();
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export type Usage = Record<string, { calls: Record<string, number>; exhausted: string[]; failures: number; tokens: number }>;
 const USAGE_KEY = "gemini-usage";
 
-export const dailyCap = () => Number(process.env.AI_DAILY_CAP || 120);
+// 免費額度（這個網站自己的 Google 專案）：Flash Lite 2 種各 500、Flash 2 種各 20 → 約 1,040 次；留 5% 給手動測試
+export const dailyCap = () => Number(process.env.AI_DAILY_CAP || 980);
 
 async function loadUsage(): Promise<Usage> {
   return (await readJson<Usage>(USAGE_KEY)) ?? {};
 }
 
 export async function usedToday() {
-  const u = (await loadUsage())[taipeiDay()];
+  const u = (await loadUsage())[quotaDay()];
   return u ? Object.values(u.calls).reduce((a, b) => a + b, 0) : 0;
 }
 
 /** 這次執行的用量先存在記憶體，結束時一次寫回（省資料庫指令） */
 export class GeminiSession {
   private usage: Usage = {};
-  private day = taipeiDay();
+  private day = quotaDay();
   calls = 0;
   async init() {
     this.usage = await loadUsage();
@@ -48,16 +54,35 @@ export class GeminiSession {
     await writeJson(USAGE_KEY, this.usage);
   }
 
-  async json<T>(prompt: string, schema: object, { useFlash = true }: { useFlash?: boolean } = {}): Promise<{ data?: T; model?: string; error?: string }> {
+  async json<T>(prompt: string, schema: object, { useFlash = true, preferFlash = false }: { useFlash?: boolean; /** 需要品質的工作（官網查證）先用 Flash */ preferFlash?: boolean } = {}): Promise<{ data?: T; model?: string; error?: string }> {
     const key = process.env.GEMINI_API_KEY;
     if (!key) return { error: "缺少 GEMINI_API_KEY" };
     if (this.remaining() <= 0) return { error: `今天的自家上限 ${dailyCap()} 次已用完` };
-    const order = [...(process.env.GEMINI_MODEL ? [process.env.GEMINI_MODEL] : []), ...LITE, ...(useFlash ? FLASH : [])].filter(
+    const ready = (m: string) => (lastCall.get(m) ?? 0) + GAP_MS(m);
+    const lite = [...LITE].sort((a, b) => ready(a) - ready(b)); // 兩個 Lite 輪流用，速度加倍
+    const order = [...(process.env.GEMINI_MODEL ? [process.env.GEMINI_MODEL] : []), ...(preferFlash ? FLASH : []), ...lite, ...(useFlash && !preferFlash ? FLASH : [])].filter(
       (m, i, a) => a.indexOf(m) === i && !this.today.exhausted.includes(m),
     );
     const errors: string[] = [];
+    // 所有模型都忙線（503／每分鐘上限）時，整輪等一下再試，最多 3 輪
+    for (let round = 0; round < 3; round++) {
+      if (round) await sleep(round * 20_000);
+      const busy = errors.length;
+      const r = await this.tryModels<T>(key, prompt, schema, order, errors);
+      if (r) return r;
+      const onlyBusy = errors.slice(busy).every((e) => / (503|429|500|502|504) /.test(e) || /aborted|timeout|fetch failed/i.test(e));
+      if (!onlyBusy || order.every((m) => this.today.exhausted.includes(m))) break;
+    }
+    return { error: errors.join("；") || "沒有可用的模型（今天的免費額度可能用完了）" };
+  }
+
+  private async tryModels<T>(key: string, prompt: string, schema: object, order: string[], errors: string[]): Promise<{ data: T; model: string } | null> {
     for (const model of order) {
+      if (this.today.exhausted.includes(model)) continue;
       for (const thinking of [true, false]) {
+        const wait = (lastCall.get(model) ?? 0) + GAP_MS(model) - Date.now();
+        if (wait > 0) await sleep(wait);
+        lastCall.set(model, Date.now());
         try {
           const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
             method: "POST",
@@ -74,6 +99,7 @@ export class GeminiSession {
           if (res.status !== 200) {
             this.today.failures++;
             if (res.status === 429 && /PerDay|per day/i.test(JSON.stringify(json))) this.today.exhausted.push(model);
+            else if (res.status === 429 || res.status >= 500) lastCall.set(model, Date.now() + 15_000); // 忙線：這個模型先休息
             errors.push(`${model}: ${res.status} ${String(json?.error?.message ?? "").split("\n")[0].slice(0, 80)}`);
             break;
           }
@@ -86,7 +112,12 @@ export class GeminiSession {
             errors.push(`${model}: 回應過長`);
             break;
           }
-          return { data: JSON.parse(text) as T, model };
+          try {
+            return { data: JSON.parse(text) as T, model };
+          } catch {
+            errors.push(`${model}: JSON 格式錯誤`);
+            break;
+          }
         } catch (e) {
           this.today.failures++;
           errors.push(`${model}: ${(e as Error).message.slice(0, 80)}`);
@@ -94,6 +125,6 @@ export class GeminiSession {
         }
       }
     }
-    return { error: errors.join("；") || "沒有可用的模型（今天的免費額度可能用完了）" };
+    return null;
   }
 }

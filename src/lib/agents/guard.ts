@@ -23,7 +23,9 @@ export function normalize(s: string) {
 const canon = (n: string) => String(Number(n)); // 01 → 1
 const numbersIn = (s: string) => (normalize(s).match(/\d+(?:\.\d+)?/g) ?? []).map(canon);
 
-export function guardOffer(e: Extracted, articleText: string): { offer?: Extracted; dropped: string[] } {
+const CARD = /持卡|信用卡|聯名卡|簽帳卡|刷卡(?:享|即)|卡友|銀行/;
+
+export function guardOffer(e: Extracted, articleText: string, rawHtml = ""): { offer?: Extracted; dropped: string[] } {
   const text = normalize(articleText);
   const nums = new Set(numbersIn(articleText));
   const has = (s: string) => numbersIn(s).every((n) => nums.has(n));
@@ -32,6 +34,8 @@ export function guardOffer(e: Extracted, articleText: string): { offer?: Extract
   const names = [e.brand, ...e.brand.split(/[／/、]/), ...e.aliases].map((n) => normalize(n)).filter((n) => n.length >= 2);
   if (!names.some((n) => text.includes(n))) return { dropped: [`品牌「${e.brand}」原文找不到`] };
   if (e.ended) return { dropped: [`${e.brand}：文中說已結束`] };
+  // 信用卡、聯名卡、銀行的持卡人優惠不是品牌自己的壽星優惠，不收
+  if (CARD.test([...e.perks.map((p) => p.text), ...e.conditions].join(" "))) return { dropped: [`${e.brand}：是信用卡／銀行優惠，不收`] };
 
   const perks = e.perks.filter((p) => p.text.trim() && (has(p.text) || (dropped.push(`優惠數字對不上：${p.text}`), false)));
   if (!perks.length) return { dropped: [...dropped, `${e.brand}：沒有可信的優惠內容`] };
@@ -42,9 +46,19 @@ export function guardOffer(e: Extracted, articleText: string): { offer?: Extract
   const str = (s: string, label: string) => (s && !has(s) ? (dropped.push(`${label} 對不上`), "") : s);
   const validUntil = /^\d{4}-\d{2}-\d{2}$/.test(e.validUntil) && e.validUntil.split("-").slice(1).every((n) => nums.has(canon(n))) ? e.validUntil : "";
 
+  const details = (e.details ?? []).filter((d) => d.k.trim() && d.v.trim() && has(d.v) && d.v.length <= 60).slice(0, 12);
+  // 官網：必須真的出現在原始 HTML 裡，而且不是媒體網站本身
+  const website = /^https?:\/\/[^\s"'<>]+$/.test(e.website ?? "") && rawHtml.includes(e.website.replace(/\/$/, "")) ? e.website : "";
+  // 縣市：原文要找得到（台／臺 視為相同）
+  const tText = text.replace(/台/g, "臺");
+  const cities = (e.cities ?? []).map((c) => c.replace(/台/g, "臺").trim()).filter((c) => c.length >= 2 && tText.includes(normalize(c).slice(0, 2)));
+
   return {
     offer: {
       ...e,
+      details,
+      website,
+      cities,
       perks,
       conditions,
       advance,

@@ -37,12 +37,12 @@ export default function MyBirthday({ offers, compact = false }: { offers: Offer[
         <h2 className="text-lg font-bold">你的生日是哪天？</h2>
         <p className="mt-1 text-sm text-mute">幫你算出哪些會員要「提前」加入，錯過就領不到。只存在這台裝置，不會上傳。</p>
         <div className="mt-4 flex flex-wrap items-center gap-2">
-          <select value={m} onChange={(e) => setM(Number(e.target.value))} className="rounded-lg border border-oat-300 bg-white px-3 py-2">
+          <select value={m} onChange={(e) => setM(Number(e.target.value))} className="rounded-lg border border-oat-300 bg-card px-3 py-2">
             {Array.from({ length: 12 }, (_, i) => (
               <option key={i} value={i + 1}>{i + 1} 月</option>
             ))}
           </select>
-          <select value={Math.min(d, maxDay)} onChange={(e) => setD(Number(e.target.value))} className="rounded-lg border border-oat-300 bg-white px-3 py-2">
+          <select value={Math.min(d, maxDay)} onChange={(e) => setD(Number(e.target.value))} className="rounded-lg border border-oat-300 bg-card px-3 py-2">
             {Array.from({ length: maxDay }, (_, i) => (
               <option key={i} value={i + 1}>{i + 1} 日</option>
             ))}
@@ -83,7 +83,7 @@ export default function MyBirthday({ offers, compact = false }: { offers: Offer[
           >
             📅 加到行事曆
           </button>
-          <button type="button" onClick={() => { saveBirthday(null); setB(null); }} className="rounded-full bg-white px-3 py-1.5 text-mute">
+          <button type="button" onClick={() => { saveBirthday(null); setB(null); }} className="rounded-full bg-card px-3 py-1.5 text-mute">
             改生日
           </button>
         </div>
@@ -96,7 +96,7 @@ export default function MyBirthday({ offers, compact = false }: { offers: Offer[
             {shown.map((t) => {
               const dleft = daysBetween(today, t.date);
               return (
-                <li key={t.what + t.date.getTime()} className="flex gap-3 rounded-xl bg-white/80 p-3 text-sm">
+                <li key={t.what + t.date.getTime()} className="flex gap-3 rounded-xl bg-card p-3 text-sm">
                   <div className="w-14 shrink-0 text-center">
                     <div className="font-bold">{fmt(t.date)}</div>
                     <div className={`text-[11px] ${dleft <= 7 ? "text-accent" : "text-mute"}`}>{dleft === 0 ? "今天" : `${dleft} 天後`}</div>

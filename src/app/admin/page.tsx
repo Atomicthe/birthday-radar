@@ -5,11 +5,13 @@ import { K, type QueueItem, type RunLog, type SeenEntry, type Signal } from "@/l
 import { SOURCES } from "@/lib/agents/sources";
 import { trustOf, type Offer } from "@/lib/offers";
 import { readJson, storeKind } from "@/lib/store";
+import type { Branch } from "@/lib/offers";
+import type { OfficialState } from "@/lib/agents/official";
 
 export const metadata: Metadata = { title: "後台狀態", robots: { index: false } };
 export const dynamic = "force-dynamic";
 
-const box = "rounded-2xl border border-oat-300/70 bg-white/70 p-4";
+const box = "rounded-2xl border border-oat-300/70 bg-card p-4";
 const fmt = (iso: string) => new Date(iso).toLocaleString("zh-TW", { timeZone: "Asia/Taipei", hour12: false });
 
 export default async function AdminPage() {
@@ -22,9 +24,11 @@ export default async function AdminPage() {
     history: Change[] | null;
     usage: Usage | null;
     signals: { at: string; list: Signal[] } | null;
-  } = { offers: null, runs: null, queue: null, seen: null, history: null, usage: null, signals: null };
+    branches: Record<string, Branch[]> | null;
+    official: OfficialState | null;
+  } = { offers: null, runs: null, queue: null, seen: null, history: null, usage: null, signals: null, branches: null, official: null };
   try {
-    const [offers, runs, queue, seen, history, usage, signals] = await Promise.all([
+    const [offers, runs, queue, seen, history, usage, signals, branches, official] = await Promise.all([
       readJson<Offer[]>(K.offers),
       readJson<RunLog[]>(K.runs),
       readJson<QueueItem[]>(K.queue),
@@ -32,8 +36,10 @@ export default async function AdminPage() {
       readJson<Change[]>(K.history),
       readJson<Usage>("gemini-usage"),
       readJson<{ at: string; list: Signal[] }>(K.signals),
+      readJson<Record<string, Branch[]>>(K.branches),
+      readJson<OfficialState>(K.official),
     ]);
-    data = { offers, runs, queue, seen, history, usage, signals };
+    data = { offers, runs, queue, seen, history, usage, signals, branches, official };
   } catch (e) {
     error = (e as Error).message;
   }
@@ -42,12 +48,15 @@ export default async function AdminPage() {
   for (const o of offers) trust[trustOf(o)]++;
   const last = data.runs?.[0];
   const days = Object.entries(data.usage ?? {}).sort((a, b) => b[0].localeCompare(a[0])).slice(0, 7);
+  const allBranches = Object.values(data.branches ?? {}).flat();
+  const withCoord = allBranches.filter((b) => b.lat).length;
+  const officialList = Object.entries(data.official ?? {}).filter(([, v]) => v.crawlAt).sort((a, b) => (b[1].crawlAt ?? "").localeCompare(a[1].crawlAt ?? "")).slice(0, 20);
   const seenList = Object.entries(data.seen ?? {}).sort((a, b) => b[1].at.localeCompare(a[1].at)).slice(0, 15);
 
   return (
     <div className="space-y-5 text-sm">
       <h1 className="text-xl font-bold">後台狀態</h1>
-      <p className="text-xs text-mute">資料庫：{storeKind() === "postgres" ? "Neon Postgres" : "本機檔案 .data/"}・每日流程由 Vercel Cron 於台灣時間 03:00 啟動</p>
+      <p className="text-xs text-mute">資料庫：{storeKind() === "postgres" ? "Neon Postgres" : "本機檔案 .data/"}・每日流程：GitHub Actions 台灣時間 16:30（主要，跑到額度用完）＋ Vercel Cron 03:00（備援 4 分鐘）</p>
       {error && <p className="rounded-xl bg-red-100 p-3 text-red-800">⚠️ 資料庫讀取失敗：{error}</p>}
 
       <div className="grid gap-3 sm:grid-cols-4">
@@ -56,6 +65,10 @@ export default async function AdminPage() {
           ["多來源／官方", `${trust.multi}／${trust.official}`],
           ["待讀文章", data.queue?.length ?? 0],
           ["讀過的文章", Object.keys(data.seen ?? {}).length],
+          ["有官網的品牌", offers.filter((o) => o.website).length],
+          ["分店／有座標", `${allBranches.length}／${withCoord}`],
+          ["官網讀過", Object.values(data.official ?? {}).filter((v) => v.crawlAt).length],
+          ["新類別已分類", offers.filter((o) => (o.catV ?? 0) >= 2).length],
         ].map(([k, v]) => (
           <div key={k} className={box}>
             <div className="text-xs text-mute">{k}</div>
@@ -71,12 +84,12 @@ export default async function AdminPage() {
         ) : (
           <table className="w-full text-xs">
             <thead className="text-left text-mute">
-              <tr><th>時間</th><th>新文章</th><th>讀了</th><th>整理出</th><th>變動</th><th>剩餘</th><th>AI 次數</th><th>秒</th><th>錯誤</th></tr>
+              <tr><th>時間</th><th>執行者</th><th>新文章</th><th>讀了</th><th>整理出</th><th>變動</th><th>剩餘</th><th>AI 次數</th><th>分類</th><th>官網</th><th>分店</th><th>座標</th><th>秒</th><th>錯誤</th></tr>
             </thead>
             <tbody>
               {data.runs.slice(0, 10).map((r) => (
                 <tr key={r.at} className="border-t border-oat-200">
-                  <td>{fmt(r.at)}</td><td>{r.discovered}</td><td>{r.read}</td><td>{r.offersFound}</td><td>{r.changes}</td><td>{r.queueLeft}</td><td>{r.aiCalls}</td><td>{Math.round(r.ms / 1000)}</td>
+                  <td>{fmt(r.at)}</td><td>{r.runner ?? "vercel"}</td><td>{r.discovered}</td><td>{r.read}</td><td>{r.offersFound}</td><td>{r.changes}</td><td>{r.queueLeft}</td><td>{r.aiCalls}</td><td>{r.classified ?? 0}</td><td>{r.officialCrawled ?? 0}</td><td>{r.branches ?? 0}</td><td>{r.geocoded ?? 0}</td><td>{Math.round(r.ms / 1000)}</td>
                   <td className="text-red-700">{r.errors.length || ""}</td>
                 </tr>
               ))}
@@ -110,6 +123,21 @@ export default async function AdminPage() {
               {data.signals.list.slice(0, 15).map((s) => `${s.inSources ? "" : "★"}${s.site}（${s.count}）`).join("、")}
             </p>
           </div>
+        )}
+      </section>
+
+      <section className={box}>
+        <h2 className="mb-2 font-semibold">官網 agent（最近 20 個）</h2>
+        {!officialList.length ? (
+          <p className="text-mute">還沒讀過官網。</p>
+        ) : (
+          <ul className="space-y-1 text-xs">
+            {officialList.map(([slug, v]) => (
+              <li key={slug}>
+                {v.crawlAt}・{offers.find((o) => o.slug === slug)?.brand ?? slug}：{v.note}
+              </li>
+            ))}
+          </ul>
         )}
       </section>
 

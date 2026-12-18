@@ -132,3 +132,28 @@ export function htmlToText(html: string): { text: string; title: string; date?: 
     .trim();
   return { text: text.slice(0, 60_000), title, date };
 }
+
+/** 頁面上的連結（官網探索用）：回傳絕對網址與連結文字 */
+export function linksOf(html: string, base: string): { href: string; text: string }[] {
+  const out: { href: string; text: string }[] = [];
+  for (const m of html.matchAll(/<a\b[^>]*href=["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+    try {
+      const href = new URL(decode(m[1]), base).toString();
+      if (!href.startsWith("http")) continue;
+      const text = decode(m[2].replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim().slice(0, 60);
+      out.push({ href, text });
+    } catch {}
+  }
+  return out;
+}
+
+/** 從 HTML 裡找地圖座標（Google 地圖連結、JSON 的 lat/lng），讓 AI 能對應到分店 */
+export function coordsHints(html: string): string[] {
+  const out = new Set<string>();
+  const add = (lat: number, lon: number) => {
+    if (lat > 21.8 && lat < 26.5 && lon > 118 && lon < 122.5) out.add(`${lat.toFixed(6)},${lon.toFixed(6)}`);
+  };
+  for (const m of html.matchAll(/[@=](\d{2}\.\d{4,}),\s*(\d{3}\.\d{4,})/g)) add(Number(m[1]), Number(m[2]));
+  for (const m of html.matchAll(/"lat(?:itude)?"\s*:\s*"?(\d{2}\.\d{4,})"?\s*,\s*"(?:lng|lon|longitude)"\s*:\s*"?(\d{3}\.\d{4,})/gi)) add(Number(m[1]), Number(m[2]));
+  return [...out].slice(0, 400);
+}

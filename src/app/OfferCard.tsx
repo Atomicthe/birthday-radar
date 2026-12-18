@@ -1,27 +1,29 @@
 import Link from "next/link";
 import { CATEGORIES, PERIOD_LABEL, trustOf, type Offer } from "@/lib/offers";
 
-export function mapsUrl(o: Offer) {
-  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(o.brand.split("／")[0])}`;
+export function mapsUrl(o: Offer, where = "") {
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${o.brand.split("／")[0]} ${where}`.trim())}`;
 }
 
 const ROOM_LABEL = { yes: "有包廂", some: "部分分店有包廂", no: "無包廂" } as const;
 
-export function PartyChips({ o }: { o: Offer }) {
+export function PartyChips({ o, compact = false }: { o: Offer; compact?: boolean }) {
   const p = o.party ?? {};
-  const chips: string[] = [];
-  if (p.minSpend) chips.push(`低消 $${p.minSpend.toLocaleString()}`);
-  if (p.minPeople) chips.push(`${p.minPeople} 人以上`);
-  if (p.maxPeople) chips.push(`上限 ${p.maxPeople} 人`);
-  if (p.serviceFee) chips.push(`服務費 ${p.serviceFee}%`);
-  chips.push(p.room ? ROOM_LABEL[p.room] : "包廂未確認");
-  if (p.roomPeople) chips.push(`包廂 ${p.roomPeople}`);
-  if (p.roomMinSpend) chips.push(`包廂低消 ${p.roomMinSpend}`);
+  const chips: { t: string; known: boolean }[] = [];
+  if (p.minSpend) chips.push({ t: `低消 $${p.minSpend.toLocaleString()}`, known: true });
+  if (p.minPeople) chips.push({ t: `${p.minPeople} 人以上`, known: true });
+  if (p.maxPeople) chips.push({ t: `上限 ${p.maxPeople} 人`, known: true });
+  if (p.serviceFee) chips.push({ t: `服務費 ${p.serviceFee}%`, known: true });
+  if (p.room) chips.push({ t: ROOM_LABEL[p.room], known: true });
+  else if (!compact) chips.push({ t: "包廂未確認", known: false });
+  if (p.roomPeople) chips.push({ t: `包廂 ${p.roomPeople}`, known: true });
+  if (p.roomMinSpend) chips.push({ t: `包廂低消 ${p.roomMinSpend}`, known: true });
+  if (!chips.length) return null;
   return (
     <div className="flex flex-wrap gap-1.5">
       {chips.map((c) => (
-        <span key={c} className={`rounded-md px-2 py-0.5 text-[11px] ${c.includes("未確認") ? "bg-oat-200 text-mute" : "bg-leaf/10 text-leaf"}`}>
-          {c}
+        <span key={c.t} className={`rounded-lg px-2 py-0.5 text-[11px] font-medium ${c.known ? "bg-leaf/12 text-leaf" : "bg-oat-200 text-mute"}`}>
+          {c.t}
         </span>
       ))}
     </div>
@@ -31,46 +33,111 @@ export function PartyChips({ o }: { o: Offer }) {
 export function VerifyBadge({ o }: { o: Offer }) {
   const t = trustOf(o);
   const tip = `最近一次有來源提到：${o.lastSeen}，共 ${o.sources.length} 個來源`;
-  if (t === "official") return <span className="shrink-0 rounded-md bg-leaf/10 px-2 py-0.5 text-[11px] text-leaf">✓ {o.verifiedAt} 官方查證</span>;
-  if (t === "multi") return <span className="shrink-0 rounded-md bg-sky-100 px-2 py-0.5 text-[11px] text-sky-800" title={tip}>{o.sources.length} 個來源・{o.lastSeen.slice(0, 7)}</span>;
-  if (t === "stale") return <span className="shrink-0 rounded-md bg-zinc-200 px-2 py-0.5 text-[11px] text-zinc-600" title={tip}>可能已過期・{o.lastSeen.slice(0, 7)}</span>;
-  return <span className="shrink-0 rounded-md bg-amber-100 px-2 py-0.5 text-[11px] text-amber-800" title={tip}>待查證・{o.lastSeen.slice(0, 7)} 媒體資料</span>;
+  const cls = "shrink-0 rounded-lg px-2 py-0.5 text-[11px] font-medium";
+  if (t === "official") return <span className={`${cls} bg-leaf/15 text-leaf`}>✓ 官方查證</span>;
+  if (t === "multi") return <span className={`${cls} bg-sky/12 text-sky`} title={tip}>{o.sources.length} 個來源</span>;
+  if (t === "stale") return <span className={`${cls} bg-oat-200 text-mute`} title={tip}>可能已過期</span>;
+  return <span className={`${cls} bg-warn-bg text-warn`} title={tip}>待查證</span>;
 }
 
-export default function OfferCard({ o }: { o: Offer }) {
-  const cat = CATEGORIES[o.category];
+const ADV = (a: NonNullable<Offer["advance"]>[number]) =>
+  a.kind === "beforeMonth" ? "生日月前" : a.kind === "prevMonthDay" ? `前一個月 ${a.day} 日前` : `${a.days} 天前`;
+
+/** 優惠卡片：點「完整條件」直接在卡片內往下展開 */
+export default function OfferCard({ o, branchCount, near }: { o: Offer; branchCount?: number; near?: string }) {
+  const cat = CATEGORIES[o.category] ?? CATEGORIES.restaurant;
   return (
-    <article className="flex flex-col gap-3 rounded-2xl border border-oat-300/70 bg-white/70 p-4 shadow-[0_1px_2px_rgb(0_0_0/0.03)]">
-      <header className="flex items-start justify-between gap-2">
-        <div>
-          <Link href={`/brand/${o.slug}`} className="text-base font-bold hover:text-accent">
-            {o.brand}
-          </Link>
-          <p className="text-xs text-mute">
-            {cat.emoji} {cat.label}
+    <article className="group flex flex-col gap-3 rounded-3xl border border-oat-300/70 bg-card p-4 shadow-[0_1px_2px_rgb(0_0_0/0.04)] backdrop-blur transition hover:border-accent/40 hover:shadow-md sm:p-5">
+      <header className="flex items-start gap-3">
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-oat-200 text-xl">{cat.emoji}</span>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-start justify-between gap-2">
+            <Link href={`/brand/${o.slug}`} className="text-[15px] font-bold leading-snug hover:text-accent sm:text-base">
+              {o.brand}
+            </Link>
+            <VerifyBadge o={o} />
+          </div>
+          <p className="mt-0.5 truncate text-xs text-mute">
+            {cat.label}
             {o.group ? `・${o.group}` : ""}
+            {near ? `・${near}` : branchCount ? `・${branchCount} 間分店` : ""}
           </p>
         </div>
-        <VerifyBadge o={o} />
       </header>
+
       <ul className="space-y-1.5">
         {o.perks.map((p, i) => (
-          <li key={i} className="flex gap-2 text-sm">
-            <span className="h-fit shrink-0 rounded-md bg-accent-50 px-1.5 py-0.5 text-[11px] font-medium text-accent">{PERIOD_LABEL[p.period]}</span>
+          <li key={i} className="flex gap-2 text-sm leading-relaxed">
+            <span className="mt-0.5 h-fit shrink-0 rounded-md bg-accent-50 px-1.5 py-0.5 text-[11px] font-semibold text-accent">{PERIOD_LABEL[p.period]}</span>
             <span>{p.text}</span>
           </li>
         ))}
       </ul>
-      <PartyChips o={o} />
-      {o.advance?.length ? (
-        <p className="text-xs text-mute">⏰ 要先做：{o.advance.map((a) => (a.kind === "daysBefore" ? `${a.what}（${a.days} 天前）` : a.what)).join("、")}</p>
-      ) : null}
-      <footer className="mt-auto flex gap-2 pt-1 text-xs">
-        <Link href={`/brand/${o.slug}`} className="rounded-full bg-oat-200 px-3 py-1.5 hover:bg-oat-300">完整條件</Link>
-        <a href={mapsUrl(o)} target="_blank" rel="noopener noreferrer" className="rounded-full bg-oat-200 px-3 py-1.5 hover:bg-oat-300">
-          📍 地圖找分店
-        </a>
-      </footer>
+
+      <PartyChips o={o} compact />
+
+      <details className="expand -mx-1 mt-auto">
+        <summary className="flex items-center justify-between rounded-xl px-1 py-1.5 text-xs font-medium text-mute transition hover:text-ink">
+          <span>{o.advance?.length ? "⏰ 要先準備・" : ""}展開完整條件</span>
+          <span className="chev transition-transform duration-300">▾</span>
+        </summary>
+        <div className="space-y-3 px-1 pb-1 pt-2 text-sm">
+          {o.conditions.length > 0 && (
+            <div>
+              <p className="mb-1 text-xs font-semibold text-mute">領取條件</p>
+              <ul className="list-disc space-y-0.5 pl-5">
+                {o.conditions.map((c) => (
+                  <li key={c}>{c}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {o.advance?.length ? (
+            <div className="rounded-2xl bg-accent-50 p-3">
+              <p className="mb-1 text-xs font-semibold text-accent">⏰ 要先做</p>
+              <ul className="space-y-0.5">
+                {o.advance.map((a) => (
+                  <li key={a.what}>
+                    {a.what}
+                    <span className="text-mute">（{ADV(a)}）</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          {o.details?.length ? (
+            <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+              {o.details.map((d) => (
+                <div key={d.k + d.v} className="contents">
+                  <dt className="text-xs text-mute">{d.k}</dt>
+                  <dd>{d.v}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
+          <PartyChips o={o} />
+          {o.validUntil && <p className="text-xs text-mute">活動到 {o.validUntil}</p>}
+          <p className="text-xs text-mute">
+            來源：
+            {o.sources.slice(0, 2).map((s, i) => (
+              <span key={s.url}>
+                {i > 0 && "、"}
+                <a href={s.url} target="_blank" rel="noopener noreferrer" className="underline">
+                  {s.type === "official" ? "官網" : s.site?.replace(/^www\./, "") ?? "媒體"}（{s.date}）
+                </a>
+              </span>
+            ))}
+            {o.sources.length > 2 && ` 等 ${o.sources.length} 個`}
+          </p>
+          <div className="flex flex-wrap gap-2 pt-1 text-xs">
+            <Link href={`/brand/${o.slug}`} className="rounded-full bg-ink px-3 py-1.5 font-medium text-oat">品牌頁・分店</Link>
+            <a href={mapsUrl(o)} target="_blank" rel="noopener noreferrer" className="rounded-full border border-oat-300 px-3 py-1.5">📍 Google 地圖</a>
+            {o.website && (
+              <a href={o.website} target="_blank" rel="noopener noreferrer" className="rounded-full border border-oat-300 px-3 py-1.5">官網 ↗</a>
+            )}
+          </div>
+        </div>
+      </details>
     </article>
   );
 }

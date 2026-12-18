@@ -7,7 +7,7 @@ import OfferCard from "./OfferCard";
 type Props = { offers: Offer[]; party?: boolean };
 
 const chip = (on: boolean) =>
-  `shrink-0 rounded-full border px-3 py-1.5 text-sm transition ${on ? "border-accent bg-accent text-white" : "border-oat-300 bg-white/60 text-ink hover:bg-oat-200"}`;
+  `shrink-0 rounded-full border px-3 py-1.5 text-sm transition ${on ? "border-accent bg-accent text-white" : "border-oat-300 bg-card text-ink hover:bg-oat-200"}`;
 
 export function matchesParty(o: Offer, people: number, budget: number, room: "any" | "need") {
   const p = o.party ?? {};
@@ -45,12 +45,12 @@ export default function OfferBrowser({ offers: OFFERS, party = false }: Props) {
 
   return (
     <div className="space-y-4">
-      <div className="space-y-3 rounded-2xl border border-oat-300/70 bg-white/50 p-4">
+      <div className="space-y-3 rounded-2xl border border-oat-300/70 bg-card p-4">
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder="搜尋品牌，例如：原燒、饗食天堂"
-          className="w-full rounded-xl border border-oat-300 bg-white px-3 py-2 text-sm outline-none focus:border-accent"
+          className="w-full rounded-xl border border-oat-300 bg-card px-3 py-2 text-sm outline-none focus:border-accent"
         />
 
         {party && (
@@ -58,14 +58,14 @@ export default function OfferBrowser({ offers: OFFERS, party = false }: Props) {
             <label className="text-sm">
               <span className="mb-1 block text-xs text-mute">幾個人</span>
               <div className="flex items-center gap-2">
-                <button type="button" onClick={() => setPeople((n) => Math.max(1, n - 1))} className="h-8 w-8 rounded-full bg-white">－</button>
+                <button type="button" onClick={() => setPeople((n) => Math.max(1, n - 1))} className="h-8 w-8 rounded-full bg-card">－</button>
                 <span className="w-10 text-center text-lg font-bold">{people}</span>
-                <button type="button" onClick={() => setPeople((n) => Math.min(40, n + 1))} className="h-8 w-8 rounded-full bg-white">＋</button>
+                <button type="button" onClick={() => setPeople((n) => Math.min(40, n + 1))} className="h-8 w-8 rounded-full bg-card">＋</button>
               </div>
             </label>
             <label className="text-sm">
               <span className="mb-1 block text-xs text-mute">壽星優惠低消不超過</span>
-              <select value={budget} onChange={(e) => setBudget(Number(e.target.value))} className="w-full rounded-lg border border-oat-300 bg-white px-2 py-1.5">
+              <select value={budget} onChange={(e) => setBudget(Number(e.target.value))} className="w-full rounded-lg border border-oat-300 bg-card px-2 py-1.5">
                 <option value={0}>不限</option>
                 <option value={500}>$500</option>
                 <option value={1000}>$1,000</option>
@@ -81,7 +81,7 @@ export default function OfferBrowser({ offers: OFFERS, party = false }: Props) {
               </div>
             </div>
             {room === "need" && roomKnown === 0 && (
-              <p className="text-xs text-amber-800 sm:col-span-3">包廂資料還在蒐集中（常依分店不同），目前還沒有確認過的餐廳。訂位前請直接打電話問分店。</p>
+              <p className="text-xs text-warn sm:col-span-3">包廂資料還在蒐集中（常依分店不同），目前還沒有確認過的餐廳。訂位前請直接打電話問分店。</p>
             )}
           </div>
         )}

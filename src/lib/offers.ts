@@ -1,7 +1,10 @@
 // 壽星優惠的資料型別與共用常數（前後端都能用；實際資料在資料庫，見 data.ts）
 // 規則：只記錄事實欄位並用自己的話寫，不整段轉抄媒體文字；每筆都留來源。
 
-export type Category = "hotpot" | "bbq" | "buffet" | "restaurant" | "dessert" | "hotel";
+export type Category =
+  | "hotpot" | "bbq" | "buffet" | "steak" | "japanese" | "korean" | "chinese" | "thai" | "western" | "bar"
+  | "cafe" | "dessert" | "drinks" | "bakery" | "fastfood" | "restaurant"
+  | "hotel" | "fun" | "beauty" | "shopping";
 export type Tag = "free-meal" | "age-count" | "gift" | "discount" | "points";
 export type Period = "day" | "month" | "window" | "unknown";
 
@@ -25,6 +28,7 @@ export type Offer = {
   conditions: string[];
   advance?: Advance[];
   validUntil?: string; // YYYY-MM-DD
+  expired?: boolean; // 活動期限已過（過期巡查標記；有新文章或官網再提到會清掉）
   /** 提到這個優惠的所有來源，新的在前 */
   sources: Source[];
   /** 最近一次有來源提到它的日期（文章日期），用來判斷是否過期 */
@@ -34,6 +38,31 @@ export type Offer = {
   createdAt?: string; // 第一次被收錄的日期
   /** 聚餐資訊（給「聚餐找餐廳」篩選用）；沒查到就不要填，頁面會顯示「未確認」 */
   party?: Party;
+  /** 其他細節，例如「需出示證件」「可外帶」「不可併用」「限內用」 */
+  details?: { k: string; v: string }[];
+  /** 品牌官網（從文章連結或維基數據取得） */
+  website?: string;
+  /** 文章或官網提到有分店的縣市（地圖用；有分店資料後以分店為準） */
+  cities?: string[];
+  /** 分類版本：舊資料重新分類用 */
+  catV?: number;
+};
+
+/** 分店（官網門市頁整理而來） */
+export type Branch = {
+  slug: string; // 品牌
+  name: string; // 分店名
+  address: string;
+  city: string; // 例：臺北市
+  district: string; // 例：大同區
+  lat?: number;
+  lon?: number;
+  /** exact＝官網座標；road＝依路名估算（約略）；none＝只知道行政區 */
+  precision: "exact" | "road" | "none";
+  phone?: string;
+  source: string; // 來源網址
+  at: string; // 收錄日期
+  tried?: string; // 上次嘗試換算座標的日期
 };
 
 export type Party = {
@@ -46,14 +75,30 @@ export type Party = {
   roomPeople?: string; // 包廂可坐人數，例「8–12 人」
 };
 
-export const CATEGORIES: Record<Category, { label: string; emoji: string; seo: string }> = {
-  hotpot: { label: "火鍋", emoji: "🍲", seo: "火鍋壽星優惠" },
-  bbq: { label: "燒肉", emoji: "🥩", seo: "燒肉壽星優惠" },
-  buffet: { label: "吃到飽", emoji: "🍽️", seo: "吃到飽壽星優惠" },
-  restaurant: { label: "餐廳", emoji: "🍴", seo: "餐廳生日優惠" },
-  dessert: { label: "甜點蛋糕", emoji: "🍰", seo: "蛋糕甜點生日優惠" },
-  hotel: { label: "住宿", emoji: "🏨", seo: "飯店住宿壽星優惠" },
+export const CATEGORIES: Record<Category, { label: string; emoji: string; seo: string; group: "food" | "sweet" | "life" }> = {
+  hotpot: { label: "火鍋", emoji: "🍲", seo: "火鍋壽星優惠", group: "food" },
+  bbq: { label: "燒肉", emoji: "🥩", seo: "燒肉壽星優惠", group: "food" },
+  buffet: { label: "吃到飽", emoji: "🍽️", seo: "吃到飽壽星優惠", group: "food" },
+  steak: { label: "牛排", emoji: "🥩", seo: "牛排館壽星優惠", group: "food" },
+  japanese: { label: "日式・壽司", emoji: "🍣", seo: "日式料理、壽司壽星優惠", group: "food" },
+  korean: { label: "韓式", emoji: "🥘", seo: "韓式料理壽星優惠", group: "food" },
+  chinese: { label: "中式・台菜", emoji: "🥟", seo: "中式、台菜、港式餐廳壽星優惠", group: "food" },
+  thai: { label: "泰式・南洋", emoji: "🍛", seo: "泰式、東南亞料理壽星優惠", group: "food" },
+  western: { label: "西式・義式", emoji: "🍝", seo: "義大利麵、西式餐廳壽星優惠", group: "food" },
+  bar: { label: "居酒屋・酒吧", emoji: "🍻", seo: "居酒屋、酒吧壽星優惠", group: "food" },
+  restaurant: { label: "其他餐廳", emoji: "🍴", seo: "餐廳生日優惠", group: "food" },
+  fastfood: { label: "速食", emoji: "🍔", seo: "速食店生日優惠", group: "food" },
+  cafe: { label: "咖啡・早午餐", emoji: "☕", seo: "咖啡廳、早午餐壽星優惠", group: "sweet" },
+  dessert: { label: "甜點蛋糕", emoji: "🍰", seo: "蛋糕甜點生日優惠", group: "sweet" },
+  drinks: { label: "手搖飲", emoji: "🧋", seo: "手搖飲生日優惠", group: "sweet" },
+  bakery: { label: "麵包烘焙", emoji: "🥐", seo: "麵包店生日優惠", group: "sweet" },
+  hotel: { label: "住宿", emoji: "🏨", seo: "飯店住宿壽星優惠", group: "life" },
+  fun: { label: "樂園・娛樂", emoji: "🎡", seo: "遊樂園、電影、KTV 壽星優惠", group: "life" },
+  beauty: { label: "美妝保養", emoji: "💄", seo: "美妝保養生日禮", group: "life" },
+  shopping: { label: "購物百貨", emoji: "🛍️", seo: "百貨、購物生日禮", group: "life" },
 };
+
+export const CATEGORY_GROUPS = { food: "吃飯", sweet: "甜點飲料", life: "玩樂生活" } as const;
 
 export const TAGS: Record<Tag, { label: string; emoji: string; seo: string }> = {
   "free-meal": { label: "壽星免費吃", emoji: "🆓", seo: "壽星免費吃、幾人同行一人免費" },
@@ -78,7 +123,8 @@ export type Trust = "official" | "multi" | "single" | "stale";
 export const STALE_DAYS = 400;
 export function trustOf(o: Offer, today = new Date()): Trust {
   const age = (today.getTime() - new Date(o.lastSeen).getTime()) / 86400000;
-  if (o.verifiedAt) return "official";
+  if (o.expired || (o.validUntil && o.validUntil < today.toISOString().slice(0, 10))) return "stale";
+  if (o.verifiedAt && (today.getTime() - new Date(o.verifiedAt).getTime()) / 86400000 <= STALE_DAYS) return "official";
   if (age > STALE_DAYS) return "stale";
   const sites = new Set(o.sources.filter((s) => (today.getTime() - new Date(s.date).getTime()) / 86400000 <= STALE_DAYS).map((s) => s.site ?? new URL(s.url).hostname));
   return sites.size >= 2 ? "multi" : "single";

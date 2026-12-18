@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 const TABS = [
   { href: "/", label: "首頁", icon: "🏠" },
   { href: "/offers", label: "找優惠", icon: "🔍" },
+  { href: "/near", label: "附近", icon: "📍" },
   { href: "/party", label: "聚餐", icon: "🍻" },
   { href: "/me", label: "我的生日", icon: "🎂" },
 ];
@@ -15,14 +16,15 @@ export default function BottomTabs() {
   // Vercel 上重新產生的頁面，"/" 可能被看成 "/index"
   const current = path === "/index" ? "/" : path;
   return (
-    <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-oat-300/60 bg-oat/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden">
-      <div className="grid grid-cols-4">
+    <nav className="fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+10px)] z-40 rounded-3xl border border-oat-300/70 bg-oat/85 shadow-lg shadow-black/10 backdrop-blur-xl backdrop-saturate-150 md:hidden">
+      <div className="grid grid-cols-5">
         {TABS.map((t) => {
-          const active = t.href === "/" ? current === "/" : current.startsWith(t.href);
+          const active = t.href === "/" ? current === "/" : current.startsWith(t.href) || (t.href === "/near" && current.startsWith("/area"));
           return (
-            <Link key={t.href} href={t.href} className={`flex flex-col items-center py-2 text-[11px] ${active ? "text-accent" : "text-mute"}`}>
-              <span className="text-lg leading-none">{t.icon}</span>
-              <span className="mt-1">{t.label}</span>
+            <Link key={t.href} href={t.href} className={`relative flex flex-col items-center py-2 text-[11px] transition ${active ? "text-accent" : "text-mute"}`}>
+              {active && <span className="absolute inset-x-3 top-1 h-[calc(100%-8px)] rounded-2xl bg-accent-50" />}
+              <span className="relative text-lg leading-none">{t.icon}</span>
+              <span className="relative mt-1 font-medium">{t.label}</span>
             </Link>
           );
         })}

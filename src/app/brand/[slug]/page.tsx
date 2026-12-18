@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getOffer, getOffers } from "@/lib/data";
+import { getBranches, getOffer, getOffers } from "@/lib/data";
+import { CITIES } from "@/lib/geo";
 import { CATEGORIES, PERIOD_LABEL, TAGS } from "@/lib/offers";
 import { REPORT_URL, SITE_URL } from "@/lib/site";
 import OfferCard, { mapsUrl, PartyChips, VerifyBadge } from "../../OfferCard";
@@ -29,6 +30,9 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 export default async function BrandPage({ params }: { params: Promise<{ slug: string }> }) {
   const o = await getOffer((await params).slug);
   if (!o) notFound();
+  const branches = (await getBranches())[o.slug] ?? [];
+  const order = new Map(CITIES.map((c, i) => [c.name, i]));
+  const branchesByCity = Object.entries(Object.groupBy(branches, (b) => b.city)).sort((a, b) => (order.get(a[0]) ?? 99) - (order.get(b[0]) ?? 99)) as [string, typeof branches][];
   const OFFERS = await getOffers();
   const cat = CATEGORIES[o.category];
   const related = OFFERS.filter((x) => x.slug !== o.slug && (x.group ? x.group === o.group : x.category === o.category)).slice(0, 4);
@@ -69,7 +73,7 @@ export default async function BrandPage({ params }: { params: Promise<{ slug: st
         </div>
       </header>
 
-      <section className="space-y-2 rounded-2xl border border-oat-300/70 bg-white/70 p-5">
+      <section className="space-y-2 rounded-2xl border border-oat-300/70 bg-card p-5">
         <h2 className="font-semibold">🎁 優惠內容</h2>
         <ul className="space-y-2">
           {o.perks.map((p, i) => (
@@ -81,7 +85,7 @@ export default async function BrandPage({ params }: { params: Promise<{ slug: st
         </ul>
       </section>
 
-      <section className="space-y-2 rounded-2xl border border-oat-300/70 bg-white/70 p-5">
+      <section className="space-y-2 rounded-2xl border border-oat-300/70 bg-card p-5">
         <h2 className="font-semibold">📋 領取條件</h2>
         <ul className="list-disc space-y-1 pl-5 text-sm">
           {o.conditions.map((c) => <li key={c}>{c}</li>)}
@@ -104,14 +108,57 @@ export default async function BrandPage({ params }: { params: Promise<{ slug: st
         ) : null}
       </section>
 
-      <section className="space-y-2 rounded-2xl border border-oat-300/70 bg-white/70 p-5">
+      <section className="space-y-2 rounded-2xl border border-oat-300/70 bg-card p-5">
         <h2 className="font-semibold">🍻 聚餐資訊</h2>
         <PartyChips o={o} />
         <p className="text-xs text-mute">包廂與包廂低消依分店不同，訂位時請向分店確認。</p>
       </section>
 
+      {o.details?.length ? (
+        <section className="space-y-2 rounded-2xl border border-oat-300/70 bg-card p-5">
+          <h2 className="font-semibold">📋 細節</h2>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+            {o.details.map((d) => (
+              <div key={d.k + d.v} className="contents">
+                <dt className="text-mute">{d.k}</dt>
+                <dd>{d.v}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      ) : null}
+
+      {branchesByCity.length > 0 && (
+        <section className="space-y-3 rounded-2xl border border-oat-300/70 bg-card p-5">
+          <h2 className="font-semibold">🏪 分店（{branches.length}）</h2>
+          {branchesByCity.map(([city, list]) => (
+            <details key={city} className="expand" open={branchesByCity.length <= 2}>
+              <summary className="flex items-center justify-between py-1 text-sm font-medium">
+                <span>
+                  {city} <span className="text-mute">{list.length}</span>
+                </span>
+                <span className="chev text-mute transition-transform duration-300">▾</span>
+              </summary>
+              <ul className="space-y-1.5 pb-2 pt-1 text-sm">
+                {list.map((b) => (
+                  <li key={b.address} className="flex flex-wrap gap-x-2">
+                    <span className="font-medium">{b.name}</span>
+                    <a href={mapsUrl(o, b.address)} target="_blank" rel="noopener noreferrer" className="text-mute underline">{b.address}</a>
+                    {b.phone && <a href={`tel:${b.phone.replace(/[^\d+]/g, "")}`} className="text-mute">☎ {b.phone}</a>}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ))}
+          <p className="text-xs text-mute">分店資料來自品牌官網（{branches[0]?.at} 整理），營業狀況請以官網為準。</p>
+        </section>
+      )}
+
       <div className="flex flex-wrap gap-2 text-sm">
-        <a href={mapsUrl(o)} target="_blank" rel="noopener noreferrer" className="rounded-full bg-ink px-4 py-2 text-white">📍 Google 地圖找分店</a>
+        {o.website && (
+          <a href={o.website} target="_blank" rel="noopener noreferrer" className="rounded-full border border-oat-300 px-4 py-2">🌐 官網</a>
+        )}
+        <a href={mapsUrl(o)} target="_blank" rel="noopener noreferrer" className="rounded-full bg-ink px-4 py-2 text-oat">📍 Google 地圖找分店</a>
         {REPORT_URL && (
           <a href={`${REPORT_URL}${REPORT_URL.includes("?") ? "&" : "?"}brand=${encodeURIComponent(o.brand)}`} target="_blank" rel="noopener noreferrer" className="rounded-full bg-oat-200 px-4 py-2">
             ⚠️ 回報過期／有誤

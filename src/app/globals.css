@@ -1,25 +1,102 @@
 @import "tailwindcss";
 
-@theme {
-  --color-oat: #f7f5f0;
-  --color-oat-200: #ece8df;
-  --color-oat-300: #ddd7ca;
-  --color-ink: #2b2925;
-  --color-mute: #7a746a;
-  --color-accent: #c8643c;
-  --color-accent-50: #fbefe9;
-  --color-leaf: #5c7a5a;
+/* 深色模式：<html class="dark">（跟系統或手動切換） */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --color-oat: var(--c-bg);
+  --color-oat-200: var(--c-bg2);
+  --color-oat-300: var(--c-line);
+  --color-card: var(--c-card);
+  --color-ink: var(--c-ink);
+  --color-mute: var(--c-mute);
+  --color-accent: var(--c-accent);
+  --color-accent-50: var(--c-accent-soft);
+  --color-leaf: var(--c-leaf);
+  --color-sky: var(--c-sky);
+  --color-warn: var(--c-warn);
+  --color-warn-bg: var(--c-warn-bg);
+}
+
+:root {
+  --c-bg: #f7f5f0;
+  --c-bg2: #eeeae2;
+  --c-line: #e0d9cc;
+  --c-card: rgb(255 255 255 / 0.78);
+  --c-ink: #23211d;
+  --c-mute: #776f63;
+  --c-accent: #c4603a;
+  --c-accent-soft: #fbeee7;
+  --c-leaf: #4b7752;
+  --c-sky: #3d6f96;
+  --c-warn: #8a5a12;
+  --c-warn-bg: #fbf0d9;
+  --c-map: #e8e0d0;
+  --c-map-line: #c9bca4;
+  --c-map-hot: #f0c9b3;
+  color-scheme: light;
+  interpolate-size: allow-keywords;
+}
+
+.dark {
+  --c-bg: #131210;
+  --c-bg2: #1d1b18;
+  --c-line: #312d27;
+  --c-card: rgb(30 28 25 / 0.82);
+  --c-ink: #eee8de;
+  --c-mute: #a1988a;
+  --c-accent: #e9845b;
+  --c-accent-soft: #34221a;
+  --c-leaf: #8fbf92;
+  --c-sky: #8cbfe6;
+  --c-warn: #f0c674;
+  --c-warn-bg: #35290f;
+  --c-map: #26231f;
+  --c-map-line: #4a433a;
+  --c-map-hot: #5a3525;
+  color-scheme: dark;
 }
 
 html {
   scroll-behavior: smooth;
+  -webkit-tap-highlight-color: transparent;
 }
 
 body {
-  font-family: system-ui, "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif;
+  font-family: system-ui, -apple-system, "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif;
   font-feature-settings: "tnum" 1;
-  background: var(--color-oat);
-  color: var(--color-ink);
+  background:
+    radial-gradient(1000px 420px at 0% -10%, color-mix(in srgb, var(--c-accent) 9%, transparent), transparent 70%),
+    radial-gradient(800px 380px at 100% 0%, color-mix(in srgb, var(--c-leaf) 7%, transparent), transparent 70%),
+    var(--c-bg);
+  background-attachment: fixed;
+  color: var(--c-ink);
+  transition: background-color 0.25s, color 0.25s;
+}
+
+/* 卡片內展開：原生 <details>，高度平滑展開（不支援的瀏覽器就直接打開） */
+details.expand::details-content {
+  block-size: 0;
+  overflow-y: clip;
+  opacity: 0;
+  transition:
+    block-size 0.32s cubic-bezier(0.2, 0.7, 0.2, 1),
+    opacity 0.25s,
+    content-visibility 0.32s allow-discrete;
+}
+details.expand[open]::details-content {
+  block-size: auto;
+  opacity: 1;
+}
+details.expand > summary {
+  list-style: none;
+  cursor: pointer;
+}
+details.expand > summary::-webkit-details-marker {
+  display: none;
+}
+details.expand[open] .chev {
+  transform: rotate(180deg);
 }
 
 .no-scrollbar {
@@ -27,4 +104,35 @@ body {
 }
 .no-scrollbar::-webkit-scrollbar {
   display: none;
+}
+
+/* 地圖：輪播的標點 */
+@keyframes pin-pop {
+  0% { transform: scale(0); opacity: 0; }
+  60% { transform: scale(1.25); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+@keyframes ripple {
+  0% { r: 3; opacity: 0.7; }
+  100% { r: 16; opacity: 0; }
+}
+@keyframes float-in {
+  from { transform: translateY(6px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+.pin-pop {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pin-pop 0.45s ease-out both;
+}
+.ripple {
+  animation: ripple 1.6s ease-out infinite;
+}
+.float-in {
+  animation: float-in 0.35s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pin-pop, .ripple, .float-in { animation: none; }
+  details.expand::details-content { transition: none; }
 }

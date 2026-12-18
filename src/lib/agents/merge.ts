@@ -69,7 +69,9 @@ export function mergeOffers(offers: Offer[], found: Extracted[], source: Source,
       conditions: e.conditions,
       advance: toAdvance(e),
       ...(e.validUntil && { validUntil: e.validUntil }),
+      ...(e.details?.length && { details: e.details }),
     };
+    const official = source.type === "official";
 
     if (!hit) {
       const slug = slugFor(e, taken);
@@ -83,8 +85,11 @@ export function mergeOffers(offers: Offer[], found: Extracted[], source: Source,
         party: toParty(e),
         sources: [source],
         lastSeen: source.date,
-        verifiedAt: null,
+        verifiedAt: official ? today : null,
         createdAt: today,
+        ...(e.website && { website: e.website }),
+        ...(e.cities?.length && { cities: e.cities }),
+        catV: 2,
       });
       changes.push({ at: today, type: "new", slug, brand: e.brand, url: source.url });
       continue;
@@ -95,6 +100,9 @@ export function mergeOffers(offers: Offer[], found: Extracted[], source: Source,
     if (source.date > hit.lastSeen) hit.lastSeen = source.date;
     hit.aliases = [...new Set([...(hit.aliases ?? []), ...e.aliases.filter((a) => keyOf(a) !== keyOf(hit.brand))])];
     if (!hit.aliases.length) delete hit.aliases;
+    if (!hit.website && e.website) hit.website = e.website;
+    if (e.cities?.length) hit.cities = [...new Set([...(hit.cities ?? []), ...e.cities])];
+    if (official) hit.verifiedAt = today;
 
     const newest = hit.sources.filter((s) => s.url !== source.url).reduce((d, s) => (s.date > d ? s.date : d), "");
     const officialLocked = Boolean(hit.verifiedAt) && source.type !== "official";
@@ -103,7 +111,13 @@ export function mergeOffers(offers: Offer[], found: Extracted[], source: Source,
       // 新文章沒提到的「提前時間規則」保留（例如每月 20 日發券），類別維持原本的
       const kinds = new Set(content.advance.map((a) => a.kind));
       const advance = [...content.advance, ...(hit.advance ?? []).filter((a) => !kinds.has(a.kind))];
-      Object.assign(hit, { ...content, category: hit.category, advance }, { party: toParty(e, hit.party) });
+      // 細節：新的優先，舊的沒被提到的保留
+      const keys = new Set((content.details ?? []).map((d) => d.k));
+      const details = [...(content.details ?? []), ...(hit.details ?? []).filter((d) => !keys.has(d.k))].slice(0, 15);
+      Object.assign(hit, { ...content, category: hit.category, advance, ...(details.length && { details }) }, { party: toParty(e, hit.party) });
+      // 新內容沒寫期限 → 舊期限不適用；有新來源提到就不再算過期
+      if (!content.validUntil) delete hit.validUntil;
+      delete hit.expired;
       if (!hit.group && e.group) hit.group = e.group;
       changes.push({ at: today, type: "update", slug: hit.slug, brand: hit.brand, url: source.url, note: before === JSON.stringify(hit.perks) ? "內容相同" : "優惠內容更新" });
     } else if (!known) {
