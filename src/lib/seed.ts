@@ -1,0 +1,166 @@
+// 種子資料：資料庫還是空的時候用來初始化，資料庫連不上時 build 也用它（DTA 的 snapshot 做法）
+// 整理自 NOWNEWS 2026-01-02（媒體來源，非官方）。之後的新資料由每日自動流程從各媒體 RSS／sitemap 累積。
+import type { Advance, Category, Offer, Party, Perk, Source, Tag } from "./offers";
+
+const NOWNEWS: Source = {
+  title: "NOWNEWS〈2026全台55大餐飲生日優惠〉",
+  url: "https://www.nownews.com/news/6771393",
+  date: "2026-01-02",
+  type: "media",
+  site: "www.nownews.com",
+};
+
+const base = { sources: [NOWNEWS], lastSeen: NOWNEWS.date, verifiedAt: null, createdAt: "2026-12-19" };
+
+// ---------- 集團共用條件 ----------
+const WOWPRIME_COND = [
+  "下載「王品瘋美食」App 並註冊會員",
+  "壽星券於生日前一個月底派送到 App 票匣",
+  "用券時須出示身分證件",
+];
+const WOWPRIME_ADV: Advance[] = [{ what: "下載「王品瘋美食」App 並註冊會員", kind: "beforeMonth" }];
+
+function wowprime(slug: string, brand: string, category: Category, tags: Tag[], perks: Perk[], party?: Party): Offer {
+  return { ...base, slug, brand, group: "王品集團", category, tags, perks, conditions: WOWPRIME_COND, advance: WOWPRIME_ADV, party };
+}
+
+const SHIN_COND = [
+  "註冊「iEAT饗愛吃」App 會員",
+  "每月 20 日發 96 折券到會員帳戶（新會員註冊隔日發送）",
+  "生日當月出示會員條碼點數兩倍",
+  "不得與其他優惠併用",
+];
+const SHIN_ADV: Advance[] = [{ what: "註冊「iEAT饗愛吃」App 會員（每月 20 日發券）", kind: "prevMonthDay", day: 20 }];
+
+function shin(slug: string, brand: string, category: Category, perks: Perk[], extra: string[] = [], party?: Party): Offer {
+  return { ...base, slug, brand, group: "饗賓餐飲集團", category, tags: ["discount", "points"], perks, conditions: [...SHIN_COND, ...extra], advance: SHIN_ADV, party };
+}
+
+const SUSHIEXP_COND = ["下載爭鮮 App 並註冊會員", "生日當月享總價值 200 元品牌好禮券", "生日當天消費點數雙倍"];
+const SUSHIEXP_ADV: Advance[] = [{ what: "下載爭鮮 App 並註冊會員", kind: "beforeMonth" }];
+
+function sushiexp(slug: string, brand: string, gift: string): Offer {
+  return {
+    ...base, slug, brand, group: "爭鮮餐飲集團", category: "restaurant", tags: ["gift", "points"],
+    perks: [{ period: "month", text: `生日當月消費送${gift}` }], conditions: SUSHIEXP_COND, advance: SUSHIEXP_ADV,
+  };
+}
+
+export const SEED_OFFERS: Offer[] = [
+  // ----- 火鍋 -----
+  { ...base, slug: "thai-pot", party: { minSpend: 2000 }, brand: "泰滾泰式火鍋", category: "hotpot", tags: ["age-count"],
+    perks: [{ period: "month", text: "幾歲就送幾隻蝦" }],
+    conditions: ["單點消費滿 2,000 元", "每桌限 1 位壽星", "訂位時備註慶生"],
+    advance: [{ what: "訂位並備註慶生", kind: "daysBefore", days: 1 }] },
+  { ...base, slug: "chiba-hotpot", brand: "千葉火鍋／享千葉火鍋", category: "hotpot", tags: ["discount"],
+    perks: [{ period: "month", text: "不限人數同行 9 折；黑卡壽星本人最低 5 折起" }],
+    conditions: ["需為味來卡會員（普卡免費加入，享 88 折／9 折）"],
+    advance: [{ what: "加入味來卡會員", kind: "beforeMonth" }] },
+  { ...base, slug: "little-mongolian", party: { minSpend: 500 }, brand: "小蒙牛精緻鍋物", category: "hotpot", tags: ["gift"],
+    perks: [{ period: "month", text: "消費滿 500 元送禮品一份" }, { period: "day", text: "消費滿 2,000 元送 30cm 牛牛玩偶" }],
+    conditions: ["兩項優惠不得併用"] },
+  { ...base, slug: "shabu-nonna", brand: "涮乃葉", category: "hotpot", tags: ["gift"],
+    perks: [{ period: "month", text: "免費升級蛤蜊鮮湯或麻辣湯" }, { period: "day", text: "送鴨肉丸六顆或帶殼小鮑魚三顆" }],
+    conditions: ["到店消費"] },
+  { ...base, slug: "rou-duo-duo", brand: "肉多多火鍋", category: "hotpot", tags: ["gift"],
+    perks: [{ period: "month", text: "送 200g 生日肉蛋糕" }],
+    conditions: ["下載「樂多多」App 並加入會員", "到店消費"],
+    advance: [{ what: "下載「樂多多」App 並加入會員", kind: "beforeMonth" }] },
+  { ...base, slug: "sajiao", party: { minSpend: 1500 }, brand: "灑椒麻辣鴛鴦火鍋", category: "hotpot", tags: ["age-count", "gift"],
+    perks: [{ period: "day", text: "幾歲送幾片肉（每日限 3 組）" }, { period: "month", text: "送白蝦 50 隻" }],
+    conditions: ["單桌消費滿 1,500 元", "須提前一天電話預約並告知", "同桌當日與當月壽星擇一"],
+    advance: [{ what: "電話預約並告知使用壽星活動", kind: "daysBefore", days: 1 }] },
+
+  // ----- 燒肉 -----
+  { ...base, slug: "gyu-kaku", brand: "牛角日本燒肉", category: "bbq", tags: ["discount"],
+    perks: [{ period: "unknown", text: "依會員等級：200 元抵用券／4 人同行 85 折／4 人同行 8 折" }],
+    conditions: ["需成為會員，優惠依等級不同"],
+    advance: [{ what: "加入牛角會員", kind: "beforeMonth" }] },
+  { ...base, slug: "yakiniku-zhong", party: { minSpend: 599, minPeople: 2 }, brand: "燒肉眾", category: "bbq", tags: ["discount"],
+    perks: [{ period: "month", text: "兩人同行、壽星本人 8 折" }],
+    conditions: ["消費滿 599 元", "到店內用"] },
+  { ...base, slug: "yeyan", party: { minPeople: 2 }, brand: "野宴／極野宴", category: "bbq", tags: ["discount", "gift"],
+    perks: [{ period: "unknown", text: "2 人以上點大滿足餐壽星 6 折；或 4 人以上點奢華餐送胸腹肉蛋糕（二選一）" }],
+    conditions: ["加入野宴 LINE 官方帳號會員"],
+    advance: [{ what: "加入野宴 LINE 官方帳號", kind: "beforeMonth" }] },
+  { ...base, slug: "tong-hua", brand: "燒肉同話", group: "這一鍋餐飲集團", category: "bbq", tags: ["gift", "discount"],
+    perks: [{ period: "month", text: "送壽星肉蛋糕" }, { period: "day", text: "當次用餐 9 折" }],
+    conditions: ["下載「這一鍋餐飲集團」App 並註冊會員", "每月 15 日發送下個月的壽星券"],
+    advance: [{ what: "下載「這一鍋」App 並註冊會員（每月 15 日發下月券）", kind: "prevMonthDay", day: 15 }] },
+  { ...base, slug: "kanpai", brand: "乾杯燒肉居酒屋", group: "乾杯集團", category: "bbq", tags: ["gift", "points"],
+    perks: [{ period: "day", text: "送燒肉蛋糕一份，KANPAI POINTS 3 倍（最高 1,000 點）" }],
+    conditions: ["需事先訂位並主動告知"],
+    advance: [{ what: "訂位並告知壽星", kind: "daysBefore", days: 1 }] },
+
+  // ----- 吃到飽 -----
+  { ...base, slug: "hilton-taipei-market", party: { minPeople: 4 }, brand: "台北新板希爾頓 悅．市集", category: "buffet", tags: ["free-meal"],
+    perks: [{ period: "month", text: "四人同行、壽星一人免費（八人需兩位壽星，依此類推）" }],
+    conditions: ["出示有效身分證件", "需提前一日訂位並告知"],
+    advance: [{ what: "訂位並告知使用壽星方案", kind: "daysBefore", days: 1 }] },
+  { ...base, slug: "united-paris", brand: "聯上大飯店 帕里巴黎自助餐廳", category: "buffet", tags: ["discount"],
+    perks: [{ period: "day", text: "平日 6 折、假日 8 折" }],
+    conditions: ["限壽星本人"] },
+  { ...base, slug: "feng-food", party: { minPeople: 4 }, brand: "豐 FOOD 海陸百匯", category: "buffet", tags: ["free-meal"],
+    perks: [{ period: "month", text: "平日四人同行一人免費；假日四人同行一人半價" }],
+    conditions: ["以價低者為折扣"] },
+  { ...base, slug: "garden-hotel-taipei", party: { minPeople: 4 }, brand: "台北花園大飯店 饗聚廚房／花園 thai thai", aliases: ["饗聚廚房", "花園thai thai", "台北花園大飯店"], category: "buffet", tags: ["free-meal", "discount", "gift"],
+    perks: [{ period: "day", text: "4 位成人同行，壽星本人免費" }, { period: "month", text: "壽星 7 折" }],
+    conditions: ["4 位成人同行", "饗聚廚房另贈生日蛋糕"] },
+  shin("eatogether", "饗食天堂", "buffet", [{ period: "month", text: "96 折券一張＋生日獻禮" }], ["人數上限 8 人"], { maxPeople: 8 }),
+  shin("fruitful-food", "果然匯", "buffet", [{ period: "month", text: "96 折券一張" }], ["人數上限 8 人"], { maxPeople: 8 }),
+  shin("xiang-xiang", "饗饗／旭集", "buffet", [{ period: "window", text: "生日前後三天憑 96 折券兌換生日獻禮" }]),
+
+  // ----- 餐廳 -----
+  { ...base, slug: "pizza-bodo", party: { minSpend: 500, minPeople: 4 }, brand: "薄多義", category: "restaurant", tags: ["age-count"],
+    perks: [{ period: "month", text: "幾歲送幾隻雞翅" }],
+    conditions: ["低消 500 元（含服務費）", "4 人以上訂位", "每桌限一次，每月名額有限"],
+    advance: [{ what: "電話或門市預約", kind: "daysBefore", days: 3 }] },
+  { ...base, slug: "golden-abv", brand: "金色三麥", category: "restaurant", tags: ["gift"],
+    perks: [{ period: "month", text: "送甜點一份" }, { period: "day", text: "送 6 吋蛋糕" }],
+    conditions: ["加入會員並使用線上訂位"],
+    advance: [{ what: "加入金色三麥會員", kind: "beforeMonth" }, { what: "線上訂位", kind: "daysBefore", days: 1 }] },
+  { ...base, slug: "harbour-buffet", brand: "漢來海港餐廳", category: "buffet", tags: ["discount", "gift"],
+    perks: [{ period: "day", text: "平日 8 折＋原價 10%、假日 85 折＋原價 10%，另贈小禮" }],
+    conditions: ["限壽星本人，同行者不適用", "春節連假、母親節不適用"] },
+  { ...base, slug: "shangri-la-far-eastern", party: { maxPeople: 10 }, brand: "台北遠東香格里拉", category: "restaurant", tags: ["discount"],
+    perks: [{ period: "day", text: "8 折" }, { period: "month", text: "85 折（午餐、下午茶、晚餐）" }],
+    conditions: ["持證件", "10 人以內同桌同享"],
+    advance: [{ what: "訂位", kind: "daysBefore", days: 3 }] },
+  { ...base, slug: "intercontinental-kaohsiung", brand: "高雄洲際酒店", category: "restaurant", tags: ["discount", "gift"],
+    perks: [{ period: "month", text: "同行賓客 8 折，送生日甜點" }],
+    conditions: ["限指定餐廳"] },
+  shin("kaifan", "開飯川食堂", "restaurant", [{ period: "month", text: "96 折券一張" }]),
+  shin("siam-more", "饗泰多", "restaurant", [{ period: "month", text: "96 折券一張" }]),
+  shin("pearl-shin", "真珠", "restaurant", [{ period: "month", text: "96 折券一張" }]),
+  shin("cat-sushi", "貓將壽司", "restaurant", [{ period: "month", text: "96 折券一張" }]),
+  shin("xiaofuli", "小福利麻辣鍋", "hotpot", [{ period: "month", text: "96 折券一張" }], ["人數上限 8 人"], { maxPeople: 8 }),
+  sushiexp("sushi-express", "爭鮮迴轉壽司", "鮮魚味噌湯 2 碗＋鮭魚生魚片 1 份"),
+  sushiexp("sushi-express-plus", "爭鮮PLUS", "鮮魚味噌湯 2 碗＋鮭魚生魚片 1 份"),
+  sushiexp("magic-touch", "MAGiC TOUCH", "海帶鮮魚味噌湯 2 碗＋鮭魚生魚片 1 份"),
+  sushiexp("sushi-express-gogo", "爭鮮gogo", "爭鮮多多君 1 瓶"),
+  sushiexp("teishoku-8", "定食8", "黃金脆薯 1 份"),
+
+  // ----- 王品集團 -----
+  wowprime("yakiyan", "原燒", "bbq", ["gift", "discount"],
+    [{ period: "month", text: "憑券內用多人套餐送松阪豬玫瑰花" }, { period: "day", text: "多人套餐 85 折" }]),
+  wowprime("wangsteak", "王品牛排", "restaurant", ["discount"], [{ period: "month", text: "個人饗宴套餐 9 折（外帶自取亦可）" }]),
+  wowprime("ju", "聚", "hotpot", ["discount", "gift"],
+    [{ period: "month", text: "壽星本人單人套餐 88 折" }, { period: "day", text: "打卡送富士肉肉山一份" }]),
+  wowprime("ikki", "藝奇", "restaurant", ["discount"], [{ period: "month", text: "單客套餐 9 折" }]),
+  wowprime("chamonix", "夏慕尼", "restaurant", ["discount"], [{ period: "month", text: "單客套餐 88 折" }]),
+  wowprime("tasty", "西堤牛排", "restaurant", ["discount"], [{ period: "month", text: "單客經典套餐 9 折" }]),
+  wowprime("tokiya", "陶板屋", "restaurant", ["discount"], [{ period: "month", text: "單客經典套餐 9 折" }]),
+  wowprime("pintian", "品田牧場", "restaurant", ["discount"], [{ period: "month", text: "單客套餐 88 折" }]),
+  wowprime("putien", "莆田", "restaurant", ["gift"], [{ period: "month", text: "消費滿 500 元送手作瑪德蓮花束" }], { minSpend: 500 }),
+  wowprime("qinghuajiao", "青花驕", "hotpot", ["gift"], [{ period: "month", text: "消費即送綠豆糕一份" }]),
+  wowprime("xiangya", "享鴨", "restaurant", ["gift"], [{ period: "month", text: "消費即送醬香鴨翅一份" }]),
+  wowprime("fenghe", "丰禾", "restaurant", ["gift"], [{ period: "month", text: "單筆滿 500 元送豬腳麵線" }], { minSpend: 500 }),
+  wowprime("wagyu-shabu", "和牛涮", "hotpot", ["discount"], [{ period: "month", text: "指定和牛套餐單客 9 折" }]),
+  wowprime("xiang-la", "向辣", "hotpot", ["discount"], [{ period: "month", text: "壽星單客套餐 9 折" }]),
+  wowprime("ga-guo", "尬鍋", "hotpot", ["gift"], [{ period: "month", text: "不限金額消費送壽桃一份" }]),
+  wowprime("rou-ci-fang", "肉次方", "bbq", ["discount"], [{ period: "month", text: "指定套餐單客 9 折" }]),
+  wowprime("hanzen", "阪前", "restaurant", ["gift"], [{ period: "month", text: "1,880 元套餐送生乳捲一份" }]),
+  wowprime("jiuxiang", "就饗", "restaurant", ["gift"], [{ period: "month", text: "套餐送松露起司烘蛋" }]),
+  wowprime("jingu", "金咕", "hotpot", ["gift"], [{ period: "month", text: "壽星消費滿 500 元送米淇淋贈菜" }], { minSpend: 500 }),
+];
+

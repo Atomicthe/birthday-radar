@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { CATEGORIES, PERIOD_LABEL, type Offer } from "@/lib/offers";
+import { CATEGORIES, PERIOD_LABEL, trustOf, type Offer } from "@/lib/offers";
 
 export function mapsUrl(o: Offer) {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(o.brand.split("／")[0])}`;
@@ -29,13 +29,12 @@ export function PartyChips({ o }: { o: Offer }) {
 }
 
 export function VerifyBadge({ o }: { o: Offer }) {
-  return o.verifiedAt ? (
-    <span className="rounded-md bg-leaf/10 px-2 py-0.5 text-[11px] text-leaf">✓ {o.verifiedAt} 官方查證</span>
-  ) : (
-    <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[11px] text-amber-800" title={`資料來源：${o.source.title}（${o.source.date}）`}>
-      待查證・{o.source.date.slice(0, 7)} 媒體資料
-    </span>
-  );
+  const t = trustOf(o);
+  const tip = `最近一次有來源提到：${o.lastSeen}，共 ${o.sources.length} 個來源`;
+  if (t === "official") return <span className="shrink-0 rounded-md bg-leaf/10 px-2 py-0.5 text-[11px] text-leaf">✓ {o.verifiedAt} 官方查證</span>;
+  if (t === "multi") return <span className="shrink-0 rounded-md bg-sky-100 px-2 py-0.5 text-[11px] text-sky-800" title={tip}>{o.sources.length} 個來源・{o.lastSeen.slice(0, 7)}</span>;
+  if (t === "stale") return <span className="shrink-0 rounded-md bg-zinc-200 px-2 py-0.5 text-[11px] text-zinc-600" title={tip}>可能已過期・{o.lastSeen.slice(0, 7)}</span>;
+  return <span className="shrink-0 rounded-md bg-amber-100 px-2 py-0.5 text-[11px] text-amber-800" title={tip}>待查證・{o.lastSeen.slice(0, 7)} 媒體資料</span>;
 }
 
 export default function OfferCard({ o }: { o: Offer }) {

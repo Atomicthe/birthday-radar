@@ -4,9 +4,10 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { daysBetween, fmt, fmtFull, loadBirthday, nextBirthday, saveBirthday, todosFor, type Birthday } from "@/lib/birthday";
 import { buildIcs, downloadIcs } from "@/lib/ics";
+import type { Offer } from "@/lib/offers";
 
 /** compact：首頁用的精簡版 */
-export default function MyBirthday({ compact = false }: { compact?: boolean }) {
+export default function MyBirthday({ offers, compact = false }: { offers: Offer[]; compact?: boolean }) {
   const [b, setB] = useState<Birthday | null>(null);
   const [ready, setReady] = useState(false);
   const [m, setM] = useState(1);
@@ -23,9 +24,9 @@ export default function MyBirthday({ compact = false }: { compact?: boolean }) {
     if (!b) return null;
     const today = new Date();
     const bd = nextBirthday(b, today);
-    const todos = todosFor(b, today);
+    const todos = todosFor(b, offers, today);
     return { today, bd, todos, left: daysBetween(today, bd) };
-  }, [b]);
+  }, [b, offers]);
 
   if (!ready) return <div className="h-40 animate-pulse rounded-2xl bg-oat-200/60" />;
 

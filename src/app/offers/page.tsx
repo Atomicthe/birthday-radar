@@ -1,5 +1,10 @@
 import type { Metadata } from "next";
+import { getOffers, sortOffers } from "@/lib/data";
 import OfferBrowser from "../OfferBrowser";
+
+// 每 6 小時最多重新產生一次；資料庫連不上時保留上一版
+export const revalidate = 21600;
+
 
 export const metadata: Metadata = {
   title: "壽星優惠查詢：依類別、期間、條件篩選",
@@ -7,11 +12,12 @@ export const metadata: Metadata = {
   alternates: { canonical: "/offers" },
 };
 
-export default function OffersPage() {
+export default async function OffersPage() {
+  const offers = sortOffers(await getOffers());
   return (
     <div className="space-y-4">
       <h1 className="text-xl font-bold">找壽星優惠</h1>
-      <OfferBrowser />
+      <OfferBrowser offers={offers} />
     </div>
   );
 }

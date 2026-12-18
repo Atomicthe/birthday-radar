@@ -1,5 +1,10 @@
 import type { Metadata } from "next";
+import { getOffers } from "@/lib/data";
 import MyBirthday from "../MyBirthday";
+
+// 每 6 小時最多重新產生一次；資料庫連不上時保留上一版
+export const revalidate = 21600;
+
 
 export const metadata: Metadata = {
   title: "我的生日：會員提前註冊提醒",
@@ -7,11 +12,12 @@ export const metadata: Metadata = {
   alternates: { canonical: "/me" },
 };
 
-export default function MePage() {
+export default async function MePage() {
+  const offers = await getOffers();
   return (
     <div className="space-y-4">
       <h1 className="text-xl font-bold">🎂 我的生日</h1>
-      <MyBirthday />
+      <MyBirthday offers={offers} />
       <div className="space-y-2 rounded-xl bg-oat-200/60 p-4 text-sm text-mute">
         <p className="font-semibold text-ink">為什麼要提前？</p>
         <p>很多品牌的壽星券是在生日的「前一個月」就發到會員帳戶，例如每月 15 日或 20 日發下個月的券，月底才加入會員就可能錯過。</p>

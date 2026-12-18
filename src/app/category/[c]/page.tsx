@@ -1,12 +1,15 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { CATEGORIES, OFFERS, usedCategories, type Category } from "@/lib/offers";
+import { CATEGORIES, usedCategories, type Category } from "@/lib/offers";
+import { getOffers, sortOffers } from "@/lib/data";
 import OfferCard from "../../OfferCard";
 
 export const dynamicParams = false;
+// 每 6 小時最多重新產生一次；資料庫連不上時保留上一版
+export const revalidate = 21600;
 
-export function generateStaticParams() {
-  return usedCategories().map((c) => ({ c }));
+export async function generateStaticParams() {
+  return usedCategories(await getOffers()).map((c) => ({ c }));
 }
 
 export async function generateMetadata({ params }: { params: Promise<{ c: string }> }): Promise<Metadata> {
@@ -23,7 +26,7 @@ export default async function CategoryPage({ params }: { params: Promise<{ c: st
   const c = (await params).c as Category;
   const cat = CATEGORIES[c];
   if (!cat) notFound();
-  const list = OFFERS.filter((o) => o.category === c);
+  const list = sortOffers((await getOffers()).filter((o) => o.category === c));
   return (
     <div className="space-y-4">
       <h1 className="text-xl font-bold">{cat.emoji} {cat.seo}（{list.length}）</h1>

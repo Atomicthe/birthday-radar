@@ -1,10 +1,15 @@
 import Link from "next/link";
-import { CATEGORIES, OFFERS, TAGS, usedCategories, usedTags } from "@/lib/offers";
+import { getOffers, sortOffers } from "@/lib/data";
+import { CATEGORIES, TAGS, usedCategories, usedTags } from "@/lib/offers";
 import MyBirthday from "./MyBirthday";
 import OfferCard from "./OfferCard";
 
-export default function Home() {
-  const freeMeal = OFFERS.filter((o) => o.tags.includes("free-meal"));
+// 每 6 小時最多重新產生一次；資料庫連不上時保留上一版
+export const revalidate = 21600;
+
+export default async function Home() {
+  const OFFERS = await getOffers();
+  const freeMeal = sortOffers(OFFERS.filter((o) => o.tags.includes("free-meal"))).slice(0, 8);
   return (
     <div className="space-y-8">
       <section className="space-y-2 pt-2">
@@ -16,12 +21,12 @@ export default function Home() {
         </p>
       </section>
 
-      <MyBirthday compact />
+      <MyBirthday offers={OFFERS} compact />
 
       <section className="space-y-3">
         <h2 className="font-bold">依類別找</h2>
         <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
-          {usedCategories().map((c) => (
+          {usedCategories(OFFERS).map((c) => (
             <Link key={c} href={`/category/${c}`} className="rounded-2xl border border-oat-300/70 bg-white/60 p-3 text-center text-sm hover:border-accent">
               <div className="text-2xl">{CATEGORIES[c].emoji}</div>
               {CATEGORIES[c].label}
@@ -29,7 +34,7 @@ export default function Home() {
           ))}
         </div>
         <div className="flex flex-wrap gap-2">
-          {usedTags().map((t) => (
+          {usedTags(OFFERS).map((t) => (
             <Link key={t} href={`/tag/${t}`} className="rounded-full border border-oat-300 bg-white/60 px-3 py-1.5 text-sm hover:border-accent">
               {TAGS[t].emoji} {TAGS[t].label}
             </Link>

@@ -1,18 +1,22 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { bySlug, CATEGORIES, OFFERS, PERIOD_LABEL, TAGS } from "@/lib/offers";
+import { getOffer, getOffers } from "@/lib/data";
+import { CATEGORIES, PERIOD_LABEL, TAGS } from "@/lib/offers";
 import { REPORT_URL, SITE_URL } from "@/lib/site";
 import OfferCard, { mapsUrl, PartyChips, VerifyBadge } from "../../OfferCard";
 
-export const dynamicParams = false;
+// 新收錄的品牌不用重新部署，第一次有人看時產生
+export const dynamicParams = true;
+// 每 6 小時最多重新產生一次；資料庫連不上時保留上一版
+export const revalidate = 21600;
 
-export function generateStaticParams() {
-  return OFFERS.map((o) => ({ slug: o.slug }));
+export async function generateStaticParams() {
+  return (await getOffers()).map((o) => ({ slug: o.slug }));
 }
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
-  const o = bySlug((await params).slug);
+  const o = await getOffer((await params).slug);
   if (!o) return {};
   const first = o.perks.map((p) => `${PERIOD_LABEL[p.period]}${p.text}`).join("；");
   return {
@@ -23,8 +27,9 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 }
 
 export default async function BrandPage({ params }: { params: Promise<{ slug: string }> }) {
-  const o = bySlug((await params).slug);
+  const o = await getOffer((await params).slug);
   if (!o) notFound();
+  const OFFERS = await getOffers();
   const cat = CATEGORIES[o.category];
   const related = OFFERS.filter((x) => x.slug !== o.slug && (x.group ? x.group === o.group : x.category === o.category)).slice(0, 4);
 
@@ -114,10 +119,17 @@ export default async function BrandPage({ params }: { params: Promise<{ slug: st
         )}
       </div>
 
-      <p className="text-xs text-mute">
-        資料來源：<a href={o.source.url} target="_blank" rel="noopener noreferrer" className="underline">{o.source.title}</a>（{o.source.date}）。
-        {o.verifiedAt ? `最後查證 ${o.verifiedAt}。` : "尚未與官方公告核對，內容可能已變動。"}優惠以品牌官方公告為準。
-      </p>
+      <section className="space-y-1 text-xs text-mute">
+        <p className="font-semibold text-ink">資料來源（{o.sources.length}）</p>
+        <ul className="space-y-0.5">
+          {o.sources.slice(0, 8).map((s) => (
+            <li key={s.url}>
+              {s.date}・<a href={s.url} target="_blank" rel="noopener noreferrer" className="underline">{s.title}</a>
+            </li>
+          ))}
+        </ul>
+        <p>{o.verifiedAt ? `最後官方查證 ${o.verifiedAt}。` : "尚未與官方公告核對，內容可能已變動。"}優惠以品牌官方公告為準。</p>
+      </section>
 
       {related.length > 0 && (
         <section className="space-y-3">

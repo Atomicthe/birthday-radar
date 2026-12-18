@@ -1,4 +1,4 @@
-import { OFFERS, type Advance, type Offer } from "./offers";
+import type { Advance, Offer } from "./offers";
 
 export type Birthday = { m: number; d: number }; // m: 1-12
 
@@ -58,7 +58,7 @@ export function deadlineFor(a: Advance, birthday: Date): Date {
 export type Todo = { what: string; kind: Advance["kind"]; date: Date; offers: Offer[] };
 
 /** 這次生日要先準備的事項，依日期排序 */
-export function todosFor(b: Birthday, today = new Date(), offers = OFFERS): Todo[] {
+export function todosFor(b: Birthday, offers: Offer[], today = new Date()): Todo[] {
   const bd = nextBirthday(b, today);
   const map = new Map<string, Todo>();
   for (const offer of offers) {

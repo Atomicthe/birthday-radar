@@ -1,10 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { OFFERS, type Offer } from "@/lib/offers";
+import { getOffers, sortOffers } from "@/lib/data";
+import type { Offer } from "@/lib/offers";
 import OfferCard from "../../OfferCard";
 
 export const dynamicParams = false;
+// 每 6 小時最多重新產生一次；資料庫連不上時保留上一版
+export const revalidate = 21600;
 
 export function generateStaticParams() {
   return Array.from({ length: 12 }, (_, i) => ({ m: String(i + 1) }));
@@ -28,6 +31,7 @@ export async function generateMetadata({ params }: { params: Promise<{ m: string
 export default async function MonthPage({ params }: { params: Promise<{ m: string }> }) {
   const m = parse((await params).m);
   if (!m) notFound();
+  const OFFERS = sortOffers(await getOffers());
   const prev = m === 1 ? 12 : m - 1;
   const lastDay = new Date(2027, prev, 0).getDate();
 

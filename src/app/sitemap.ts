@@ -1,13 +1,17 @@
 import type { MetadataRoute } from "next";
-import { OFFERS, usedCategories, usedTags } from "@/lib/offers";
+import { getOffers } from "@/lib/data";
+import { usedCategories, usedTags } from "@/lib/offers";
 import { SITE_URL } from "@/lib/site";
 
-export default function sitemap(): MetadataRoute.Sitemap {
+export const revalidate = 21600;
+
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  const OFFERS = await getOffers();
   const paths = [
     "/", "/offers", "/party", "/me", "/about",
     ...OFFERS.map((o) => `/brand/${o.slug}`),
-    ...usedCategories().map((c) => `/category/${c}`),
-    ...usedTags().map((t) => `/tag/${t}`),
+    ...usedCategories(OFFERS).map((c) => `/category/${c}`),
+    ...usedTags(OFFERS).map((t) => `/tag/${t}`),
     ...Array.from({ length: 12 }, (_, i) => `/month/${i + 1}`),
   ];
   return paths.map((p) => ({ url: `${SITE_URL}${p}` }));

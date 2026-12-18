@@ -1,0 +1,158 @@
+import type { Metadata } from "next";
+import { dailyCap, type Usage } from "@/lib/agents/gemini";
+import type { Change } from "@/lib/agents/merge";
+import { K, type QueueItem, type RunLog, type SeenEntry, type Signal } from "@/lib/agents/run";
+import { SOURCES } from "@/lib/agents/sources";
+import { trustOf, type Offer } from "@/lib/offers";
+import { readJson, storeKind } from "@/lib/store";
+
+export const metadata: Metadata = { title: "後台狀態", robots: { index: false } };
+export const dynamic = "force-dynamic";
+
+const box = "rounded-2xl border border-oat-300/70 bg-white/70 p-4";
+const fmt = (iso: string) => new Date(iso).toLocaleString("zh-TW", { timeZone: "Asia/Taipei", hour12: false });
+
+export default async function AdminPage() {
+  let error = "";
+  let data: {
+    offers: Offer[] | null;
+    runs: RunLog[] | null;
+    queue: QueueItem[] | null;
+    seen: Record<string, SeenEntry> | null;
+    history: Change[] | null;
+    usage: Usage | null;
+    signals: { at: string; list: Signal[] } | null;
+  } = { offers: null, runs: null, queue: null, seen: null, history: null, usage: null, signals: null };
+  try {
+    const [offers, runs, queue, seen, history, usage, signals] = await Promise.all([
+      readJson<Offer[]>(K.offers),
+      readJson<RunLog[]>(K.runs),
+      readJson<QueueItem[]>(K.queue),
+      readJson<Record<string, SeenEntry>>(K.seen),
+      readJson<Change[]>(K.history),
+      readJson<Usage>("gemini-usage"),
+      readJson<{ at: string; list: Signal[] }>(K.signals),
+    ]);
+    data = { offers, runs, queue, seen, history, usage, signals };
+  } catch (e) {
+    error = (e as Error).message;
+  }
+  const offers = data.offers ?? [];
+  const trust = { official: 0, multi: 0, single: 0, stale: 0 };
+  for (const o of offers) trust[trustOf(o)]++;
+  const last = data.runs?.[0];
+  const days = Object.entries(data.usage ?? {}).sort((a, b) => b[0].localeCompare(a[0])).slice(0, 7);
+  const seenList = Object.entries(data.seen ?? {}).sort((a, b) => b[1].at.localeCompare(a[1].at)).slice(0, 15);
+
+  return (
+    <div className="space-y-5 text-sm">
+      <h1 className="text-xl font-bold">後台狀態</h1>
+      <p className="text-xs text-mute">資料庫：{storeKind() === "redis" ? "Upstash Redis" : "本機檔案 .data/"}・每日流程由 Vercel Cron 於台灣時間 03:00 啟動</p>
+      {error && <p className="rounded-xl bg-red-100 p-3 text-red-800">⚠️ 資料庫讀取失敗：{error}</p>}
+
+      <div className="grid gap-3 sm:grid-cols-4">
+        {[
+          ["收錄品牌", offers.length],
+          ["多來源／官方", `${trust.multi}／${trust.official}`],
+          ["待讀文章", data.queue?.length ?? 0],
+          ["讀過的文章", Object.keys(data.seen ?? {}).length],
+        ].map(([k, v]) => (
+          <div key={k} className={box}>
+            <div className="text-xs text-mute">{k}</div>
+            <div className="text-2xl font-bold">{v}</div>
+          </div>
+        ))}
+      </div>
+
+      <section className={box}>
+        <h2 className="mb-2 font-semibold">最近執行</h2>
+        {!data.runs?.length ? (
+          <p className="text-mute">還沒有執行紀錄。</p>
+        ) : (
+          <table className="w-full text-xs">
+            <thead className="text-left text-mute">
+              <tr><th>時間</th><th>新文章</th><th>讀了</th><th>整理出</th><th>變動</th><th>剩餘</th><th>AI 次數</th><th>秒</th><th>錯誤</th></tr>
+            </thead>
+            <tbody>
+              {data.runs.slice(0, 10).map((r) => (
+                <tr key={r.at} className="border-t border-oat-200">
+                  <td>{fmt(r.at)}</td><td>{r.discovered}</td><td>{r.read}</td><td>{r.offersFound}</td><td>{r.changes}</td><td>{r.queueLeft}</td><td>{r.aiCalls}</td><td>{Math.round(r.ms / 1000)}</td>
+                  <td className="text-red-700">{r.errors.length || ""}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {last && (last.errors.length > 0 || last.notes.length > 0) && (
+          <ul className="mt-3 space-y-1 text-xs">
+            {last.errors.map((e) => <li key={e} className="text-red-700">⚠️ {e}</li>)}
+            {last.notes.map((n) => <li key={n} className="text-mute">・{n}</li>)}
+          </ul>
+        )}
+      </section>
+
+      <section className={box}>
+        <h2 className="mb-2 font-semibold">來源健康（最近一次偵察）</h2>
+        <ul className="grid gap-1 text-xs sm:grid-cols-2">
+          {SOURCES.map((s) => {
+            const f = data.runs?.find((r) => r.feeds.length)?.feeds.find((x) => x.id === s.id);
+            return (
+              <li key={s.id}>
+                {f ? (f.ok ? "🟢" : "🔴") : "⚪"} {s.name}：{f ? (f.ok ? `${f.items} 篇，相關 ${f.hits}` : f.error) : "尚未讀取"}
+              </li>
+            );
+          })}
+        </ul>
+        {data.signals && (
+          <div className="mt-3 text-xs">
+            <p className="font-medium">Google 新聞雷達：近 30 天常寫壽星優惠的網站（★＝還不在來源清單）</p>
+            <p className="text-mute">
+              {data.signals.list.slice(0, 15).map((s) => `${s.inSources ? "" : "★"}${s.site}（${s.count}）`).join("、")}
+            </p>
+          </div>
+        )}
+      </section>
+
+      <section className={box}>
+        <h2 className="mb-2 font-semibold">Gemini 用量（每日自家上限 {dailyCap()} 次）</h2>
+        <table className="w-full text-xs">
+          <thead className="text-left text-mute"><tr><th>日期</th><th>成功次數（依模型）</th><th>失敗</th><th>tokens</th><th>用完的模型</th></tr></thead>
+          <tbody>
+            {days.map(([d, u]) => (
+              <tr key={d} className="border-t border-oat-200">
+                <td>{d}</td>
+                <td>{Object.entries(u.calls).map(([m, n]) => `${m.replace("gemini-", "")}×${n}`).join("、") || "0"}</td>
+                <td>{u.failures}</td>
+                <td>{u.tokens.toLocaleString()}</td>
+                <td>{u.exhausted.join("、")}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+
+      <section className={box}>
+        <h2 className="mb-2 font-semibold">最近變動</h2>
+        <ul className="space-y-1 text-xs">
+          {(data.history ?? []).slice(0, 30).map((c, i) => (
+            <li key={i}>
+              {c.at}・{c.type === "new" ? "🆕 新品牌" : c.type === "update" ? "✏️ 更新" : "➕ 來源"}・<a href={`/brand/${c.slug}`} className="underline">{c.brand}</a>
+              {c.note ? `（${c.note}）` : ""}・<a href={c.url} target="_blank" rel="noopener noreferrer" className="text-mute underline">原文</a>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section className={box}>
+        <h2 className="mb-2 font-semibold">最近讀過的文章</h2>
+        <ul className="space-y-1 text-xs">
+          {seenList.map(([url, s]) => (
+            <li key={url} className="truncate">
+              {s.at}・{s.result}・<a href={url} target="_blank" rel="noopener noreferrer" className="text-mute underline">{url}</a>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </div>
+  );
+}

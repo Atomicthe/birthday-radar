@@ -1,10 +1,10 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { CATEGORIES, OFFERS, TAGS, type Category, type Offer, type Tag } from "@/lib/offers";
+import { CATEGORIES, TAGS, type Category, type Offer, type Tag } from "@/lib/offers";
 import OfferCard from "./OfferCard";
 
-type Props = { party?: boolean };
+type Props = { offers: Offer[]; party?: boolean };
 
 const chip = (on: boolean) =>
   `shrink-0 rounded-full border px-3 py-1.5 text-sm transition ${on ? "border-accent bg-accent text-white" : "border-oat-300 bg-white/60 text-ink hover:bg-oat-200"}`;
@@ -18,7 +18,7 @@ export function matchesParty(o: Offer, people: number, budget: number, room: "an
   return true;
 }
 
-export default function OfferBrowser({ party = false }: Props) {
+export default function OfferBrowser({ offers: OFFERS, party = false }: Props) {
   const [q, setQ] = useState("");
   const [cat, setCat] = useState<Category | "">("");
   const [tag, setTag] = useState<Tag | "">("");
@@ -28,7 +28,7 @@ export default function OfferBrowser({ party = false }: Props) {
   const [budget, setBudget] = useState(0); // 0 = 不限
   const [room, setRoom] = useState<"any" | "need">("any");
 
-  const cats = useMemo(() => [...new Set(OFFERS.map((o) => o.category))], []);
+  const cats = useMemo(() => [...new Set(OFFERS.map((o) => o.category))], [OFFERS]);
   const list = useMemo(() => {
     const kw = q.trim().toLowerCase();
     return OFFERS.filter((o) => {
@@ -39,7 +39,7 @@ export default function OfferBrowser({ party = false }: Props) {
       if (noAdvance && o.advance?.some((a) => a.kind !== "daysBefore")) return false;
       return matchesParty(o, people, budget, room);
     });
-  }, [q, cat, tag, period, noAdvance, people, budget, room]);
+  }, [OFFERS, q, cat, tag, period, noAdvance, people, budget, room]);
 
   const roomKnown = OFFERS.filter((o) => o.party?.room).length;
 
