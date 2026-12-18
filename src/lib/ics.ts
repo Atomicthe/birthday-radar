@@ -1,0 +1,43 @@
+import { fmtFull, type Todo } from "./birthday";
+import { SITE_NAME } from "./site";
+
+const ymd = (d: Date) => `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
+const esc = (s: string) => s.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\n/g, "\\n");
+
+/** 產生 .ics：每件事一個全天事件，前一天早上 9 點提醒 */
+export function buildIcs(todos: Todo[], birthday: Date): string {
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
+  const ev = (uid: string, date: Date, title: string, desc: string) => {
+    const end = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1);
+    return [
+      "BEGIN:VEVENT",
+      `UID:${uid}@birthday-radar`,
+      `DTSTAMP:${stamp}`,
+      `DTSTART;VALUE=DATE:${ymd(date)}`,
+      `DTEND;VALUE=DATE:${ymd(end)}`,
+      `SUMMARY:${esc(title)}`,
+      `DESCRIPTION:${esc(desc)}`,
+      "BEGIN:VALARM",
+      "ACTION:DISPLAY",
+      `DESCRIPTION:${esc(title)}`,
+      "TRIGGER:-PT15H",
+      "END:VALARM",
+      "END:VEVENT",
+    ].join("\r\n");
+  };
+  const events = todos.map((t, i) =>
+    ev(`${ymd(t.date)}-${i}`, t.date, `🎂 ${t.what}`, `最晚 ${fmtFull(t.date)} 前完成，才拿得到：${t.offers.map((o) => o.brand).join("、")} 的壽星優惠。\n優惠以官方公告為準。`),
+  );
+  events.push(ev(`bday-${ymd(birthday)}`, birthday, "🎂 生日快樂！記得帶證件", `${SITE_NAME}：出門前再確認一次店家規定。`));
+  return ["BEGIN:VCALENDAR", "VERSION:2.0", `PRODID:-//${SITE_NAME}//ZH-TW`, "CALSCALE:GREGORIAN", ...events, "END:VCALENDAR"].join("\r\n");
+}
+
+export function downloadIcs(content: string, filename: string) {
+  const blob = new Blob([content], { type: "text/calendar;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

@@ -1,0 +1,30 @@
+@import "tailwindcss";
+
+@theme {
+  --color-oat: #f7f5f0;
+  --color-oat-200: #ece8df;
+  --color-oat-300: #ddd7ca;
+  --color-ink: #2b2925;
+  --color-mute: #7a746a;
+  --color-accent: #c8643c;
+  --color-accent-50: #fbefe9;
+  --color-leaf: #5c7a5a;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  font-family: system-ui, "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif;
+  font-feature-settings: "tnum" 1;
+  background: var(--color-oat);
+  color: var(--color-ink);
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

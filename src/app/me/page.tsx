@@ -1,0 +1,22 @@
+import type { Metadata } from "next";
+import MyBirthday from "../MyBirthday";
+
+export const metadata: Metadata = {
+  title: "我的生日：會員提前註冊提醒",
+  description: "輸入生日，自動列出哪些品牌要在生日前先加入會員、先下載 App 或先訂位，一鍵加到手機行事曆。",
+  alternates: { canonical: "/me" },
+};
+
+export default function MePage() {
+  return (
+    <div className="space-y-4">
+      <h1 className="text-xl font-bold">🎂 我的生日</h1>
+      <MyBirthday />
+      <div className="space-y-2 rounded-xl bg-oat-200/60 p-4 text-sm text-mute">
+        <p className="font-semibold text-ink">為什麼要提前？</p>
+        <p>很多品牌的壽星券是在生日的「前一個月」就發到會員帳戶，例如每月 15 日或 20 日發下個月的券，月底才加入會員就可能錯過。</p>
+        <p>「加到行事曆」會下載一個 .ics 檔，iPhone 點開即可加入；Google 日曆可在電腦版「設定 → 匯入」。</p>
+      </div>
+    </div>
+  );
+}
