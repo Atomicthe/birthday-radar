@@ -38,9 +38,14 @@ jobs:
         id: budget
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          WANT: ${{ github.event.inputs.minutes || '300' }}
         run: |
-          private=$(gh api repos/${{ github.repository }} --jq .private)
-          want="${{ github.event.inputs.minutes || '300' }}"
+          private=$(gh api "repos/$REPO" --jq .private)
+          want="$WANT"
+          # 只接受數字，最多 320 分鐘
+          case "$want" in ''|*[!0-9]*) want=300;; esac
+          if [ "$want" -gt 320 ]; then want=320; fi
           if [ "$private" = "true" ]; then want=6; fi
           echo "minutes=$want" >> "$GITHUB_OUTPUT"
           echo "private=$private, 這次最多跑 $want 分鐘"
@@ -54,5 +59,5 @@ jobs:
           BREVO_SENDER_EMAIL: ${{ secrets.BREVO_SENDER_EMAIL }}
           ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
           RUN_MINUTES: ${{ steps.budget.outputs.minutes }}
-          FORCE: ${{ github.event.inputs.force || '0' }}
+          FORCE: ${{ github.event.inputs.force == '1' && '1' || '0' }}
         run: node --conditions=react-server --import tsx scripts/agent.mts
