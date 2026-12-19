@@ -8,8 +8,8 @@ import { readJson, writeJson } from "../store";
  * - 額度以「Google 專案」計算：這個網站最好用自己的專案金鑰，才不會搶到其他網站。
  */
 // 每個模型的免費額度各自計算 → 模型越多，每天能做的事越多（某個模型沒有免費額度時會自動標成用完、跳過）
-const LITE = ["gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-2.5-flash-lite"];
-const FLASH = ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash-preview", "gemini-2.5-flash"];
+const LITE = ["gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite"];
+const FLASH = ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash-preview"];
 /** 判斷專用模型（只回答是／否、選擇題的機率）：免費每天 10,000 次、每分鐘 200 次，跟上面的額度分開 */
 const DECISION = "gemini-decision-2";
 export const decisionCap = () => Number(process.env.DECISION_DAILY_CAP || 9500);
@@ -45,6 +45,9 @@ export class GeminiSession {
   calls = 0;
   /** 這次執行的截止時間（毫秒時間戳）：快到了就不再重試、不發新的呼叫 */
   deadline = Infinity;
+  /** 調度員設定：呼叫間隔倍數（忙線時放慢）、次要工作額度倍數（落後時追上） */
+  gapFactor = 1;
+  paceBoost = 1;
   private left = () => this.deadline - Date.now();
   async init() {
     this.usage = await loadUsage();
@@ -70,7 +73,7 @@ export class GeminiSession {
   pacedLeft() {
     const hour = Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", hour: "numeric", hourCycle: "h23" }).format(new Date()));
     const used = Object.values(this.today.calls).reduce((a, b) => a + b, 0);
-    return Math.max(0, Math.min(this.remaining(), Math.floor((dailyCap() * (hour + 1)) / 24) - used));
+    return Math.max(0, Math.min(this.remaining(), Math.floor(((dailyCap() * (hour + 1)) / 24) * this.paceBoost) - used));
   }
 
   private decisionOff = false;
@@ -123,7 +126,7 @@ export class GeminiSession {
     if (!key) return { error: "缺少 GEMINI_API_KEY" };
     if (this.remaining() <= 0) return { error: `今天的自家上限 ${dailyCap()} 次已用完` };
     if (this.left() < 25_000) return { error: "這次執行的時間快到了" };
-    const ready = (m: string) => (lastCall.get(m) ?? 0) + GAP_MS(m);
+    const ready = (m: string) => (lastCall.get(m) ?? 0) + GAP_MS(m) * this.gapFactor;
     const lite = [...LITE].sort((a, b) => ready(a) - ready(b)); // 兩個 Lite 輪流用，速度加倍
     const order = [...(process.env.GEMINI_MODEL ? [process.env.GEMINI_MODEL] : []), ...(preferFlash ? FLASH : []), ...lite, ...(useFlash && !preferFlash ? FLASH : [])].filter(
       (m, i, a) => a.indexOf(m) === i && !this.today.exhausted.includes(m),
@@ -148,10 +151,11 @@ export class GeminiSession {
     for (const model of order) {
       if (this.today.exhausted.includes(model)) continue;
       for (const thinking of [true, false]) {
-        const wait = (lastCall.get(model) ?? 0) + GAP_MS(model) - Date.now();
-        if (wait > this.left() - 20_000) return null;
-        if (wait > 0) await sleep(wait);
-        lastCall.set(model, Date.now());
+        // 先預約時段再等：同時進行的工作不會擠在同一個模型上
+        const slot = Math.max(Date.now(), (lastCall.get(model) ?? 0) + GAP_MS(model) * this.gapFactor);
+        if (slot - Date.now() > this.left() - 20_000) return null;
+        lastCall.set(model, slot);
+        if (slot > Date.now()) await sleep(slot - Date.now());
         try {
           const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
             method: "POST",
@@ -167,7 +171,8 @@ export class GeminiSession {
           if (res.status === 400 && thinking) continue; // 不支援 thinkingLevel → 不帶再試
           if (res.status !== 200) {
             this.today.failures++;
-            if (res.status === 429 && /PerDay|per day/i.test(JSON.stringify(json))) this.today.exhausted.push(model);
+            // 每日額度用完、或模型已不開放（404）→ 今天不再試這個模型
+            if ((res.status === 429 && /PerDay|per day/i.test(JSON.stringify(json))) || res.status === 404) this.today.exhausted.push(model);
             else if (res.status === 429 || res.status >= 500) lastCall.set(model, Date.now() + 15_000); // 忙線：這個模型先休息
             errors.push(`${model}: ${res.status} ${String(json?.error?.message ?? "").split("\n")[0].slice(0, 80)}`);
             break;

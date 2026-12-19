@@ -8,10 +8,12 @@ import { GeminiSession } from "./gemini";
 import { guardOffer } from "./guard";
 import { fixPeriod, mergeOffers, type Change } from "./merge";
 import { reviewOffers } from "./review";
+import { recordRun } from "./neon-budget";
+import type { Plan } from "./governor";
 import { pingIndexNow } from "./indexnow";
 import { sitesFromAi, sitesFromArticles, sitesFromWikiSearch } from "./sites";
 import { crawlOfficial, crawlPlan, findWebsites, geocodeRoad, type OfficialState } from "./official";
-import { addCandidates, emptyDiscovery, pruneSources, recordStat, reviewCandidates, type DiscoveryState } from "./discovery";
+import { addCandidates, backfillFromTags, collectTagPages, seedTagPages, emptyDiscovery, pruneSources, recordStat, reviewCandidates, type DiscoveryState } from "./discovery";
 import { FOREIGN, SIGNAL_QUERIES, SOURCES, TITLE_KEYWORDS } from "./sources";
 import { allowedByRobots, getText, htmlToText, linksOf, parseFeed } from "./web";
 
@@ -50,6 +52,17 @@ export type Signal = { site: string; count: number; inSources: boolean };
 export const K = { offers: "offers", queue: "queue", seen: "seen", runs: "runs", history: "history", signals: "signals", meta: "meta", official: "official", branches: "branches", discovery: "discovery" } as const;
 
 const MAX_AGE_DAYS = 400; // 太舊的文章不讀
+const READ_WORKERS = Number(process.env.READ_WORKERS || 4); // 同時讀幾篇文章
+const VERIFY_WORKERS = Number(process.env.VERIFY_WORKERS || 3); // 同時讀幾個官網
+const hostOf = (u: string) => {
+  try {
+    return new URL(u).hostname;
+  } catch {
+    return u;
+  }
+};
+/** 同時跑 n 個工作者，全部結束才回來 */
+const pool = (n: number, worker: () => Promise<void>) => Promise.all(Array.from({ length: n }, () => worker()));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const taipeiDay = () => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
 const dayOf = (d?: string) => {
@@ -120,9 +133,9 @@ async function collectSignals(): Promise<Signal[]> {
   return [...count].map(([site, n]) => ({ site, count: n, inSources: known.has(site) })).sort((a, b) => b.count - a.count).slice(0, 30);
 }
 
-export type RunOptions = { force?: boolean; timeBudgetMs?: number; runner?: string; onSaved?: () => Promise<void> };
+export type RunOptions = { force?: boolean; timeBudgetMs?: number; runner?: string; onSaved?: () => Promise<void>; plan?: Partial<Plan> };
 
-export async function runDaily({ force = false, timeBudgetMs = Number(process.env.RUN_TIME_BUDGET_MS || 210_000), runner = "vercel", onSaved }: RunOptions = {}): Promise<RunLog> {
+export async function runDaily({ force = false, timeBudgetMs = Number(process.env.RUN_TIME_BUDGET_MS || 210_000), runner = "vercel", onSaved, plan = {} }: RunOptions = {}): Promise<RunLog> {
   const started = Date.now();
   const timeLeft = () => timeBudgetMs - (Date.now() - started);
   const log: RunLog = { at: new Date().toISOString(), ms: 0, runner, discovered: 0, read: 0, offersFound: 0, changes: 0, queueLeft: 0, aiCalls: 0, classified: 0, websites: 0, officialCrawled: 0, branches: 0, geocoded: 0, feeds: [], errors: [], notes: [] };
@@ -167,6 +180,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     const save = async (final = false) => {
       for (const c of changes) if (c.type !== "source") touched.add(c.slug);
       const seenTrimmed = Object.fromEntries(Object.entries(seen).sort((a, b) => b[1].at.localeCompare(a[1].at)).slice(0, 8000));
+      log.changes += changes.filter((c) => c.type !== "update" || c.note !== "內容相同").length;
       history = [...changes.splice(0).reverse(), ...history].slice(0, 2000);
       await Promise.all([
         writeJson(K.queue, queue.slice(0, 1500)),
@@ -188,8 +202,15 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     };
     // 存檔間隔：長跑每 5 分鐘；Vercel 短跑（4 分鐘）每 1 分鐘，被強制中斷也不會白做
     const saveEvery = Math.min(5 * 60_000, Math.max(60_000, timeBudgetMs / 4));
+    let saving = false; // 好幾個工作者同時在跑，同一時間只存一次
     const maybeSave = async () => {
-      if (Date.now() - lastSave > saveEvery) await save();
+      if (saving || Date.now() - lastSave <= saveEvery) return;
+      saving = true;
+      try {
+        await save();
+      } finally {
+        saving = false;
+      }
     };
 
     // ① 偵察：新文章每次都掃（間隔至少 50 分鐘）；Google 新聞的網站統計一天一次
@@ -210,6 +231,9 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
 
     const ai = await new GeminiSession().init();
     ai.deadline = started + timeBudgetMs;
+    ai.gapFactor = plan.gapFactor ?? 1;
+    ai.paceBoost = plan.paceBoost ?? 1;
+    if (plan.reasons?.length) log.notes.push(`調度員：${plan.reasons.join("；")}`);
     const aiLeft = () => ai.remaining() > 0;
     const aiPaced = () => ai.pacedLeft() > 0; // 次要工作：照時間平均分配
 
@@ -221,10 +245,32 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     let aiFails = 0;
     const aiBroken = () => aiFails >= 4;
 
+    // ①-3 回補：先試各網站的站內搜尋／標籤頁，再翻頁找舊的壽星文章（不花 AI）
+    if (timeLeft() > 240_000) {
+      const seeded = await seedTagPages(disc, today, timeLeft);
+      if (seeded) log.notes.push(`找到 ${seeded} 個站內搜尋／標籤頁`);
+    }
+    if (timeLeft() > 180_000) {
+      const known = new Set(queue.map((q) => q.url));
+      const bf = await backfillFromTags(
+        disc,
+        (u) => Boolean(seen[u]) || known.has(u),
+        (it) => {
+          queue.push({ ...it, addedAt: today, via: "標籤頁" });
+          known.add(it.url);
+        },
+        today,
+        timeLeft,
+        plan.backfillPages ?? 60,
+      );
+      if (bf.added) log.notes.push(`回補：翻了 ${bf.pages} 頁標籤頁，找到 ${bf.added} 篇舊文章`);
+      log.discovered += bf.added;
+    }
+
     // ② 讀文章（新的先讀）
     queue.sort((a, b) => (b.date ?? b.addedAt).localeCompare(a.date ?? a.addedAt));
-    while (queue.length && timeLeft() > 60_000 && aiLeft() && !aiBroken()) {
-      const item = queue[0];
+    const retryLater: QueueItem[] = []; // AI 暫時失敗的文章，這輪結束放回清單
+    const readOne = async (item: QueueItem) => {
       let result = "";
       let found = 0;
       try {
@@ -236,14 +282,16 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         if (ageDays(day) > MAX_AGE_DAYS) throw new Error("文章太舊");
         if (text.length < 300) throw new Error("內文太短（可能需要 JavaScript 才看得到）");
 
+        // 記下文章裡的「#壽星優惠」標籤頁，之後定期翻頁回補舊文章
+        collectTagPages(disc, page.text, page.finalUrl, item.source, today);
         // 順著同網站的「相關文章」連結找更多壽星文章（回補舊文章）
         const host = new URL(page.finalUrl).hostname;
         const inQueue = new Set(queue.map((q) => q.url));
         let added = 0;
         for (const l of linksOf(page.text, page.finalUrl)) {
-          if (added >= 15) break;
+          if (added >= 30) break;
           if (new URL(l.href).hostname !== host || !TITLE_KEYWORDS.test(l.text) || seen[l.href] || inQueue.has(l.href) || l.href === page.finalUrl) continue;
-          queue.push({ url: l.href, title: l.text, source: item.source, addedAt: today, via: item.url });
+          queue.push({ url: l.href, title: l.text, source: item.source, sid: item.sid, addedAt: today, via: item.url });
           inQueue.add(l.href);
           added++;
         }
@@ -251,50 +299,67 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         // Gemini Decision 2 先篩：明顯不是在講壽星優惠的文章，不浪費 Flash Lite
         const relevant = await ai.yes(`標題：${title || item.title}\n${text.slice(0, 6000)}`, "這篇文章有介紹台灣的餐廳、店家或品牌給壽星（生日當天／當月）的優惠嗎？");
         if (relevant !== null && relevant < 0.12) {
-          queue.shift();
-          seen[item.url] = { at: today, result: `略過：判斷不是壽星優惠文章（${relevant.toFixed(2)}）`, offers: 0 };
-          log.read++;
-          continue;
-        }
-        const r = await extractOffers(ai, { title: title || item.title, text, date: day });
-        if (!r.data) {
-          aiFails++;
-          log.errors.push(`AI：${r.error}`);
-          continue; // 留在清單裡，下次再試
-        }
-        aiFails = 0;
-        if (!r.data.taiwan) {
-          result = "非台灣";
+          result = `略過：判斷不是壽星優惠文章（${relevant.toFixed(2)}）`;
         } else {
-          const ok = [];
-          const dropped: string[] = [];
-          for (const e of r.data.offers) {
-            const g = guardOffer(e, text, page.text);
-            dropped.push(...g.dropped);
-            if (g.offer) ok.push(g.offer);
+          const r = await extractOffers(ai, { title: title || item.title, text, date: day });
+          if (!r.data) {
+            aiFails++;
+            log.errors.push(`AI：${r.error}`);
+            retryLater.push(item); // 留到下次再試
+            return;
           }
-          // 審核員：Decision 2 對照原文再確認一次
-          const rv = await reviewOffers(ai, ok, text);
-          dropped.push(...rv.dropped);
-          ok.splice(0, ok.length, ...rv.kept);
-          const source: Source = { title: `${item.source}〈${(title || item.title).slice(0, 40)}〉`, url: page.finalUrl, date: day, type: "media", site: host };
-          const c = mergeOffers(offers, ok, source, today);
-          if (item.sid) recordStat(disc, item.sid, today, { offers: ok.length });
-          changes.push(...c);
-          if (c.length) dirty = true;
-          found = ok.length;
-          log.offersFound += found;
-          result = `收錄 ${ok.length}／AI 找到 ${r.data.offers.length}${added ? `，延伸 ${added} 篇` : ""}`;
-          if (dropped.length) log.notes.push(`${item.source}：查核刪掉 ${dropped.length} 項（${dropped.slice(0, 2).join("；")}）`);
+          aiFails = 0;
+          if (!r.data.taiwan) {
+            result = "非台灣";
+          } else {
+            const ok = [];
+            const dropped: string[] = [];
+            for (const e of r.data.offers) {
+              const g = guardOffer(e, text, page.text);
+              dropped.push(...g.dropped);
+              if (g.offer) ok.push(g.offer);
+            }
+            // 審核員：Decision 2 對照原文再確認一次
+            const rv = await reviewOffers(ai, ok, text);
+            dropped.push(...rv.dropped);
+            const source: Source = { title: `${item.source}〈${(title || item.title).slice(0, 40)}〉`, url: page.finalUrl, date: day, type: "media", site: host };
+            const c = mergeOffers(offers, rv.kept, source, today);
+            if (item.sid) recordStat(disc, item.sid, today, { offers: rv.kept.length });
+            changes.push(...c);
+            if (c.length) dirty = true;
+            found = rv.kept.length;
+            log.offersFound += found;
+            result = `收錄 ${found}／AI 找到 ${r.data.offers.length}${added ? `，延伸 ${added} 篇` : ""}`;
+            if (dropped.length) log.notes.push(`${item.source}：查核刪掉 ${dropped.length} 項（${dropped.slice(0, 2).join("；")}）`);
+          }
         }
       } catch (e) {
         result = `略過：${(e as Error).message.slice(0, 80)}`;
       }
-      queue.shift();
       seen[item.url] = { at: today, result, offers: found };
       log.read++;
-      await maybeSave();
-    }
+    };
+    // 同時讀 4 篇（4 個 Flash Lite 模型分攤；同一個網站不會同時讀兩篇）
+    const busyHosts = new Set<string>();
+    await pool(READ_WORKERS, async () => {
+      while (queue.length && timeLeft() > 60_000 && aiLeft() && !aiBroken()) {
+        const i = queue.findIndex((q) => !busyHosts.has(hostOf(q.url)));
+        if (i < 0) {
+          await sleep(500);
+          continue;
+        }
+        const [item] = queue.splice(i, 1);
+        const h = hostOf(item.url);
+        busyHosts.add(h);
+        try {
+          await readOne(item);
+        } finally {
+          busyHosts.delete(h);
+        }
+        await maybeSave();
+      }
+    });
+    queue.push(...retryLater);
 
     // ③ 重新分類（類別變多了，舊資料重分一次）
     while (timeLeft() > 60_000 && aiPaced() && !aiBroken()) {
@@ -398,8 +463,13 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
       .filter((x) => x.plan.due)
       .sort((a, b) => a.plan.priority - b.plan.priority || (official[a.o.slug]?.crawlAt ?? "").localeCompare(official[b.o.slug]?.crawlAt ?? ""))
       .map((x) => x.o);
-    for (const o of due) {
-      if (timeLeft() < 90_000 || !aiPaced() || aiBroken()) break;
+    let verified = 0;
+    const dueQ = [...due];
+    // 同時讀 3 個品牌的官網（不同網站）
+    await pool(VERIFY_WORKERS, async () => {
+    while (dueQ.length) {
+      if (timeLeft() < 90_000 || !aiPaced() || aiBroken() || verified++ >= (plan.verifyMax ?? 20)) break;
+      const o = dueQ.shift()!;
       try {
         const r = await crawlOfficial(ai, o, offers, official, branches, today, timeLeft);
         changes.push(...r.changes);
@@ -415,6 +485,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
       }
       await maybeSave();
     }
+    });
 
     // ⑥ 分店地址 → 約略座標（每秒 1 次，不花 AI）
     for (const list of Object.values(branches)) {
@@ -435,7 +506,6 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
       await maybeSave();
     }
 
-    log.changes = changes.filter((c) => c.type !== "update" || c.note !== "內容相同").length;
     log.queueLeft = queue.length;
     log.aiCalls = ai.calls;
     if (!aiLeft()) log.notes.push(`今天的 AI 額度（${ai.calls} 次）用完了`);
@@ -453,6 +523,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     log.errors.push(`流程中斷：${(e as Error).message}`);
   } finally {
     log.ms = Date.now() - started;
+    if (runner === "github") await recordRun(log.ms).catch(() => {});
     let runs: RunLog[] = [];
     try {
       runs = (await readJson<RunLog[]>(K.runs)) ?? [];

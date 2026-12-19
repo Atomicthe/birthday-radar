@@ -1,7 +1,7 @@
 import "server-only";
 import type { GeminiSession } from "./gemini";
 import { FOREIGN, SOURCES, TITLE_KEYWORDS, type FeedSource } from "./sources";
-import { allowedByRobots, getText, htmlToText, parseFeed } from "./web";
+import { allowedByRobots, getText, htmlToText, linksOf, parseFeed } from "./web";
 
 /**
  * 自動發現新來源（學 DTA）：
@@ -19,9 +19,11 @@ export type DiscoveryState = {
   rejected: Record<string, { at: string; why: string }>;
   /** 每個來源的品質統計（近況）：讀到幾則、幾則是壽星文章、整理出幾筆優惠 */
   stats: Record<string, { items: number; hits: number; offers: number; since: string }>;
+  /** 媒體的「#壽星優惠」標籤頁（從文章裡的標籤連結自動收集）：定期翻頁回補舊文章 */
+  tagPages: Record<string, { source: string; firstSeen: string; lastAt?: string; found: number; empty: number }>;
 };
 
-export const emptyDiscovery = (): DiscoveryState => ({ extra: [], candidates: {}, rejected: {}, stats: {} });
+export const emptyDiscovery = (): DiscoveryState => ({ extra: [], candidates: {}, rejected: {}, stats: {}, tagPages: {} });
 
 /** 不考慮的網站：論壇、社群、購物、優惠券／優惠彙整站、搜尋引擎 */
 const NEVER =
@@ -75,13 +77,13 @@ async function findFeed(host: string): Promise<{ url: string; titles: string[]; 
   return null;
 }
 
-/** ②③ 每次最多審 2 個候選（被提到最多次的先） */
+/** ②③ 每次最多審 4 個候選（被提到最多次的先） */
 export async function reviewCandidates(ai: GeminiSession, state: DiscoveryState, today: string, timeLeft: () => number): Promise<string[]> {
   const added: string[] = [];
   const todo = Object.entries(state.candidates)
     .filter(([, c]) => c.mentions >= 2 && !c.triedAt)
     .sort((a, b) => b[1].mentions - a[1].mentions)
-    .slice(0, 2);
+    .slice(0, 4);
   for (const [host, c] of todo) {
     if (timeLeft() < 90_000) break;
     c.triedAt = today;
@@ -139,4 +141,102 @@ export function recordStat(state: DiscoveryState, id: string, today: string, d: 
   s.items += d.items ?? 0;
   s.hits += d.hits ?? 0;
   s.offers += d.offers ?? 0;
+}
+
+const TAG_TEXT = /壽星|生日優惠|生日禮|慶生/;
+const TAG_URL = /tag|topic|keyword|search|label|hashtag|tags|主題|標籤/i;
+const NEXT_TEXT = /^(下一頁|下頁|next|›|»|>|更多)$/i;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** 從文章頁收集標籤頁連結（同網站、連結文字是壽星相關、網址像標籤或搜尋頁） */
+export function collectTagPages(state: DiscoveryState, html: string, pageUrl: string, source: string, today: string) {
+  const host = new URL(pageUrl).hostname;
+  for (const l of linksOf(html, pageUrl)) {
+    if (new URL(l.href).hostname !== host || !TAG_TEXT.test(l.text) || l.text.length > 20 || !TAG_URL.test(decodeURIComponentSafe(l.href))) continue;
+    state.tagPages[l.href] ??= { source, firstSeen: today, found: 0, empty: 0 };
+  }
+}
+
+const decodeURIComponentSafe = (u: string) => {
+  try {
+    return decodeURIComponent(u);
+  } catch {
+    return u;
+  }
+};
+
+/**
+ * 回補舊文章：翻標籤頁（最多 5 頁），把還沒讀過的壽星文章放進待讀清單。
+ * 每個標籤頁 7 天翻一次；連續 3 次都沒新文章就改 30 天。每次讀頁之間隔 1.5 秒。
+ */
+export async function backfillFromTags(
+  state: DiscoveryState,
+  isKnown: (url: string) => boolean,
+  push: (item: { url: string; title: string; source: string }) => void,
+  today: string,
+  timeLeft: () => number,
+  maxPages = 60,
+): Promise<{ pages: number; added: number }> {
+  let pages = 0;
+  let added = 0;
+  const due = Object.entries(state.tagPages)
+    .filter(([, t]) => !t.lastAt || Date.parse(today) - Date.parse(t.lastAt) >= (t.empty >= 3 ? 30 : 7) * 86400_000)
+    .sort((a, b) => (a[1].lastAt ?? "").localeCompare(b[1].lastAt ?? ""));
+  for (const [url, t] of due) {
+    if (timeLeft() < 120_000 || pages >= maxPages) break;
+    t.lastAt = today;
+    let next: string | undefined = url;
+    let newHere = 0;
+    for (let n = 0; next && n < 5 && pages < maxPages && timeLeft() > 90_000; n++) {
+      if (!(await allowedByRobots(next))) break;
+      const p = await getText(next).catch(() => null);
+      pages++;
+      if (!p || p.status !== 200) break;
+      const host = new URL(p.finalUrl).hostname;
+      const links = linksOf(p.text, p.finalUrl);
+      for (const l of links) {
+        if (new URL(l.href).hostname !== host || !TITLE_KEYWORDS.test(l.text) || l.text.length < 8 || isKnown(l.href)) continue;
+        push({ url: l.href, title: l.text, source: t.source });
+        newHere++;
+      }
+      next = links.find((l) => NEXT_TEXT.test(l.text.trim()) && l.href !== next)?.href;
+      await sleep(1_500);
+    }
+    t.found += newHere;
+    t.empty = newHere ? 0 : t.empty + 1;
+    added += newHere;
+  }
+  return { pages, added };
+}
+
+const TAG_PATTERNS = (k: string) => [`/tag/${k}`, `/tags/${k}`, `/topic/${k}`, `/keyword/${k}`, `/search?q=${k}`, `/search/${k}`, `/?s=${k}`, `/search?keyword=${k}`];
+const SEARCH_WORDS = ["壽星優惠", "生日優惠"];
+
+/**
+ * 主動找站內搜尋／標籤頁：每個來源網站每 30 天試一次常見網址（robots.txt 不允許的不試），
+ * 頁面上有 3 篇以上壽星文章連結才收進標籤頁清單。
+ */
+export async function seedTagPages(state: DiscoveryState, today: string, timeLeft: () => number) {
+  const m = ((state as DiscoveryState & { tagSeed?: Record<string, string> }).tagSeed ??= {});
+  let found = 0;
+  for (const src of [...SOURCES, ...state.extra]) {
+    if (timeLeft() < 150_000) break;
+    const host = new URL(src.url).hostname;
+    if (m[host] && Date.parse(today) - Date.parse(m[host]) < 30 * 86400_000) continue;
+    m[host] = today;
+    for (const w of SEARCH_WORDS)
+      for (const p of TAG_PATTERNS(encodeURIComponent(w))) {
+        const u = `https://${host}${p}`;
+        if (state.tagPages[u] || !(await allowedByRobots(u))) continue;
+        const r = await getText(u).catch(() => null);
+        if (!r || r.status !== 200) continue;
+        const n = linksOf(r.text, r.finalUrl).filter((l) => TITLE_KEYWORDS.test(l.text) && l.text.length >= 8).length;
+        if (n >= 3) {
+          state.tagPages[u] = { source: src.name, firstSeen: today, found: 0, empty: 0 };
+          found++;
+        }
+        await sleep(800);
+      }
+  }
+  return found;
 }

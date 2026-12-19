@@ -8,6 +8,7 @@ import { readJson, storeKind } from "@/lib/store";
 import type { Branch } from "@/lib/offers";
 import type { OfficialState } from "@/lib/agents/official";
 import type { DiscoveryState } from "@/lib/agents/discovery";
+import type { Plan } from "@/lib/agents/governor";
 
 export const metadata: Metadata = { title: "後台狀態", robots: { index: false } };
 export const dynamic = "force-dynamic";
@@ -28,9 +29,10 @@ export default async function AdminPage() {
     branches: Record<string, Branch[]> | null;
     official: OfficialState | null;
     discovery: DiscoveryState | null;
-  } = { offers: null, runs: null, queue: null, seen: null, history: null, usage: null, signals: null, branches: null, official: null, discovery: null };
+    governor: Plan | null;
+  } = { offers: null, runs: null, queue: null, seen: null, history: null, usage: null, signals: null, branches: null, official: null, discovery: null, governor: null };
   try {
-    const [offers, runs, queue, seen, history, usage, signals, branches, official, discovery] = await Promise.all([
+    const [offers, runs, queue, seen, history, usage, signals, branches, official, discovery, governor] = await Promise.all([
       readJson<Offer[]>(K.offers),
       readJson<RunLog[]>(K.runs),
       readJson<QueueItem[]>(K.queue),
@@ -41,8 +43,9 @@ export default async function AdminPage() {
       readJson<Record<string, Branch[]>>(K.branches),
       readJson<OfficialState>(K.official),
       readJson<DiscoveryState>(K.discovery),
+      readJson<Plan>("governor"),
     ]);
-    data = { offers, runs, queue, seen, history, usage, signals, branches, official, discovery };
+    data = { offers, runs, queue, seen, history, usage, signals, branches, official, discovery, governor };
   } catch (e) {
     error = (e as Error).message;
   }
@@ -126,6 +129,22 @@ export default async function AdminPage() {
               {data.signals.list.slice(0, 15).map((s) => `${s.inSources ? "" : "★"}${s.site}（${s.count}）`).join("、")}
             </p>
           </div>
+        )}
+      </section>
+
+      <section className={box}>
+        <h2 className="mb-2 font-semibold">調度員（最近一次的決定）</h2>
+        {data.governor ? (
+          <div className="space-y-1 text-xs">
+            <p>{fmt(data.governor.at)}・最多 {data.governor.minutes} 分鐘・呼叫間隔 ×{data.governor.gapFactor}・次要額度 ×{data.governor.paceBoost}・標籤頁 {data.governor.backfillPages} 頁・驗證 {data.governor.verifyMax} 個</p>
+            <ul className="list-disc pl-5">
+              {data.governor.reasons.map((r) => (
+                <li key={r}>{r}</li>
+              ))}
+            </ul>
+          </div>
+        ) : (
+          <p className="text-mute">還沒有資料（GitHub 下一輪執行後出現）。</p>
         )}
       </section>
 
