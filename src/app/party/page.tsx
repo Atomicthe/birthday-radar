@@ -18,7 +18,7 @@ export default async function PartyPage() {
     <div className="space-y-4">
       <div>
         <h1 className="text-xl font-bold">🍻 聚餐找餐廳</h1>
-        <p className="mt-1 text-sm text-mute">同事慶生、部門聚餐：設定人數、低消和包廂，找出有壽星優惠又坐得下的店。</p>
+        <p className="mt-1 text-sm text-mute">同事慶生、部門聚餐：先選這次有沒有壽星，再設定人數、低消和包廂，找出坐得下的店。</p>
       </div>
       <OfferBrowser offers={offers} party />
       <p className="rounded-xl bg-oat-200/60 p-3 text-xs text-mute">

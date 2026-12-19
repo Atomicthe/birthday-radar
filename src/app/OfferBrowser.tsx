@@ -28,11 +28,12 @@ export default function OfferBrowser({ offers: OFFERS, party = false }: Props) {
   const [people, setPeople] = useState(party ? 6 : 0);
   const [budget, setBudget] = useState(0); // 0 = 不限
   const [room, setRoom] = useState<"any" | "need">("any");
+  const [hasBirthday, setHasBirthday] = useState(true); // 聚餐：這次有沒有壽星
 
   const cats = useMemo(() => [...new Set(OFFERS.map((o) => o.category))], [OFFERS]);
   const list = useMemo(() => {
     const kw = q.trim().toLowerCase();
-    return OFFERS.filter((o) => {
+    const out = OFFERS.filter((o) => {
       if (kw && !`${o.brand} ${o.group ?? ""}`.toLowerCase().includes(kw)) return false;
       if (cat && o.category !== cat) return false;
       if (tag && !o.tags.includes(tag)) return false;
@@ -41,9 +42,15 @@ export default function OfferBrowser({ offers: OFFERS, party = false }: Props) {
       if (diet === "veg" && o.diet !== "veg" && o.diet !== "veg-option") return false;
       if (diet === "meat" && (!isFood(o) || o.diet === "veg")) return false;
       if (noAdvance && o.advance?.some((a) => a.kind !== "daysBefore")) return false;
-      return matchesParty(o, people, budget, room);
+      return matchesParty(o, people, budget, room) && (!party || hasBirthday || isFood(o));
     });
-  }, [OFFERS, q, cat, tag, period, diet, noAdvance, people, budget, room]);
+    if (party && !hasBirthday) {
+      // 沒壽星：聚餐資訊越完整的越前面
+      const score = (o: Offer) => Object.values(o.party ?? {}).filter((v) => v && v !== "unknown").length;
+      out.sort((a, b) => score(b) - score(a));
+    }
+    return out;
+  }, [OFFERS, q, cat, tag, period, diet, noAdvance, people, budget, room, party, hasBirthday]);
 
   const roomKnown = OFFERS.filter((o) => o.party?.room).length;
 
@@ -58,6 +65,15 @@ export default function OfferBrowser({ offers: OFFERS, party = false }: Props) {
         />
 
         {party && (
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="text-xs text-mute">這次有壽星嗎？</span>
+            <button type="button" className={chip(hasBirthday)} onClick={() => setHasBirthday(true)}>🎂 有壽星</button>
+            <button type="button" className={chip(!hasBirthday)} onClick={() => setHasBirthday(false)}>沒有壽星</button>
+            <span className="text-xs text-mute">{hasBirthday ? "顯示壽星優惠，人數、低消一起篩。" : "以包廂、人數、低消等聚餐資訊為主。"}</span>
+          </div>
+        )}
+
+        {party && (
           <div className="grid gap-3 rounded-xl bg-accent-50/60 p-3 sm:grid-cols-3">
             <label className="text-sm">
               <span className="mb-1 block text-xs text-mute">幾個人</span>
@@ -68,7 +84,7 @@ export default function OfferBrowser({ offers: OFFERS, party = false }: Props) {
               </div>
             </label>
             <label className="text-sm">
-              <span className="mb-1 block text-xs text-mute">壽星優惠低消不超過</span>
+              <span className="mb-1 block text-xs text-mute">{party && !hasBirthday ? "低消不超過" : "壽星優惠低消不超過"}</span>
               <select value={budget} onChange={(e) => setBudget(Number(e.target.value))} className="w-full rounded-lg border border-oat-300 bg-card px-2 py-1.5">
                 <option value={0}>不限</option>
                 <option value={500}>$500</option>
@@ -131,7 +147,7 @@ export default function OfferBrowser({ offers: OFFERS, party = false }: Props) {
       <p className="text-sm text-mute">共 {list.length} 個品牌</p>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {list.map((o) => (
-          <OfferCard key={o.slug} o={o} />
+          <OfferCard key={o.slug} o={o} noBirthday={party && !hasBirthday} />
         ))}
       </div>
       {!list.length && <p className="py-10 text-center text-mute">沒有符合的優惠，試著放寬條件。</p>}

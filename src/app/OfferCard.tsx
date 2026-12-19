@@ -45,7 +45,7 @@ const ADV = (a: NonNullable<Offer["advance"]>[number]) =>
   a.kind === "beforeMonth" ? "生日月前" : a.kind === "prevMonthDay" ? `前一個月 ${a.day} 日前` : `${a.days} 天前`;
 
 /** 優惠卡片：點卡片任何地方，直接在卡片內往下展開完整條件 */
-export default function OfferCard({ o, branchCount, near }: { o: Offer; branchCount?: number; near?: string }) {
+export default function OfferCard({ o, branchCount, near, noBirthday = false }: { o: Offer; branchCount?: number; near?: string; /** 聚餐沒有壽星：以聚餐資訊為主 */ noBirthday?: boolean }) {
   const cat = CATEGORIES[o.category] ?? CATEGORIES.restaurant;
   return (
     <details className="expand group rounded-3xl border border-oat-300/70 bg-card shadow-[0_1px_2px_rgb(0_0_0/0.04)] backdrop-blur transition hover:border-accent/40 hover:shadow-md open:border-accent/40 open:shadow-md">
@@ -65,6 +65,9 @@ export default function OfferCard({ o, branchCount, near }: { o: Offer; branchCo
           </div>
         </header>
 
+        {noBirthday ? (
+          <PartyChips o={o} />
+        ) : (
         <ul className="space-y-1.5">
           {o.perks.map((p, i) => (
             <li key={i} className="flex gap-2 text-sm leading-relaxed">
@@ -73,10 +76,11 @@ export default function OfferCard({ o, branchCount, near }: { o: Offer; branchCo
             </li>
           ))}
         </ul>
+        )}
 
         <div className="flex flex-wrap items-center gap-1.5">
           {o.diet && o.diet !== "normal" && <span className="rounded-lg bg-leaf/12 px-2 py-0.5 text-[11px] font-medium text-leaf">{DIET_LABEL[o.diet]}</span>}
-          <PartyChips o={o} compact />
+          {!noBirthday && <PartyChips o={o} compact />}
         </div>
 
         <div className="flex items-center justify-between text-xs font-medium text-mute">
@@ -86,6 +90,18 @@ export default function OfferCard({ o, branchCount, near }: { o: Offer; branchCo
       </summary>
         <div className="space-y-3 border-t border-oat-300/60 px-4 pb-4 pt-3 text-sm sm:px-5">
           <NearestBranches slug={o.slug} brand={o.brand} />
+          {noBirthday && (
+            <div className="rounded-2xl bg-oat-200/70 p-3">
+              <p className="mb-1 text-xs font-semibold text-mute">🎂 壽星優惠（這次沒有壽星，不適用）</p>
+              <ul className="space-y-0.5 text-mute">
+                {o.perks.map((p, i) => (
+                  <li key={i}>
+                    {periodLabel(p)}：{p.text}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {o.conditions.length > 0 && (
             <div>
               <p className="mb-1 text-xs font-semibold text-mute">領取條件</p>
