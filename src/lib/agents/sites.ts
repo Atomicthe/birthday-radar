@@ -88,6 +88,7 @@ export async function sitesFromArticles(
         return names.some((n) => t.includes(n) || (/^[a-z0-9]{4,}$/.test(n) && new URL(l.href).hostname.includes(n)));
       });
       for (const l of cand.slice(0, 2)) {
+        if (timeLeft() < 40_000) break;
         const ok = await verifySite(o, l.href, ai);
         if (ok) {
           o.website = ok;

@@ -112,7 +112,7 @@ async function collectSignals(): Promise<Signal[]> {
 
 export type RunOptions = { force?: boolean; timeBudgetMs?: number; runner?: string; onSaved?: () => Promise<void> };
 
-export async function runDaily({ force = false, timeBudgetMs = Number(process.env.RUN_TIME_BUDGET_MS || 240_000), runner = "vercel", onSaved }: RunOptions = {}): Promise<RunLog> {
+export async function runDaily({ force = false, timeBudgetMs = Number(process.env.RUN_TIME_BUDGET_MS || 210_000), runner = "vercel", onSaved }: RunOptions = {}): Promise<RunLog> {
   const started = Date.now();
   const timeLeft = () => timeBudgetMs - (Date.now() - started);
   const log: RunLog = { at: new Date().toISOString(), ms: 0, runner, discovered: 0, read: 0, offersFound: 0, changes: 0, queueLeft: 0, aiCalls: 0, classified: 0, websites: 0, officialCrawled: 0, branches: 0, geocoded: 0, feeds: [], errors: [], notes: [] };
@@ -173,8 +173,10 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
       }
       if (!final) console.log(`[run] 已存檔：讀 ${log.read} 篇、AI ${ai.calls} 次、分店 ${log.branches}、座標 ${log.geocoded}`);
     };
+    // 存檔間隔：長跑每 5 分鐘；Vercel 短跑（4 分鐘）每 1 分鐘，被強制中斷也不會白做
+    const saveEvery = Math.min(5 * 60_000, Math.max(60_000, timeBudgetMs / 4));
     const maybeSave = async () => {
-      if (Date.now() - lastSave > 5 * 60_000) await save();
+      if (Date.now() - lastSave > saveEvery) await save();
     };
 
     // ① 偵察（一天一次）
@@ -187,6 +189,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     }
 
     const ai = await new GeminiSession().init();
+    ai.deadline = started + timeBudgetMs;
     const aiLeft = () => ai.remaining() > 0;
     let aiFails = 0;
     const aiBroken = () => aiFails >= 4;
@@ -310,6 +313,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         log.notes.push(`${o.brand}：標成${d === "veg" ? "純素／蔬食" : "有素食選項"}`);
       }
       o.dietV = 1;
+      await maybeSave();
     }
 
     // ④ 找官網：維基數據批次 → 文章連結 → 維基數據模糊搜尋（都不花 AI）→ Gemini 推測（花 AI）；每個都實際打開驗證
@@ -365,7 +369,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     for (const o of due) {
       if (timeLeft() < 90_000 || !aiLeft() || aiBroken()) break;
       try {
-        const r = await crawlOfficial(ai, o, offers, official, branches, today);
+        const r = await crawlOfficial(ai, o, offers, official, branches, today, timeLeft);
         changes.push(...r.changes);
         if (r.changes.length || r.branches) dirty = true;
         log.branches += r.branches;

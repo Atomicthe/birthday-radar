@@ -43,6 +43,9 @@ export class GeminiSession {
   private usage: Usage = {};
   private day = quotaDay();
   calls = 0;
+  /** 這次執行的截止時間（毫秒時間戳）：快到了就不再重試、不發新的呼叫 */
+  deadline = Infinity;
+  private left = () => this.deadline - Date.now();
   async init() {
     this.usage = await loadUsage();
     // 只留 30 天
@@ -70,6 +73,7 @@ export class GeminiSession {
     const key = process.env.GEMINI_API_KEY;
     if (!key || this.decisionOff || (this.today.decisions ?? 0) >= decisionCap() || !input.trim()) return null;
     for (let attempt = 0; attempt < 3; attempt++) {
+      if (this.left() < 20_000) return null;
       const wait = this.lastDecision + 350 - Date.now();
       if (wait > 0) await sleep(wait);
       this.lastDecision = Date.now();
@@ -78,7 +82,7 @@ export class GeminiSession {
           method: "POST",
           headers: { "Content-Type": "application/json", "x-goog-api-key": key },
           body: JSON.stringify({ model: DECISION, input: input.slice(0, 200_000), questions }),
-          signal: AbortSignal.timeout(60_000),
+          signal: AbortSignal.timeout(Math.max(5_000, Math.min(60_000, this.left() - 10_000))),
           cache: "no-store",
         });
         const json = await res.json().catch(() => ({}));
@@ -108,6 +112,7 @@ export class GeminiSession {
     const key = process.env.GEMINI_API_KEY;
     if (!key) return { error: "缺少 GEMINI_API_KEY" };
     if (this.remaining() <= 0) return { error: `今天的自家上限 ${dailyCap()} 次已用完` };
+    if (this.left() < 25_000) return { error: "這次執行的時間快到了" };
     const ready = (m: string) => (lastCall.get(m) ?? 0) + GAP_MS(m);
     const lite = [...LITE].sort((a, b) => ready(a) - ready(b)); // 兩個 Lite 輪流用，速度加倍
     const order = [...(process.env.GEMINI_MODEL ? [process.env.GEMINI_MODEL] : []), ...(preferFlash ? FLASH : []), ...lite, ...(useFlash && !preferFlash ? FLASH : [])].filter(
@@ -116,7 +121,10 @@ export class GeminiSession {
     const errors: string[] = [];
     // 所有模型都忙線（503／每分鐘上限）時，整輪等一下再試，最多 3 輪
     for (let round = 0; round < 3; round++) {
-      if (round) await sleep(round * 20_000);
+      if (round) {
+        if (this.left() < round * 20_000 + 40_000) break; // 時間不夠等了
+        await sleep(round * 20_000);
+      }
       const busy = errors.length;
       const r = await this.tryModels<T>(key, prompt, schema, order, errors);
       if (r) return r;
@@ -131,6 +139,7 @@ export class GeminiSession {
       if (this.today.exhausted.includes(model)) continue;
       for (const thinking of [true, false]) {
         const wait = (lastCall.get(model) ?? 0) + GAP_MS(model) - Date.now();
+        if (wait > this.left() - 20_000) return null;
         if (wait > 0) await sleep(wait);
         lastCall.set(model, Date.now());
         try {
@@ -141,7 +150,7 @@ export class GeminiSession {
               contents: [{ parts: [{ text: prompt }] }],
               generationConfig: { responseMimeType: "application/json", responseSchema: schema, temperature: 0.1, ...(thinking && { thinkingConfig: { thinkingLevel: "low" } }) },
             }),
-            signal: AbortSignal.timeout(90_000),
+            signal: AbortSignal.timeout(Math.max(5_000, Math.min(90_000, this.left() - 10_000))),
             cache: "no-store",
           });
           const json = await res.json().catch(() => ({}));

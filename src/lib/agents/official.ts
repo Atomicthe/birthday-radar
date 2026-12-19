@@ -171,6 +171,7 @@ export async function crawlOfficial(
   state: OfficialState,
   branches: Record<string, Branch[]>,
   today: string,
+  timeLeft: () => number = () => Infinity,
 ): Promise<{ changes: Change[]; branches: number; note: string; aiFailed?: boolean }> {
   const st: OfficialState[string] = (state[o.slug] = { ...state[o.slug], crawlAt: today, crawlCount: (state[o.slug]?.crawlCount ?? 0) + 1 });
   const changes: Change[] = [];
@@ -206,6 +207,7 @@ export async function crawlOfficial(
   // ② 壽星／會員頁（首頁本身有寫壽星也算）
   const pages = [...bdLinks, ...(/壽星|生日/.test(home.text) ? [home.finalUrl] : [])].slice(0, 3);
   for (const url of pages) {
+    if (timeLeft() < 45_000) break;
     if (!(await allowedByRobots(url))) continue;
     const p = url === home.finalUrl ? home : await getText(url).catch(() => null);
     if (!p || p.status !== 200) continue;
@@ -241,6 +243,7 @@ export async function crawlOfficial(
   // 先抓所有門市頁，內容跟上次一樣就沿用舊的分店資料（不花 AI）
   const storePages: { href: string; finalUrl: string; html: string }[] = [];
   for (const href of storeLinks) {
+    if (timeLeft() < 45_000) break;
     if (!(await allowedByRobots(href))) continue;
     const p = await getText(href).catch(() => null);
     if (p?.status === 200) storePages.push({ href, finalUrl: p.finalUrl, html: p.text });
@@ -249,6 +252,7 @@ export async function crawlOfficial(
   const sameStores = Boolean(storeHash && storeHash === st.storeHash && branches[o.slug]?.length);
   if (sameStores) branchCount = branches[o.slug]!.length;
   for (const p of sameStores ? [] : storePages) {
+    if (timeLeft() < 40_000) break;
     const href = p.href;
     const list = await extractBranches(ai, o, p.finalUrl, p.html, today);
     if (list === undefined) aiError = "AI 失敗（門市頁）";
