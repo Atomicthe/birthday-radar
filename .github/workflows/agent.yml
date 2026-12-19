@@ -1,24 +1,26 @@
 # 每日 agent：讀新文章、回補舊文章、重新分類、讀官網壽星頁與門市頁、分店換座標
 # 目標是把 Gemini 免費額度用完（Flash Lite 約 1,000 次／天）。
-# Gemini 額度在台灣時間 16:00 重置 → 16:30 執行（GitHub 排程常延遲幾十分鐘，沒關係）；Vercel Cron 03:00 是備援。
+# 每小時跑一次（每次最多 12 分鐘）：新文章約 1 小時內收錄，Gemini 免費額度分散到全天用完。
+# 每次限 12 分鐘是為了 Neon 免費額度（每月 100 CU-hours）：資料庫不會整天醒著，每月約 50。
+# GitHub 排程常延遲幾分鐘到幾十分鐘，沒關係；同一時間只會跑一個。Vercel Cron 03:00 是備援。
 # ⚠️ repo 是私人時，每次最多跑 6 分鐘（私人 repo 每月只有 2,000 分鐘，小說家優先，這裡約用 200 分鐘）；改成公開後免費無限，會跑到額度用完。
 name: daily-agent
 
 on:
   schedule:
-    - cron: "30 8 * * *" # 台灣 16:30
+    - cron: "17 * * * *" # 每小時第 17 分（避開整點尖峰）
   workflow_dispatch:
     inputs:
       minutes:
         description: "最多跑幾分鐘"
-        default: "300"
+        default: "12"
       force:
         description: "重新偵察來源（1＝是）"
         default: "0"
 
 concurrency:
   group: daily-agent
-  cancel-in-progress: false
+  cancel-in-progress: false # 前一次還沒跑完，下一次就排隊等
 
 permissions:
   contents: read
@@ -26,7 +28,7 @@ permissions:
 jobs:
   agent:
     runs-on: ubuntu-latest
-    timeout-minutes: 330
+    timeout-minutes: 330 # 手動執行可以跑長的；排程每次 12 分鐘
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -39,7 +41,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          WANT: ${{ github.event.inputs.minutes || '300' }}
+          WANT: ${{ github.event.inputs.minutes || '12' }}
         run: |
           private=$(gh api "repos/$REPO" --jq .private)
           want="$WANT"

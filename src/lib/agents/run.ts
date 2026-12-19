@@ -15,8 +15,8 @@ import { allowedByRobots, getText, htmlToText, linksOf, parseFeed } from "./web"
 
 /**
  * 總指揮（任務佇列）：依優先順序做事，直到時間或今天的 AI 額度用完。
- * - GitHub Actions 每天跑一次長的（最多數小時，把免費額度用完）
- * - Vercel Cron 每天跑一次短的（備援，4 分鐘）
+ * - GitHub Actions 每小時跑一次（每次最多 12 分鐘，一天下來把免費額度用完）
+ * - Vercel Cron 每天跑一次短的（備援，約 3.5 分鐘）
  * 順序：① 偵察新文章 ② 讀文章（並順著「相關文章」連結找更舊的）③ 重新分類
  *      ④ 找官網（維基數據）⑤ 讀官網壽星頁＋門市頁 ⑥ 分店地址換座標
  * 每 5 分鐘存一次進度，中途當掉也不會白做。
@@ -179,13 +179,17 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
       if (Date.now() - lastSave > saveEvery) await save();
     };
 
-    // ① 偵察（一天一次）
-    if (force || (meta as { discoveredOn?: string }).discoveredOn !== today) {
+    // ① 偵察：新文章每次都掃（間隔至少 50 分鐘）；Google 新聞的網站統計一天一次
+    const m0 = meta as { discoveredOn?: string; discoveredAt?: string; signalsOn?: string };
+    if (force || !m0.discoveredAt || Date.now() - Date.parse(m0.discoveredAt) > 50 * 60_000) {
       await discover(seen, queue, log);
-      (meta as { discoveredOn?: string }).discoveredOn = today;
+      m0.discoveredAt = new Date().toISOString();
+      if (log.feeds.every((f) => !f.ok)) log.errors.push("所有來源都讀取失敗");
+    }
+    if (force || (m0.signalsOn ?? m0.discoveredOn) !== today) {
       const signals = await collectSignals();
       if (signals.length) await writeJson(K.signals, { at: log.at, list: signals });
-      if (log.feeds.every((f) => !f.ok)) log.errors.push("所有來源都讀取失敗");
+      m0.signalsOn = today;
     }
 
     const ai = await new GeminiSession().init();

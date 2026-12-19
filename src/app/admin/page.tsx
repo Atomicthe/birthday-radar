@@ -56,7 +56,7 @@ export default async function AdminPage() {
   return (
     <div className="space-y-5 text-sm">
       <h1 className="text-xl font-bold">後台狀態</h1>
-      <p className="text-xs text-mute">資料庫：{storeKind() === "postgres" ? "Neon Postgres" : "本機檔案 .data/"}・每日流程：GitHub Actions 台灣時間 16:30（主要，跑到額度用完）＋ Vercel Cron 03:00（備援 4 分鐘）</p>
+      <p className="text-xs text-mute">資料庫：{storeKind() === "postgres" ? "Neon Postgres" : "本機檔案 .data/"}・自動流程：GitHub Actions 每小時（每次最多 12 分鐘）＋ Vercel Cron 03:00（備援）</p>
       {error && <p className="rounded-xl bg-red-100 p-3 text-red-800">⚠️ 資料庫讀取失敗：{error}</p>}
 
       <div className="grid gap-3 sm:grid-cols-4">
