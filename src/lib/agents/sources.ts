@@ -32,7 +32,7 @@ export const TITLE_KEYWORDS = /壽星|生日優惠|生日月|生日禮|生日當
 export const SIGNAL_QUERIES = ["壽星優惠", "生日優惠", "壽星 免費", "生日 吃到飽"];
 
 /** 不收的網域（香港、中國等非台灣媒體） */
-export const FOREIGN = /\.hk$|\.hk\/|hk01|ulifestyle|am730|\.cn$|\.cn\//;
+export const FOREIGN = /\.hk$|\.hk\/|hk01|ulifestyle|am730|stheadline|hket|mingpao|on\.cc|\.cn$|\.cn\/|\.sg$|\.my$/;
 
 export const UA = "Mozilla/5.0 (compatible; BirthdayRadarBot/0.1; +https://github.com/Atomicthe/birthday-radar)";
 export const BOT_TOKEN = "birthdayradarbot";
