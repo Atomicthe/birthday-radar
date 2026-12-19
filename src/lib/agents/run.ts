@@ -1,14 +1,15 @@
 import "server-only";
-import type { Branch, Offer, Source } from "../offers";
+import { CATEGORIES, isFood, type Branch, type Offer, type Source } from "../offers";
 import { SEED_OFFERS } from "../seed";
 import { readJson, tryLock, unlock, writeJson } from "../store";
 import { sendAlert } from "./alert";
 import { classifyOffers, extractOffers } from "./extract";
 import { GeminiSession } from "./gemini";
 import { guardOffer } from "./guard";
-import { mergeOffers, type Change } from "./merge";
+import { fixPeriod, mergeOffers, type Change } from "./merge";
 import { pingIndexNow } from "./indexnow";
-import { crawlOfficial, findWebsites, geocodeRoad, type OfficialState } from "./official";
+import { sitesFromAi, sitesFromArticles, sitesFromWikiSearch } from "./sites";
+import { crawlOfficial, crawlPlan, findWebsites, geocodeRoad, type OfficialState } from "./official";
 import { FOREIGN, SIGNAL_QUERIES, SOURCES, TITLE_KEYWORDS } from "./sources";
 import { allowedByRobots, getText, htmlToText, linksOf, parseFeed } from "./web";
 
@@ -217,6 +218,14 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
           added++;
         }
 
+        // Gemini Decision 2 先篩：明顯不是在講壽星優惠的文章，不浪費 Flash Lite
+        const relevant = await ai.yes(`標題：${title || item.title}\n${text.slice(0, 6000)}`, "這篇文章有介紹台灣的餐廳、店家或品牌給壽星（生日當天／當月）的優惠嗎？");
+        if (relevant !== null && relevant < 0.12) {
+          queue.shift();
+          seen[item.url] = { at: today, result: `略過：判斷不是壽星優惠文章（${relevant.toFixed(2)}）`, offers: 0 };
+          log.read++;
+          continue;
+        }
         const r = await extractOffers(ai, { title: title || item.title, text, date: day });
         if (!r.data) {
           aiFails++;
@@ -273,16 +282,86 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
       dirty = true;
     }
 
-    // ④ 找官網（維基數據，不花 AI）
-    if (timeLeft() > 60_000) {
-      log.websites += await findWebsites(offers, official, today);
-      if (log.websites) dirty = true;
+    // ③-2 期間天數（舊資料用文字規則補，不花 AI）
+    for (const o of offers) {
+      if ((o.periodV ?? 0) >= 1) continue;
+      const before = JSON.stringify(o.perks);
+      o.perks = o.perks.map((p) => fixPeriod(p, o.conditions));
+      o.periodV = 1;
+      if (JSON.stringify(o.perks) !== before) dirty = true;
     }
 
-    // ⑤ 讀官網：壽星頁＋門市頁（先做還沒讀過的、再做 14 天前讀過的）
+    // ③-3 葷素判斷（Gemini Decision 2，免費額度另計）：純素品牌要信心很高才標；「有素食選項」要資料裡真的寫了素
+    for (const o of offers) {
+      if (timeLeft() < 60_000) break;
+      if ((o.dietV ?? 0) >= 1 || !isFood(o)) continue;
+      const info = [o.brand, o.group, CATEGORIES[o.category]?.label, ...o.perks.map((p) => p.text), ...o.conditions, ...(o.details ?? []).map((d) => `${d.k}：${d.v}`)].filter(Boolean).join("\n");
+      const a = await ai.decide(info, {
+        veg: { type: "noul", instructions: `「${o.brand}」是台灣的素食（全素、蛋奶素或蔬食）餐廳品牌嗎？一般餐廳只是有素食餐點不算。` },
+        option: { type: "noul", instructions: "上面的資料有寫到可以點素食餐點、素食鍋底或素食套餐嗎？" },
+      });
+      if (!a) break; // 判斷服務暫時不能用，下次再做
+      const veg = a.veg?.noul ?? 0;
+      const option = a.option?.noul ?? 0;
+      const d = veg >= 0.9 ? "veg" : option >= 0.8 && /素|蔬食/.test(info) ? "veg-option" : undefined;
+      if (d && d !== o.diet) {
+        o.diet = d;
+        dirty = true;
+        log.notes.push(`${o.brand}：標成${d === "veg" ? "純素／蔬食" : "有素食選項"}`);
+      }
+      o.dietV = 1;
+    }
+
+    // ④ 找官網：維基數據批次 → 文章連結 → 維基數據模糊搜尋（都不花 AI）→ Gemini 推測（花 AI）；每個都實際打開驗證
+    if (timeLeft() > 60_000) {
+      const m = meta as { siteScan?: Record<string, string> };
+      m.siteScan ??= {};
+      const articles = Object.entries(seen)
+        .filter(([, v]) => (v.offers ?? 0) > 0)
+        .sort((a, b) => b[1].at.localeCompare(a[1].at))
+        .map(([u]) => u);
+      const steps: [string, () => Promise<number>][] = [
+        ["維基數據", () => findWebsites(offers, official, today)],
+        ["文章連結", () => sitesFromArticles(ai, offers, articles, m.siteScan!, today, timeLeft)],
+        ["維基搜尋", () => sitesFromWikiSearch(ai, offers, official, today, timeLeft)],
+        [
+          "AI 推測",
+          async () => {
+            let n = 0;
+            while (timeLeft() > 90_000 && aiLeft() && !aiBroken()) {
+              const r = await sitesFromAi(ai, offers, official, today, timeLeft);
+              if (r.failed) aiFails++;
+              else aiFails = 0;
+              n += r.found;
+              if (!r.tried) break; // 全部問過了（60 天內不再問）
+            }
+            return n;
+          },
+        ],
+      ];
+      const got: string[] = [];
+      for (const [name, fn] of steps) {
+        if (timeLeft() < 60_000) break;
+        const n = await fn().catch((e) => (log.errors.push(`找官網（${name}）：${(e as Error).message.slice(0, 80)}`), 0));
+        if (n) got.push(`${name} ${n}`);
+        log.websites += n;
+        await maybeSave();
+      }
+      if (log.websites) {
+        dirty = true;
+        log.notes.push(`找到官網：${got.join("、")}`);
+      }
+      // 掃過的文章紀錄只留最近 5000 篇
+      m.siteScan = Object.fromEntries(Object.entries(m.siteScan).slice(-5000));
+    }
+
+    // ⑤ 讀官網：壽星頁＋門市頁（依 crawlPlan：待查證 → 快到期 → 已過期追蹤 → 每月例行確認）
     const due = offers
-      .filter((o) => o.website && (!official[o.slug]?.crawlAt || ageDays(official[o.slug]!.crawlAt!) > 14))
-      .sort((a, b) => (official[a.slug]?.crawlAt ?? "").localeCompare(official[b.slug]?.crawlAt ?? ""));
+      .filter((o) => o.website)
+      .map((o) => ({ o, plan: crawlPlan(o, official[o.slug], today) }))
+      .filter((x) => x.plan.due)
+      .sort((a, b) => a.plan.priority - b.plan.priority || (official[a.o.slug]?.crawlAt ?? "").localeCompare(official[b.o.slug]?.crawlAt ?? ""))
+      .map((x) => x.o);
     for (const o of due) {
       if (timeLeft() < 90_000 || !aiLeft() || aiBroken()) break;
       try {

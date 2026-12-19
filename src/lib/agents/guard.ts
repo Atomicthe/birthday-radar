@@ -37,7 +37,19 @@ export function guardOffer(e: Extracted, articleText: string, rawHtml = ""): { o
   // 信用卡、聯名卡、銀行的持卡人優惠不是品牌自己的壽星優惠，不收
   if (CARD.test([...e.perks.map((p) => p.text), ...e.conditions].join(" "))) return { dropped: [`${e.brand}：是信用卡／銀行優惠，不收`] };
 
-  const perks = e.perks.filter((p) => p.text.trim() && (has(p.text) || (dropped.push(`優惠數字對不上：${p.text}`), false)));
+  // 素食：原文要真的有寫「素」
+  if ((e.diet === "veg" || e.diet === "veg-option") && !/素|蔬食|vegan|vegetarian/i.test(articleText)) {
+    dropped.push(`${e.brand}：素食標示原文找不到`);
+    e = { ...e, diet: "unknown" };
+  }
+  const perks = e.perks
+    .filter((p) => p.text.trim() && (has(p.text) || (dropped.push(`優惠數字對不上：${p.text}`), false)))
+    .map((p) => {
+      // 期間天數也要原文找得到；對不上就退回「生日前後」不寫天數
+      if (p.period !== "window") return { ...p, before: 0, after: 0 };
+      const ok = (n: number) => !n || nums.has(String(n));
+      return ok(p.before) && ok(p.after) ? p : (dropped.push(`期間天數對不上：${p.text}`), { ...p, before: 0, after: 0 });
+    });
   if (!perks.length) return { dropped: [...dropped, `${e.brand}：沒有可信的優惠內容`] };
 
   const conditions = e.conditions.filter((c) => c.trim() && (has(c) || (dropped.push(`條件數字對不上：${c}`), false)));

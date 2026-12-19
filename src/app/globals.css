@@ -88,6 +88,10 @@ details.expand[open]::details-content {
   block-size: auto;
   opacity: 1;
 }
+/* 卡片在格線裡展開時，不要把同一列其他卡片撐高 */
+details.expand {
+  align-self: start;
+}
 details.expand > summary {
   list-style: none;
   cursor: pointer;

@@ -1,4 +1,5 @@
 import "server-only";
+import { createHash } from "node:crypto";
 import { parseAddress } from "../geo";
 import type { Branch, Offer, Source } from "../offers";
 import { extractOffers } from "./extract";
@@ -16,7 +17,51 @@ import { allowedByRobots, coordsHints, getText, htmlToText, linksOf } from "./we
  * 每個品牌 14 天最多重讀一次。
  */
 
-export type OfficialState = Record<string, { wikiAt?: string; crawlAt?: string; birthdayUrl?: string; storesUrl?: string; note?: string }>;
+export type OfficialState = Record<
+  string,
+  {
+    wikiAt?: string;
+    crawlAt?: string;
+    crawlCount?: number; // 讀過幾次官網
+    birthdayUrl?: string;
+    storesUrl?: string;
+    bdHash?: string; // 壽星頁內容指紋：沒變就不再花 AI
+    storeHash?: string; // 門市頁內容指紋
+    note?: string;
+    siteTry?: { links?: string; wiki?: string; ai?: string; n?: number };
+  }
+>;
+
+/**
+ * 什麼時候該再讀一次官網（優先順序越小越先做）：
+ * - 待查證（還沒有官方確認）：最優先；前 4 次每週讀，之後每月追蹤
+ * - 活動 14 天內到期：每週確認有沒有延長
+ * - 已過期：90 天內每 2 週看有沒有續辦，之後每月
+ * - 已官方查證、還在期限內：每月確認一次
+ */
+export function crawlPlan(o: Offer, st: OfficialState[string] | undefined, today: string): { due: boolean; priority: number; every: number } {
+  const days = (a: string, b: string) => (Date.parse(b) - Date.parse(a)) / 86400_000;
+  const until = o.validUntil;
+  let priority = 4;
+  let every = 30;
+  if (!o.verifiedAt) {
+    priority = 1;
+    every = (st?.crawlCount ?? 0) < 4 ? 7 : 30;
+  } else if (o.expired || (until && until < today)) {
+    priority = 3;
+    every = until && days(until, today) <= 90 ? 14 : 30;
+  } else if (until && days(today, until) <= 14) {
+    priority = 2;
+    every = 7;
+  }
+  if (!st?.crawlAt) return { due: true, priority: priority - 0.5, every };
+  return { due: days(st.crawlAt, today) >= every, priority, every };
+}
+
+/** 找官網重試間隔：前 4 次每週，之後每月 */
+export const siteRetryDays = (n = 0) => (n < 4 ? 7 : 30);
+
+const hashOf = (s: string) => createHash("sha1").update(s.replace(/\s+/g, " ").trim()).digest("hex").slice(0, 16);
 
 const BIRTHDAY_LINK = /壽星|生日|會員權益|會員專區|會員制度|會員福利|member|birthday|vip/i;
 const STORE_LINK = /門市|據點|分店|店鋪|店舖|店家資訊|餐廳資訊|門店|store|shop-?list|locations?|branch/i;
@@ -34,7 +79,7 @@ const daysSince = (d?: string) => (d ? (Date.now() - Date.parse(d)) / 86400_000 
 
 /** ① 維基數據：一次查一批品牌的官網（P856） */
 export async function findWebsites(offers: Offer[], state: OfficialState, today: string, limit = 40) {
-  const todo = offers.filter((o) => !o.website && daysSince(state[o.slug]?.wikiAt) > 30).slice(0, limit);
+  const todo = offers.filter((o) => !o.website && daysSince(state[o.slug]?.wikiAt) >= siteRetryDays(state[o.slug]?.siteTry?.n)).slice(0, limit);
   if (!todo.length) return 0;
   const labels = new Map<string, Offer>();
   for (const o of todo) for (const n of [o.brand, ...o.brand.split(/[／/]/), ...(o.aliases ?? [])]) if (n.trim().length >= 2) labels.set(n.trim(), o);
@@ -127,10 +172,11 @@ export async function crawlOfficial(
   branches: Record<string, Branch[]>,
   today: string,
 ): Promise<{ changes: Change[]; branches: number; note: string; aiFailed?: boolean }> {
-  const st: OfficialState[string] = (state[o.slug] = { ...state[o.slug], crawlAt: today });
+  const st: OfficialState[string] = (state[o.slug] = { ...state[o.slug], crawlAt: today, crawlCount: (state[o.slug]?.crawlCount ?? 0) + 1 });
   const changes: Change[] = [];
   let branchCount = 0;
   let aiError = "";
+  let unchanged = false;
   const site = o.website!;
   if (!(await allowedByRobots(site))) return { changes, branches: 0, note: (st.note = "robots.txt 不允許") };
   const home = await getText(site).catch(() => null);
@@ -150,6 +196,13 @@ export async function crawlOfficial(
   const bdLinks = [...new Set([...(st.birthdayUrl ? [st.birthdayUrl] : []), ...pick([[/壽星|生日|birthday|hbd/i, 3], [/會員權益|會員福利|會員制度|會員專屬/, 2], [BIRTHDAY_LINK, 1]], 3)])].slice(0, 3);
   const storeLinks = st.storesUrl ? st.storesUrl.split(" ") : pick([[/門市|分店|據點|店鋪|店舖|門店|store|shop/i, 2], [STORE_LINK, 1]], 4);
 
+  // 官網寫了素食 → Gemini Decision 2 確認是不是真的有素食餐點可選
+  if ((o.diet ?? "normal") === "normal" && /素食|蔬食|全素|蛋奶素|vegan|vegetarian/i.test(home.text)) {
+    const { text } = htmlToText(home.text);
+    const yes = await ai.yes(text.slice(0, 8000), `依這個官網內容，「${o.brand}」有提供素食餐點（或本身是素食餐廳）嗎？`);
+    if (yes !== null && yes >= 0.8) o.diet = "veg-option";
+  }
+
   // ② 壽星／會員頁（首頁本身有寫壽星也算）
   const pages = [...bdLinks, ...(/壽星|生日/.test(home.text) ? [home.finalUrl] : [])].slice(0, 3);
   for (const url of pages) {
@@ -158,6 +211,13 @@ export async function crawlOfficial(
     if (!p || p.status !== 200) continue;
     const { text, title } = htmlToText(p.text);
     if (text.length < 150 || !/壽星|生日/.test(text) || CARD_PAGE.test(`${title} ${p.finalUrl}`)) continue;
+    // 頁面內容跟上次一樣 → 優惠沒變，不再花 AI，只更新查證日期
+    const h = hashOf(text);
+    if (p.finalUrl === st.birthdayUrl && h === st.bdHash && o.verifiedAt) {
+      o.verifiedAt = today;
+      unchanged = true;
+      break;
+    }
     const r = await extractOffers(ai, { title: title || o.brand, text, date: today }, { preferFlash: true });
     if (!r.data) {
       aiError = r.error ?? "AI 失敗";
@@ -170,6 +230,7 @@ export async function crawlOfficial(
       const source: Source = { title: `${o.brand} 官網`, url: p.finalUrl, date: today, type: "official", site: new URL(p.finalUrl).hostname };
       changes.push(...mergeOffers(offers, mine, source, today));
       st.birthdayUrl = p.finalUrl;
+      st.bdHash = h;
       break;
     }
   }
@@ -177,11 +238,19 @@ export async function crawlOfficial(
   // ③ 門市頁（有些品牌依地區分好幾頁，全部合併）
   const found: Branch[] = [];
   const okUrls: string[] = [];
+  // 先抓所有門市頁，內容跟上次一樣就沿用舊的分店資料（不花 AI）
+  const storePages: { href: string; finalUrl: string; html: string }[] = [];
   for (const href of storeLinks) {
     if (!(await allowedByRobots(href))) continue;
     const p = await getText(href).catch(() => null);
-    if (!p || p.status !== 200) continue;
-    const list = await extractBranches(ai, o, p.finalUrl, p.text, today);
+    if (p?.status === 200) storePages.push({ href, finalUrl: p.finalUrl, html: p.text });
+  }
+  const storeHash = storePages.length ? hashOf(storePages.map((p) => htmlToText(p.html).text).join("|")) : "";
+  const sameStores = Boolean(storeHash && storeHash === st.storeHash && branches[o.slug]?.length);
+  if (sameStores) branchCount = branches[o.slug]!.length;
+  for (const p of sameStores ? [] : storePages) {
+    const href = p.href;
+    const list = await extractBranches(ai, o, p.finalUrl, p.html, today);
     if (list === undefined) aiError = "AI 失敗（門市頁）";
     if (list?.length) {
       found.push(...list);
@@ -199,8 +268,9 @@ export async function crawlOfficial(
     o.cities = [...new Set([...(o.cities ?? []), ...found.map((b) => b.city)])];
     branchCount = uniq.size;
     st.storesUrl = okUrls.join(" ");
+    st.storeHash = storeHash;
   }
-  st.note = `壽星頁${st.birthdayUrl ? "✓" : "✗"} 門市${branchCount ? `✓${branchCount}` : "✗"}${aiError ? `（${aiError.slice(0, 60)}）` : ""}`;
+  st.note = `壽星頁${st.birthdayUrl ? (unchanged ? "✓（沒變）" : "✓") : "✗"} 門市${branchCount ? `✓${branchCount}${sameStores ? "（沒變）" : ""}` : "✗"}${aiError ? `（${aiError.slice(0, 60)}）` : ""}`;
   // AI 失敗的話不要等 14 天，下次再試
   if (aiError && !st.birthdayUrl && !branchCount) delete st.crawlAt;
   return { changes, branches: branchCount, note: st.note, aiFailed: Boolean(aiError) && !st.birthdayUrl && !branchCount };

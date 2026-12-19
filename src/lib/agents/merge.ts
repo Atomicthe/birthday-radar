@@ -1,6 +1,6 @@
 import "server-only";
 import { createHash } from "node:crypto";
-import type { Advance, Offer, Party, Source } from "../offers";
+import { periodFromText, type Advance, type Diet, type Offer, type Party, type Perk, type Source } from "../offers";
 import type { Extracted } from "./extract";
 import { normalize } from "./guard";
 
@@ -57,6 +57,18 @@ export function findSame(offers: Offer[], e: { brand: string; aliases?: string[]
   return prefix.length === 1 ? prefix[0] : undefined; // 有兩個以上候選就不猜，當新品牌
 }
 
+/** AI 沒寫天數、或寫「看不出來」時，用文字規則補上（例如「生日前後 3 天」） */
+const DIET_RANK: Record<Diet, number> = { normal: 0, "veg-option": 1, veg: 2 };
+const dietOf = (e: Extracted): Diet | undefined => (e.diet === "veg" || e.diet === "veg-option" ? e.diet : undefined);
+
+export function fixPeriod(p: Perk, conditions: string[] = []): Perk {
+  if (p.period !== "unknown" && !(p.period === "window" && !p.before && !p.after)) return p;
+  const f = periodFromText(`${p.text} ${conditions.join(" ")}`);
+  if (!f || (p.period === "window" && f.period !== "window")) return p;
+  const { before, after, period } = f;
+  return { text: p.text, period, ...(before && { before }), ...(after && { after }) };
+}
+
 export function mergeOffers(offers: Offer[], found: Extracted[], source: Source, today: string): Change[] {
   const changes: Change[] = [];
   const taken = new Set(offers.map((o) => o.slug));
@@ -65,7 +77,7 @@ export function mergeOffers(offers: Offer[], found: Extracted[], source: Source,
     const content = {
       category: e.category,
       tags: [...new Set(e.tags)],
-      perks: e.perks,
+      perks: e.perks.map((p) => fixPeriod({ period: p.period, text: p.text, ...(p.before && { before: p.before }), ...(p.after && { after: p.after }) }, e.conditions)),
       conditions: e.conditions,
       advance: toAdvance(e),
       ...(e.validUntil && { validUntil: e.validUntil }),
@@ -89,6 +101,7 @@ export function mergeOffers(offers: Offer[], found: Extracted[], source: Source,
         createdAt: today,
         ...(e.website && { website: e.website }),
         ...(e.cities?.length && { cities: e.cities }),
+        ...(dietOf(e) && { diet: dietOf(e) }),
         catV: 2,
       });
       changes.push({ at: today, type: "new", slug, brand: e.brand, url: source.url });
@@ -103,6 +116,9 @@ export function mergeOffers(offers: Offer[], found: Extracted[], source: Source,
     if (!hit.website && e.website) hit.website = e.website;
     if (e.cities?.length) hit.cities = [...new Set([...(hit.cities ?? []), ...e.cities])];
     if (official) hit.verifiedAt = today;
+    // 素食：只往上標（一般 → 有素食選項 → 純素），不會因為某篇文章沒提到就拿掉
+    const d = dietOf(e);
+    if (d && DIET_RANK[d] > DIET_RANK[hit.diet ?? "normal"]) hit.diet = d;
 
     const newest = hit.sources.filter((s) => s.url !== source.url).reduce((d, s) => (s.date > d ? s.date : d), "");
     const officialLocked = Boolean(hit.verifiedAt) && source.type !== "official";

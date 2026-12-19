@@ -144,7 +144,7 @@ export default async function AdminPage() {
       <section className={box}>
         <h2 className="mb-2 font-semibold">Gemini 用量（每日自家上限 {dailyCap()} 次）</h2>
         <table className="w-full text-xs">
-          <thead className="text-left text-mute"><tr><th>日期</th><th>成功次數（依模型）</th><th>失敗</th><th>tokens</th><th>用完的模型</th></tr></thead>
+          <thead className="text-left text-mute"><tr><th>日期</th><th>成功次數（依模型）</th><th>失敗</th><th>tokens</th><th>用完的模型</th><th>Decision 2</th></tr></thead>
           <tbody>
             {days.map(([d, u]) => (
               <tr key={d} className="border-t border-oat-200">
@@ -152,7 +152,7 @@ export default async function AdminPage() {
                 <td>{Object.entries(u.calls).map(([m, n]) => `${m.replace("gemini-", "")}×${n}`).join("、") || "0"}</td>
                 <td>{u.failures}</td>
                 <td>{u.tokens.toLocaleString()}</td>
-                <td>{u.exhausted.join("、")}</td>
+                <td>{u.exhausted.join("、")}</td><td>{u.decisions ?? 0}{u.decisionFails ? `（失敗 ${u.decisionFails}）` : ""}</td>
               </tr>
             ))}
           </tbody>

@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { CITIES, distance, normCity } from "@/lib/geo";
 import type { Offer } from "@/lib/offers";
 import OfferCard from "../OfferCard";
+import { loadPos, savePos } from "@/lib/where";
 
 // [品牌, 店名, 縣市, 行政區, 緯度, 經度, 精度(1 精確 2 路段 0 無), 地址]
 type Row = [string, string, string, string, number | null, number | null, 0 | 1 | 2, string];
@@ -22,6 +23,10 @@ export default function NearFinder({ offers }: { offers: Offer[] }) {
   const [district, setDistrict] = useState("");
 
   useEffect(() => {
+    // 7 天內定位過就直接用（只存在這台裝置）
+    const saved = loadPos();
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (saved) setPos({ lat: saved.lat, lon: saved.lon });
     fetch("/api/branches")
       .then((r) => (r.ok ? r.json() : Promise.reject()))
       .then((j) => setRows(j.rows))
@@ -34,6 +39,7 @@ export default function NearFinder({ offers }: { offers: Offer[] }) {
     navigator.geolocation.getCurrentPosition(
       async (p) => {
         const here = { lat: p.coords.latitude, lon: p.coords.longitude };
+        savePos(here.lat, here.lon); // 其他頁的卡片也能顯示最近分店
         setPos(here);
         setStatus("");
         // 內政部國土測繪中心：座標 → 縣市、行政區（在你的瀏覽器直接查，不經過本站）

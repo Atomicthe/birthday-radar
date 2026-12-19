@@ -11,7 +11,8 @@ export type Extracted = {
   group: string;
   category: Category;
   tags: Tag[];
-  perks: { period: Period; text: string }[];
+  perks: { period: Period; text: string; before: number; after: number }[];
+  diet: "veg" | "veg-option" | "normal" | "unknown";
   conditions: string[];
   advance: { what: string; kind: "beforeMonth" | "prevMonthDay" | "daysBefore" | "none"; day: number; days: number }[];
   minSpend: number;
@@ -50,8 +51,13 @@ const SCHEMA = {
             type: "ARRAY",
             items: {
               type: "OBJECT",
-              properties: { period: { type: "STRING", enum: ["day", "month", "window", "unknown"] }, text: S("優惠內容，用自己的話，40 字內") },
-              required: ["period", "text"],
+              properties: {
+                period: { type: "STRING", enum: ["day", "window", "week", "month", "unknown"] },
+                text: S("優惠內容，用自己的話，40 字內"),
+                before: { type: "INTEGER", description: "window 時：生日前幾天起可用；沒有填 0" },
+                after: { type: "INTEGER", description: "window 時：生日後幾天內可用；沒有填 0" },
+              },
+              required: ["period", "text", "before", "after"],
             },
           },
           conditions: { type: "ARRAY", items: S("一個條件，30 字內") },
@@ -84,9 +90,10 @@ const SCHEMA = {
             items: { type: "OBJECT", properties: { k: S("標籤，6 字內"), v: S("內容，30 字內") }, required: ["k", "v"] },
           },
           website: S("文中出現的這個品牌官方網址（http 開頭），沒有就空字串，不要猜"),
+          diet: { type: "STRING", enum: ["veg", "veg-option", "normal", "unknown"], description: "純素／蔬食品牌=veg；原文寫有素食餐點可選=veg-option；一般餐廳=normal；不是吃的或看不出來=unknown" },
           cities: { type: "ARRAY", items: S(), description: "文中提到這個品牌有分店或適用的縣市，例如「臺北市」「臺中市」；沒寫就空陣列" },
         },
-        required: ["brand", "aliases", "slug", "group", "category", "tags", "perks", "conditions", "advance", "minSpend", "minPeople", "maxPeople", "serviceFee", "room", "roomMinSpend", "roomPeople", "validUntil", "ended", "details", "website", "cities"],
+        required: ["brand", "aliases", "slug", "group", "category", "tags", "perks", "conditions", "advance", "minSpend", "minPeople", "maxPeople", "serviceFee", "room", "roomMinSpend", "roomPeople", "validUntil", "ended", "details", "website", "cities", "diet"],
       },
     },
   },
@@ -100,10 +107,12 @@ export const RULES = `你是台灣「壽星優惠」資料整理員，用繁體�
 - 盡量把細節整理完整：期間、門檻、低消、人數、證件、要不要先加入會員或訂位、領取方式、適用分店、能否併用、外帶、服務費、包廂，原文有寫就要記下來。
 - 絕對不要編造：每個數字（折數、金額、人數、天數、日期）都必須原文有寫，沒寫的欄位填 0 或空字串。
 - 文字用自己的話精簡改寫，不要整段照抄。
-- period：生日當天=day；生日當月=month；生日前後幾天=window；看不出來=unknown。
+- period（優惠什麼時候可以用）：只有生日當天=day；生日前後幾天、生日起幾天內、生日前幾天內=window（填 before、after 天數，例如「前後 3 天」before=3 after=3、「生日起 7 天內」before=0 after=7）；生日當週=week；整個生日月=month；看不出來=unknown。
+  同一品牌不同期間的優惠要分成不同的 perks。
 - tags：壽星本人免費或幾人同行一人免費=free-meal；幾歲送幾個=age-count；送餐點／蛋糕／禮物=gift；打折或折價=discount；點數加倍=points。
 - category：${Object.entries(CATEGORIES).map(([k, v]) => `${k} ${v.label}`).join("、")}。選最貼切的一個；不只餐廳，美妝、樂園、電影、住宿、購物的壽星優惠也要。
 - advance：要先加入會員或下載 App 才能領 → beforeMonth；明寫「每月 N 日發下個月的壽星券」→ prevMonthDay 並填 day；要提前 N 天訂位 → daysBefore 並填 days。
+- diet：品牌本身是素食／蔬食餐廳=veg；原文寫「有素食餐點／素食鍋底可選」=veg-option；一般餐廳=normal；不是吃的=unknown。沒寫素食就不要標 veg 或 veg-option。
 - room：原文明寫有包廂=yes、部分分店有=some、沒有=no，沒提到=unknown。
 - 同一集團的多個品牌要分開列，每個品牌一筆。
 - 文章不是在講壽星優惠，offers 回空陣列。`;

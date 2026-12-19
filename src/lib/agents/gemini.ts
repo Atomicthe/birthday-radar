@@ -7,8 +7,12 @@ import { readJson, writeJson } from "../store";
  * - Google 搜尋（grounding）在免費方案沒有額度（2026-12-19 實測 429），所以不用。
  * - 額度以「Google 專案」計算：這個網站最好用自己的專案金鑰，才不會搶到其他網站。
  */
-const LITE = ["gemini-flash-lite-latest", "gemini-3.1-flash-lite"];
-const FLASH = ["gemini-3.6-flash", "gemini-3-flash-preview"];
+// 每個模型的免費額度各自計算 → 模型越多，每天能做的事越多（某個模型沒有免費額度時會自動標成用完、跳過）
+const LITE = ["gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-2.5-flash-lite"];
+const FLASH = ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash-preview", "gemini-2.5-flash"];
+/** 判斷專用模型（只回答是／否、選擇題的機率）：免費每天 10,000 次、每分鐘 200 次，跟上面的額度分開 */
+const DECISION = "gemini-decision-2";
+export const decisionCap = () => Number(process.env.DECISION_DAILY_CAP || 9500);
 
 /** Google 免費額度在美西午夜（台灣 15:00／16:00）重置，用量也照美西日期算 */
 const quotaDay = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(new Date());
@@ -17,11 +21,13 @@ const GAP_MS = (m: string) => (m.includes("lite") ? 4_300 : 12_500);
 const lastCall = new Map<string, number>();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export type Usage = Record<string, { calls: Record<string, number>; exhausted: string[]; failures: number; tokens: number }>;
+export type Usage = Record<string, { calls: Record<string, number>; exhausted: string[]; failures: number; tokens: number; decisions?: number; decisionFails?: number }>;
+export type Question = { type: "noul"; instructions: string; criteria?: { true_description: string; false_description: string } } | { type: "choice"; instructions: string; criteria: Record<string, string> };
+export type Answer = { type: "noul" | "choice"; noul?: number; choice?: string; probabilities?: Record<string, number>; confidence: number };
 const USAGE_KEY = "gemini-usage";
 
-// 免費額度（這個網站自己的 Google 專案）：Flash Lite 2 種各 500、Flash 2 種各 20 → 約 1,040 次；留 5% 給手動測試
-export const dailyCap = () => Number(process.env.AI_DAILY_CAP || 980);
+// 自家上限（這個網站自己的 Google 專案）：真正的上限由各模型的免費額度決定，用完會自動跳過
+export const dailyCap = () => Number(process.env.AI_DAILY_CAP || 3000);
 
 async function loadUsage(): Promise<Usage> {
   return (await readJson<Usage>(USAGE_KEY)) ?? {};
@@ -52,6 +58,50 @@ export class GeminiSession {
   }
   async save() {
     await writeJson(USAGE_KEY, this.usage);
+  }
+
+  private decisionOff = false;
+  private lastDecision = 0;
+  /**
+   * Gemini Decision 2：一次問好幾個是非題／選擇題，回傳機率。
+   * 失敗回傳 null（呼叫的地方要有「沒有判斷結果」時的做法）。
+   */
+  async decide(input: string, questions: Record<string, Question>): Promise<Record<string, Answer> | null> {
+    const key = process.env.GEMINI_API_KEY;
+    if (!key || this.decisionOff || (this.today.decisions ?? 0) >= decisionCap() || !input.trim()) return null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const wait = this.lastDecision + 350 - Date.now();
+      if (wait > 0) await sleep(wait);
+      this.lastDecision = Date.now();
+      try {
+        const res = await fetch("https://generativelanguage.googleapis.com/v1beta/decisions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+          body: JSON.stringify({ model: DECISION, input: input.slice(0, 200_000), questions }),
+          signal: AbortSignal.timeout(60_000),
+          cache: "no-store",
+        });
+        const json = await res.json().catch(() => ({}));
+        if (res.ok && json?.answers) {
+          this.today.decisions = (this.today.decisions ?? 0) + 1;
+          return json.answers as Record<string, Answer>;
+        }
+        this.today.decisionFails = (this.today.decisionFails ?? 0) + 1;
+        if (res.status === 429 && /PerDay|per day/i.test(JSON.stringify(json))) this.decisionOff = true;
+        if (res.status === 400 || res.status === 403 || res.status === 404 || this.decisionOff) return null; // 內容被擋、沒權限：不重試
+        await sleep(5_000 * (attempt + 1));
+      } catch {
+        this.today.decisionFails = (this.today.decisionFails ?? 0) + 1;
+        await sleep(3_000);
+      }
+    }
+    return null;
+  }
+
+  /** 單一是非題：回傳「是」的機率，失敗回傳 null */
+  async yes(input: string, instructions: string) {
+    const a = await this.decide(input, { q: { type: "noul", instructions } });
+    return a?.q?.noul ?? null;
   }
 
   async json<T>(prompt: string, schema: object, { useFlash = true, preferFlash = false }: { useFlash?: boolean; /** 需要品質的工作（官網查證）先用 Flash */ preferFlash?: boolean } = {}): Promise<{ data?: T; model?: string; error?: string }> {

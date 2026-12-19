@@ -52,6 +52,7 @@ export default async function Home() {
           <Link href="/near" className="rounded-full bg-accent px-4 py-2 text-sm font-semibold text-white shadow-sm shadow-accent/30 transition hover:brightness-110">📍 找我附近</Link>
           <Link href="/offers" className="rounded-full border border-oat-300 bg-card px-4 py-2 text-sm font-medium transition hover:border-accent">🔍 全部優惠</Link>
           <Link href="/party" className="rounded-full border border-oat-300 bg-card px-4 py-2 text-sm font-medium transition hover:border-accent">🍻 公司聚餐</Link>
+          <Link href="/veg" className="rounded-full border border-oat-300 bg-card px-4 py-2 text-sm font-medium transition hover:border-accent">🥬 素食</Link>
         </div>
       </section>
 

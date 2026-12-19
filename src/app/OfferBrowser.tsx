@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { CATEGORIES, TAGS, type Category, type Offer, type Tag } from "@/lib/offers";
+import { CATEGORIES, isFood, TAGS, type Category, type Offer, type Period, type Tag } from "@/lib/offers";
 import OfferCard from "./OfferCard";
 
 type Props = { offers: Offer[]; party?: boolean };
@@ -22,7 +22,8 @@ export default function OfferBrowser({ offers: OFFERS, party = false }: Props) {
   const [q, setQ] = useState("");
   const [cat, setCat] = useState<Category | "">("");
   const [tag, setTag] = useState<Tag | "">("");
-  const [period, setPeriod] = useState<"" | "day" | "month">("");
+  const [period, setPeriod] = useState<"" | Period>("");
+  const [diet, setDiet] = useState<"" | "meat" | "veg">("");
   const [noAdvance, setNoAdvance] = useState(false);
   const [people, setPeople] = useState(party ? 6 : 0);
   const [budget, setBudget] = useState(0); // 0 = 不限
@@ -36,10 +37,13 @@ export default function OfferBrowser({ offers: OFFERS, party = false }: Props) {
       if (cat && o.category !== cat) return false;
       if (tag && !o.tags.includes(tag)) return false;
       if (period && !o.perks.some((p) => p.period === period)) return false;
+      // 素食：純素品牌＋有素食選項；葷食：一般餐廳（非素食品牌）
+      if (diet === "veg" && o.diet !== "veg" && o.diet !== "veg-option") return false;
+      if (diet === "meat" && (!isFood(o) || o.diet === "veg")) return false;
       if (noAdvance && o.advance?.some((a) => a.kind !== "daysBefore")) return false;
       return matchesParty(o, people, budget, room);
     });
-  }, [OFFERS, q, cat, tag, period, noAdvance, people, budget, room]);
+  }, [OFFERS, q, cat, tag, period, diet, noAdvance, people, budget, room]);
 
   const roomKnown = OFFERS.filter((o) => o.party?.room).length;
 
@@ -101,15 +105,31 @@ export default function OfferBrowser({ offers: OFFERS, party = false }: Props) {
             </button>
           ))}
         </div>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className={chip(period === "day")} onClick={() => setPeriod(period === "day" ? "" : "day")}>生日當天</button>
-          <button type="button" className={chip(period === "month")} onClick={() => setPeriod(period === "month" ? "" : "month")}>整個生日月</button>
+        <div className="no-scrollbar -mx-1 flex gap-2 overflow-x-auto px-1">
+          <span className="shrink-0 self-center text-xs text-mute">什麼時候用</span>
+          {(
+            [
+              ["day", "生日當天"],
+              ["window", "生日前後幾天"],
+              ["week", "生日當週"],
+              ["month", "整個生日月"],
+            ] as [Period, string][]
+          ).map(([k, label]) => (
+            <button key={k} type="button" className={chip(period === k)} onClick={() => setPeriod(period === k ? "" : k)}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="no-scrollbar -mx-1 flex gap-2 overflow-x-auto px-1">
+          <button type="button" className={chip(diet === "meat")} onClick={() => setDiet(diet === "meat" ? "" : "meat")}>🍖 葷食</button>
+          <button type="button" className={chip(diet === "veg")} onClick={() => setDiet(diet === "veg" ? "" : "veg")}>🥬 素食可</button>
           <button type="button" className={chip(noAdvance)} onClick={() => setNoAdvance(!noAdvance)}>不用先加入會員</button>
         </div>
+        {diet === "veg" && <p className="text-xs text-mute">「素食可」包含純素／蔬食品牌，以及官網或報導寫到有素食餐點的店；素食種類（全素、蛋奶素）請向店家確認。</p>}
       </div>
 
       <p className="text-sm text-mute">共 {list.length} 個品牌</p>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {list.map((o) => (
           <OfferCard key={o.slug} o={o} />
         ))}

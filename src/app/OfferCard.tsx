@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { CATEGORIES, PERIOD_LABEL, trustOf, type Offer } from "@/lib/offers";
+import NearestBranches from "./NearestBranches";
+import { CATEGORIES, DIET_LABEL, periodLabel, trustOf, type Offer } from "@/lib/offers";
 
 export function mapsUrl(o: Offer, where = "") {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${o.brand.split("／")[0]} ${where}`.trim())}`;
@@ -43,45 +44,48 @@ export function VerifyBadge({ o }: { o: Offer }) {
 const ADV = (a: NonNullable<Offer["advance"]>[number]) =>
   a.kind === "beforeMonth" ? "生日月前" : a.kind === "prevMonthDay" ? `前一個月 ${a.day} 日前` : `${a.days} 天前`;
 
-/** 優惠卡片：點「完整條件」直接在卡片內往下展開 */
+/** 優惠卡片：點卡片任何地方，直接在卡片內往下展開完整條件 */
 export default function OfferCard({ o, branchCount, near }: { o: Offer; branchCount?: number; near?: string }) {
   const cat = CATEGORIES[o.category] ?? CATEGORIES.restaurant;
   return (
-    <article className="group flex flex-col gap-3 rounded-3xl border border-oat-300/70 bg-card p-4 shadow-[0_1px_2px_rgb(0_0_0/0.04)] backdrop-blur transition hover:border-accent/40 hover:shadow-md sm:p-5">
-      <header className="flex items-start gap-3">
-        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-oat-200 text-xl">{cat.emoji}</span>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-start justify-between gap-2">
-            <Link href={`/brand/${o.slug}`} className="text-[15px] font-bold leading-snug hover:text-accent sm:text-base">
-              {o.brand}
-            </Link>
-            <VerifyBadge o={o} />
+    <details className="expand group rounded-3xl border border-oat-300/70 bg-card shadow-[0_1px_2px_rgb(0_0_0/0.04)] backdrop-blur transition hover:border-accent/40 hover:shadow-md open:border-accent/40 open:shadow-md">
+      <summary className="flex flex-col gap-3 p-4 sm:p-5">
+        <header className="flex items-start gap-3">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-oat-200 text-xl">{cat.emoji}</span>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-start justify-between gap-2">
+              <h3 className="text-[15px] font-bold leading-snug sm:text-base">{o.brand}</h3>
+              <VerifyBadge o={o} />
+            </div>
+            <p className="mt-0.5 truncate text-xs text-mute">
+              {cat.label}
+              {o.group ? `・${o.group}` : ""}
+              {near ? `・${near}` : branchCount ? `・${branchCount} 間分店` : ""}
+            </p>
           </div>
-          <p className="mt-0.5 truncate text-xs text-mute">
-            {cat.label}
-            {o.group ? `・${o.group}` : ""}
-            {near ? `・${near}` : branchCount ? `・${branchCount} 間分店` : ""}
-          </p>
+        </header>
+
+        <ul className="space-y-1.5">
+          {o.perks.map((p, i) => (
+            <li key={i} className="flex gap-2 text-sm leading-relaxed">
+              <span className="mt-0.5 h-fit shrink-0 rounded-md bg-accent-50 px-1.5 py-0.5 text-[11px] font-semibold text-accent">{periodLabel(p)}</span>
+              <span>{p.text}</span>
+            </li>
+          ))}
+        </ul>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {o.diet && o.diet !== "normal" && <span className="rounded-lg bg-leaf/12 px-2 py-0.5 text-[11px] font-medium text-leaf">{DIET_LABEL[o.diet]}</span>}
+          <PartyChips o={o} compact />
         </div>
-      </header>
 
-      <ul className="space-y-1.5">
-        {o.perks.map((p, i) => (
-          <li key={i} className="flex gap-2 text-sm leading-relaxed">
-            <span className="mt-0.5 h-fit shrink-0 rounded-md bg-accent-50 px-1.5 py-0.5 text-[11px] font-semibold text-accent">{PERIOD_LABEL[p.period]}</span>
-            <span>{p.text}</span>
-          </li>
-        ))}
-      </ul>
-
-      <PartyChips o={o} compact />
-
-      <details className="expand -mx-1 mt-auto">
-        <summary className="flex items-center justify-between rounded-xl px-1 py-1.5 text-xs font-medium text-mute transition hover:text-ink">
-          <span>{o.advance?.length ? "⏰ 要先準備・" : ""}展開完整條件</span>
+        <div className="flex items-center justify-between text-xs font-medium text-mute">
+          <span>{o.advance?.length ? "⏰ 要先準備・" : ""}點卡片看完整條件</span>
           <span className="chev transition-transform duration-300">▾</span>
-        </summary>
-        <div className="space-y-3 px-1 pb-1 pt-2 text-sm">
+        </div>
+      </summary>
+        <div className="space-y-3 border-t border-oat-300/60 px-4 pb-4 pt-3 text-sm sm:px-5">
+          <NearestBranches slug={o.slug} brand={o.brand} />
           {o.conditions.length > 0 && (
             <div>
               <p className="mb-1 text-xs font-semibold text-mute">領取條件</p>
@@ -137,7 +141,6 @@ export default function OfferCard({ o, branchCount, near }: { o: Offer; branchCo
             )}
           </div>
         </div>
-      </details>
-    </article>
+    </details>
   );
 }

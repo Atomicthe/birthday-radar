@@ -6,7 +6,14 @@ export type Category =
   | "cafe" | "dessert" | "drinks" | "bakery" | "fastfood" | "restaurant"
   | "hotel" | "fun" | "beauty" | "shopping";
 export type Tag = "free-meal" | "age-count" | "gift" | "discount" | "points";
-export type Period = "day" | "month" | "window" | "unknown";
+/** 葷素：veg = 純素／蔬食品牌；veg-option = 有素食可選；normal（或沒標）= 一般（葷食） */
+export type Diet = "veg" | "veg-option" | "normal";
+export const DIET_LABEL: Record<Diet, string> = { veg: "🥬 純素／蔬食", "veg-option": "🥬 有素食選項", normal: "一般" };
+/** 葷素篩選只對吃的類別有意義 */
+export const isFood = (o: { category: Category }) => CATEGORIES[o.category]?.group !== "life";
+
+/** 優惠可以用的期間：當天、生日前後幾天（window，用 before／after 天數）、當週、當月、看不出來 */
+export type Period = "day" | "window" | "week" | "month" | "unknown";
 
 /** 需要「事先」做的事，用來算出提醒日期 */
 export type Advance =
@@ -14,7 +21,8 @@ export type Advance =
   | { what: string; kind: "prevMonthDay"; day: number } // 生日前一個月的某日發券，之前要是會員
   | { what: string; kind: "daysBefore"; days: number }; // 用餐日前 N 天要預約
 
-export type Perk = { period: Period; text: string };
+/** before／after：生日前幾天、後幾天可以用（只有 window 才有；0 = 當天） */
+export type Perk = { period: Period; text: string; before?: number; after?: number };
 
 export type Source = { title: string; url: string; date: string; type: "media" | "official"; site?: string };
 
@@ -28,6 +36,9 @@ export type Offer = {
   conditions: string[];
   advance?: Advance[];
   validUntil?: string; // YYYY-MM-DD
+  diet?: Diet; // 葷素（沒標 = 一般）
+  dietV?: number; // 素食判斷做過了沒
+  periodV?: number; // 期間天數補過了沒
   expired?: boolean; // 活動期限已過（過期巡查標記；有新文章或官網再提到會清掉）
   /** 提到這個優惠的所有來源，新的在前 */
   sources: Source[];
@@ -110,10 +121,51 @@ export const TAGS: Record<Tag, { label: string; emoji: string; seo: string }> = 
 
 export const PERIOD_LABEL: Record<Period, string> = {
   day: "生日當天",
-  month: "生日當月",
   window: "生日前後",
+  week: "生日當週",
+  month: "生日當月",
   unknown: "期間未載明",
 };
+
+/** 篩選、排序用的順序（越短越嚴格） */
+export const PERIOD_ORDER: Period[] = ["day", "window", "week", "month", "unknown"];
+
+/** 顯示用：「生日前後 3 天」「生日起 7 天內」「生日前 3 天～後 7 天」 */
+export function periodLabel(p: Pick<Perk, "period" | "before" | "after">) {
+  if (p.period !== "window") return PERIOD_LABEL[p.period];
+  const b = p.before ?? 0;
+  const a = p.after ?? 0;
+  if (!b && !a) return PERIOD_LABEL.window;
+  if (b === a) return `生日前後 ${b} 天`;
+  if (!b) return `生日起 ${a} 天內`;
+  if (!a) return `生日前 ${b} 天內`;
+  return `生日前 ${b} 天～後 ${a} 天`;
+}
+
+/** 從文字判斷期間（舊資料不花 AI 補上天數；也用來檢查 AI 的結果） */
+export function periodFromText(text: string): Pick<Perk, "period" | "before" | "after"> | null {
+  const t = text.replace(/[\s　]/g, "").replace(/[一二三四五六七八九十]+/g, (m) => String(zhNum(m)));
+  let m = t.match(/(?:生日)?前後(\d{1,2})[天日]/);
+  if (m) return { period: "window", before: +m[1], after: +m[1] };
+  m = t.match(/生日前(\d{1,2})[天日].{0,4}?後(\d{1,2})[天日]/);
+  if (m) return { period: "window", before: +m[1], after: +m[2] };
+  m = t.match(/生日(?:當天|當日)?(?:起|後)(\d{1,2})[天日]內/);
+  if (m) return { period: "window", before: 0, after: +m[1] };
+  m = t.match(/生日前(\d{1,2})[天日]內/);
+  if (m) return { period: "window", before: +m[1], after: 0 };
+  if (/生日當週|生日那週|生日週/.test(t)) return { period: "week" };
+  if (/生日當天|生日當日|生日那天/.test(t)) return { period: "day" };
+  if (/生日當月|生日月|當月壽星/.test(t)) return { period: "month" };
+  return null;
+}
+
+function zhNum(s: string) {
+  const d: Record<string, number> = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+  if (s === "十") return 10;
+  if (s.startsWith("十")) return 10 + (d[s[1]] ?? 0);
+  if (s.includes("十")) return (d[s[0]] ?? 0) * 10 + (d[s[2]] ?? 0);
+  return Number([...s].map((c) => d[c] ?? 0).join(""));
+}
 
 export const usedCategories = (offers: Offer[]) => [...new Set(offers.map((o) => o.category))];
 export const usedTags = (offers: Offer[]) => [...new Set(offers.flatMap((o) => o.tags))];

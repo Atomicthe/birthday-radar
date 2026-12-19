@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getBranches, getOffer, getOffers } from "@/lib/data";
 import { CITIES } from "@/lib/geo";
-import { CATEGORIES, PERIOD_LABEL, TAGS } from "@/lib/offers";
+import { CATEGORIES, DIET_LABEL, periodLabel, TAGS } from "@/lib/offers";
 import { REPORT_URL, SITE_URL } from "@/lib/site";
 import OfferCard, { mapsUrl, PartyChips, VerifyBadge } from "../../OfferCard";
 
@@ -19,7 +19,7 @@ export async function generateStaticParams() {
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const o = await getOffer((await params).slug);
   if (!o) return {};
-  const first = o.perks.map((p) => `${PERIOD_LABEL[p.period]}${p.text}`).join("；");
+  const first = o.perks.map((p) => `${periodLabel(p)}${p.text}`).join("；");
   return {
     title: `${o.brand} 壽星優惠・生日優惠條件`,
     description: `${o.brand}壽星優惠：${first}。條件：${o.conditions.join("、")}。`.slice(0, 150),
@@ -41,7 +41,7 @@ export default async function BrandPage({ params }: { params: Promise<{ slug: st
     "@context": "https://schema.org",
     "@type": "FAQPage",
     mainEntity: [
-      { "@type": "Question", name: `${o.brand}壽星有什麼優惠？`, acceptedAnswer: { "@type": "Answer", text: o.perks.map((p) => `${PERIOD_LABEL[p.period]}：${p.text}`).join("。") } },
+      { "@type": "Question", name: `${o.brand}壽星有什麼優惠？`, acceptedAnswer: { "@type": "Answer", text: o.perks.map((p) => `${periodLabel(p)}：${p.text}`).join("。") } },
       { "@type": "Question", name: `${o.brand}壽星優惠要什麼條件？`, acceptedAnswer: { "@type": "Answer", text: o.conditions.join("。") || "未載明" } },
     ],
   };
@@ -78,7 +78,7 @@ export default async function BrandPage({ params }: { params: Promise<{ slug: st
         <ul className="space-y-2">
           {o.perks.map((p, i) => (
             <li key={i} className="flex gap-2">
-              <span className="h-fit shrink-0 rounded-md bg-accent-50 px-2 py-0.5 text-xs font-medium text-accent">{PERIOD_LABEL[p.period]}</span>
+              <span className="h-fit shrink-0 rounded-md bg-accent-50 px-2 py-0.5 text-xs font-medium text-accent">{periodLabel(p)}</span>
               <span>{p.text}</span>
             </li>
           ))}
@@ -110,6 +110,7 @@ export default async function BrandPage({ params }: { params: Promise<{ slug: st
 
       <section className="space-y-2 rounded-2xl border border-oat-300/70 bg-card p-5">
         <h2 className="font-semibold">🍻 聚餐資訊</h2>
+        {o.diet && o.diet !== "normal" && <p className="text-sm text-leaf">{DIET_LABEL[o.diet]}（素食種類請向店家確認）</p>}
         <PartyChips o={o} />
         <p className="text-xs text-mute">包廂與包廂低消依分店不同，訂位時請向分店確認。</p>
       </section>
