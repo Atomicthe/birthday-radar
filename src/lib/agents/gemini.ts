@@ -63,6 +63,16 @@ export class GeminiSession {
     await writeJson(USAGE_KEY, this.usage);
   }
 
+  /**
+   * 額度平均分配（學 DTA）：每小時都有一輪，次要工作（重新分類、AI 找官網、讀官網）
+   * 只能用到「到目前這個小時為止」的份量，避免前幾個小時就用光；讀新文章不受限。
+   */
+  pacedLeft() {
+    const hour = Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", hour: "numeric", hourCycle: "h23" }).format(new Date()));
+    const used = Object.values(this.today.calls).reduce((a, b) => a + b, 0);
+    return Math.max(0, Math.min(this.remaining(), Math.floor((dailyCap() * (hour + 1)) / 24) - used));
+  }
+
   private decisionOff = false;
   private lastDecision = 0;
   /**

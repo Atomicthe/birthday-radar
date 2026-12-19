@@ -6,6 +6,7 @@ import { extractOffers } from "./extract";
 import type { GeminiSession } from "./gemini";
 import { guardOffer, normalize } from "./guard";
 import { findSame, mergeOffers, type Change } from "./merge";
+import { reviewOffers } from "./review";
 import { UA } from "./sources";
 import { allowedByRobots, coordsHints, getText, htmlToText, linksOf } from "./web";
 
@@ -227,7 +228,8 @@ export async function crawlOfficial(
     }
     const ok = r.data.offers.map((e) => guardOffer(e, text, p.text).offer).filter((e): e is NonNullable<typeof e> => Boolean(e));
     // 官網上只收「這個品牌」（或同集團）的優惠
-    const mine = ok.filter((e) => findSame([o], e) || (o.group && e.group === o.group));
+    const mine0 = ok.filter((e) => findSame([o], e) || (o.group && e.group === o.group));
+    const mine = (await reviewOffers(ai, mine0, text)).kept;
     if (mine.length) {
       const source: Source = { title: `${o.brand} 官網`, url: p.finalUrl, date: today, type: "official", site: new URL(p.finalUrl).hostname };
       changes.push(...mergeOffers(offers, mine, source, today));

@@ -7,9 +7,11 @@ import { classifyOffers, extractOffers } from "./extract";
 import { GeminiSession } from "./gemini";
 import { guardOffer } from "./guard";
 import { fixPeriod, mergeOffers, type Change } from "./merge";
+import { reviewOffers } from "./review";
 import { pingIndexNow } from "./indexnow";
 import { sitesFromAi, sitesFromArticles, sitesFromWikiSearch } from "./sites";
 import { crawlOfficial, crawlPlan, findWebsites, geocodeRoad, type OfficialState } from "./official";
+import { addCandidates, emptyDiscovery, pruneSources, recordStat, reviewCandidates, type DiscoveryState } from "./discovery";
 import { FOREIGN, SIGNAL_QUERIES, SOURCES, TITLE_KEYWORDS } from "./sources";
 import { allowedByRobots, getText, htmlToText, linksOf, parseFeed } from "./web";
 
@@ -22,7 +24,7 @@ import { allowedByRobots, getText, htmlToText, linksOf, parseFeed } from "./web"
  * 每 5 分鐘存一次進度，中途當掉也不會白做。
  */
 
-export type QueueItem = { url: string; title: string; source: string; date?: string; addedAt: string; via?: string };
+export type QueueItem = { url: string; title: string; source: string; sid?: string; date?: string; addedAt: string; via?: string };
 export type SeenEntry = { at: string; result: string; offers?: number };
 export type RunLog = {
   at: string;
@@ -45,7 +47,7 @@ export type RunLog = {
 };
 export type Signal = { site: string; count: number; inSources: boolean };
 
-export const K = { offers: "offers", queue: "queue", seen: "seen", runs: "runs", history: "history", signals: "signals", meta: "meta", official: "official", branches: "branches" } as const;
+export const K = { offers: "offers", queue: "queue", seen: "seen", runs: "runs", history: "history", signals: "signals", meta: "meta", official: "official", branches: "branches", discovery: "discovery" } as const;
 
 const MAX_AGE_DAYS = 400; // 太舊的文章不讀
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -56,10 +58,11 @@ const dayOf = (d?: string) => {
 };
 const ageDays = (day: string) => (Date.now() - Date.parse(day)) / 86400_000;
 
-async function discover(seen: Record<string, SeenEntry>, queue: QueueItem[], log: RunLog) {
+async function discover(seen: Record<string, SeenEntry>, queue: QueueItem[], log: RunLog, disc: DiscoveryState) {
   const inQueue = new Set(queue.map((q) => q.url));
   const today = taipeiDay();
-  for (const src of SOURCES) {
+  for (const src of [...SOURCES, ...disc.extra]) {
+    const extra = disc.extra.find((x) => x.id === src.id);
     const f: RunLog["feeds"][number] = { id: src.id, ok: false, items: 0, hits: 0 };
     try {
       if (!(await allowedByRobots(src.url))) throw new Error("robots.txt 不允許");
@@ -81,13 +84,20 @@ async function discover(seen: Record<string, SeenEntry>, queue: QueueItem[], log
         if (seen[it.url] || inQueue.has(it.url)) continue;
         const d = dayOf(it.date);
         if (d && ageDays(d) > MAX_AGE_DAYS) continue;
-        queue.push({ url: it.url, title: it.title, source: src.name, date: d, addedAt: today });
+        queue.push({ url: it.url, title: it.title, source: src.name, sid: src.id, date: d, addedAt: today });
         inQueue.add(it.url);
         log.discovered++;
       }
       f.ok = true;
+      recordStat(disc, src.id, today, { items: f.items, hits: f.hits });
+      if (extra) {
+        extra.fails = 0;
+        extra.hits += f.hits;
+        if (f.hits) extra.lastHit = today;
+      }
     } catch (e) {
       f.error = (e as Error).message.slice(0, 100);
+      if (extra) extra.fails++;
     }
     log.feeds.push(f);
   }
@@ -129,7 +139,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
   }
   try {
     if (!locked) throw new Error("資料庫連不上，今天不執行");
-    const [offersRaw, queueRaw, seenRaw, meta0, official0, branches0, history0] = await Promise.all([
+    const [offersRaw, queueRaw, seenRaw, meta0, official0, branches0, history0, disc0] = await Promise.all([
       readJson<Offer[]>(K.offers),
       readJson<QueueItem[]>(K.queue),
       readJson<Record<string, SeenEntry>>(K.seen),
@@ -137,7 +147,9 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
       readJson<OfficialState>(K.official),
       readJson<Record<string, Branch[]>>(K.branches),
       readJson<Change[]>(K.history),
+      readJson<DiscoveryState>(K.discovery),
     ]);
+    const disc = { ...emptyDiscovery(), ...(disc0 ?? {}) };
     const offers = offersRaw?.length ? offersRaw : structuredClone(SEED_OFFERS);
     if (!offersRaw?.length) log.notes.push("資料庫是空的，先寫入種子資料");
     const queue = queueRaw ?? [];
@@ -164,6 +176,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         writeJson(K.branches, branches),
         writeJson(K.offers, offers),
         writeJson(K.history, history),
+        writeJson(K.discovery, disc),
         ai.save(),
       ]);
       lastSave = Date.now();
@@ -182,7 +195,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     // ① 偵察：新文章每次都掃（間隔至少 50 分鐘）；Google 新聞的網站統計一天一次
     const m0 = meta as { discoveredOn?: string; discoveredAt?: string; signalsOn?: string };
     if (force || !m0.discoveredAt || Date.now() - Date.parse(m0.discoveredAt) > 50 * 60_000) {
-      await discover(seen, queue, log);
+      await discover(seen, queue, log, disc);
       m0.discoveredAt = new Date().toISOString();
       if (log.feeds.every((f) => !f.ok)) log.errors.push("所有來源都讀取失敗");
     }
@@ -190,11 +203,21 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
       const signals = await collectSignals();
       if (signals.length) await writeJson(K.signals, { at: log.at, list: signals });
       m0.signalsOn = today;
+      addCandidates(disc, signals, today);
+      const removed = pruneSources(disc, today);
+      if (removed.length) log.notes.push(`移除來源：${removed.join("、")}`);
     }
 
     const ai = await new GeminiSession().init();
     ai.deadline = started + timeBudgetMs;
     const aiLeft = () => ai.remaining() > 0;
+    const aiPaced = () => ai.pacedLeft() > 0; // 次要工作：照時間平均分配
+
+    // ①-2 審核新來源候選（每次最多 2 個；用 Decision 2）
+    if (timeLeft() > 120_000 && Object.keys(disc.candidates).length) {
+      const added = await reviewCandidates(ai, disc, today, timeLeft);
+      if (added.length) log.notes.push(`新增來源：${added.join("、")}（下一輪開始讀）`);
+    }
     let aiFails = 0;
     const aiBroken = () => aiFails >= 4;
 
@@ -250,8 +273,13 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
             dropped.push(...g.dropped);
             if (g.offer) ok.push(g.offer);
           }
+          // 審核員：Decision 2 對照原文再確認一次
+          const rv = await reviewOffers(ai, ok, text);
+          dropped.push(...rv.dropped);
+          ok.splice(0, ok.length, ...rv.kept);
           const source: Source = { title: `${item.source}〈${(title || item.title).slice(0, 40)}〉`, url: page.finalUrl, date: day, type: "media", site: host };
           const c = mergeOffers(offers, ok, source, today);
+          if (item.sid) recordStat(disc, item.sid, today, { offers: ok.length });
           changes.push(...c);
           if (c.length) dirty = true;
           found = ok.length;
@@ -269,7 +297,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     }
 
     // ③ 重新分類（類別變多了，舊資料重分一次）
-    while (timeLeft() > 60_000 && aiLeft() && !aiBroken()) {
+    while (timeLeft() > 60_000 && aiPaced() && !aiBroken()) {
       const batch = offers.filter((o) => (o.catV ?? 0) < 2).slice(0, 30);
       if (!batch.length) break;
       const r = await classifyOffers(ai, batch.map((o) => ({ slug: o.slug, brand: o.brand, group: o.group, perks: o.perks.map((p) => p.text).join("／").slice(0, 60) })));
@@ -336,7 +364,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
           "AI 推測",
           async () => {
             let n = 0;
-            while (timeLeft() > 90_000 && aiLeft() && !aiBroken()) {
+            while (timeLeft() > 90_000 && aiPaced() && !aiBroken()) {
               const r = await sitesFromAi(ai, offers, official, today, timeLeft);
               if (r.failed) aiFails++;
               else aiFails = 0;
@@ -371,7 +399,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
       .sort((a, b) => a.plan.priority - b.plan.priority || (official[a.o.slug]?.crawlAt ?? "").localeCompare(official[b.o.slug]?.crawlAt ?? ""))
       .map((x) => x.o);
     for (const o of due) {
-      if (timeLeft() < 90_000 || !aiLeft() || aiBroken()) break;
+      if (timeLeft() < 90_000 || !aiPaced() || aiBroken()) break;
       try {
         const r = await crawlOfficial(ai, o, offers, official, branches, today, timeLeft);
         changes.push(...r.changes);
@@ -411,6 +439,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     log.queueLeft = queue.length;
     log.aiCalls = ai.calls;
     if (!aiLeft()) log.notes.push(`今天的 AI 額度（${ai.calls} 次）用完了`);
+    else if (!aiPaced()) log.notes.push("這個小時的次要工作份量用完了，下一輪繼續");
     if (aiBroken()) log.notes.push("AI 連續失敗，先停，下次再試");
     // 過期巡查：活動期限已過的優惠標成過期（不刪除，頁面顯示「可能已過期」並排到最後）
     for (const o of offers) if (o.validUntil && o.validUntil < today && !o.expired) {

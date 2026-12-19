@@ -7,6 +7,7 @@ import { trustOf, type Offer } from "@/lib/offers";
 import { readJson, storeKind } from "@/lib/store";
 import type { Branch } from "@/lib/offers";
 import type { OfficialState } from "@/lib/agents/official";
+import type { DiscoveryState } from "@/lib/agents/discovery";
 
 export const metadata: Metadata = { title: "後台狀態", robots: { index: false } };
 export const dynamic = "force-dynamic";
@@ -26,9 +27,10 @@ export default async function AdminPage() {
     signals: { at: string; list: Signal[] } | null;
     branches: Record<string, Branch[]> | null;
     official: OfficialState | null;
-  } = { offers: null, runs: null, queue: null, seen: null, history: null, usage: null, signals: null, branches: null, official: null };
+    discovery: DiscoveryState | null;
+  } = { offers: null, runs: null, queue: null, seen: null, history: null, usage: null, signals: null, branches: null, official: null, discovery: null };
   try {
-    const [offers, runs, queue, seen, history, usage, signals, branches, official] = await Promise.all([
+    const [offers, runs, queue, seen, history, usage, signals, branches, official, discovery] = await Promise.all([
       readJson<Offer[]>(K.offers),
       readJson<RunLog[]>(K.runs),
       readJson<QueueItem[]>(K.queue),
@@ -38,8 +40,9 @@ export default async function AdminPage() {
       readJson<{ at: string; list: Signal[] }>(K.signals),
       readJson<Record<string, Branch[]>>(K.branches),
       readJson<OfficialState>(K.official),
+      readJson<DiscoveryState>(K.discovery),
     ]);
-    data = { offers, runs, queue, seen, history, usage, signals, branches, official };
+    data = { offers, runs, queue, seen, history, usage, signals, branches, official, discovery };
   } catch (e) {
     error = (e as Error).message;
   }
@@ -123,6 +126,27 @@ export default async function AdminPage() {
               {data.signals.list.slice(0, 15).map((s) => `${s.inSources ? "" : "★"}${s.site}（${s.count}）`).join("、")}
             </p>
           </div>
+        )}
+      </section>
+
+      <section className={box}>
+        <h2 className="mb-2 font-semibold">來源（自動發現與品質）</h2>
+        {data.discovery ? (
+          <div className="space-y-2 text-xs">
+            <p>自動加入：{data.discovery.extra.length ? data.discovery.extra.map((x) => `${x.name}（${x.addedAt}，壽星文章 ${x.hits}${x.fails ? `，失敗 ${x.fails}` : ""}）`).join("、") : "還沒有"}</p>
+            <p>候選：{Object.entries(data.discovery.candidates).sort((a, b) => b[1].mentions - a[1].mentions).slice(0, 10).map(([h, c]) => `${h}（${c.mentions}${c.triedAt ? "，已審" : ""}）`).join("、") || "無"}</p>
+            <p>未通過：{Object.entries(data.discovery.rejected).slice(-8).map(([h, r]) => `${h}（${r.why}）`).join("、") || "無"}</p>
+            <table className="w-full">
+              <thead className="text-left text-mute"><tr><th>來源</th><th>讀到</th><th>壽星文章</th><th>收錄優惠</th><th>統計起</th></tr></thead>
+              <tbody>
+                {Object.entries(data.discovery.stats).sort((a, b) => b[1].offers - a[1].offers).map(([id, st]) => (
+                  <tr key={id}><td>{id}</td><td>{st.items}</td><td>{st.hits}</td><td>{st.offers}</td><td>{st.since}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="text-mute">還沒有資料（下一輪執行後出現）。</p>
         )}
       </section>
 
