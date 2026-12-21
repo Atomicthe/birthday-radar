@@ -43,7 +43,6 @@ const CHANNEL: Record<Deal["channel"], string> = { store: "限門市", delivery:
 const BDAY_WHEN: { key: string; label: string; periods: Period[] }[] = [
   { key: "day", label: "只限生日當天", periods: ["day"] },
   { key: "window", label: "生日前後幾天", periods: ["window", "week"] },
-  { key: "month", label: "整個生日月", periods: ["month"] },
 ];
 const RADII = [1, 3, 5, 10, 0];
 /** 本週優惠要不要會員／App：限 App 通路，或條件寫到會員、註冊、綁定 */

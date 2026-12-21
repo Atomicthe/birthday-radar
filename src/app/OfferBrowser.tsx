@@ -180,7 +180,7 @@ export default function OfferBrowser({ offers, party = false, initial = {}, lock
                   ["", "不限"],
                   ["day", "只限生日當天"],
                   ["near", "生日前後幾天"],
-                  ["month", "整個生日月"],
+                  // 「整個生日月」拿掉：八成優惠都是整個生日月能用，跟「不限」幾乎一樣
                 ] as [When, string][]
               ).map(([k, label]) => (
                 <button key={k} type="button" className={chip(f.when === k)} onClick={() => set({ when: k })}>{label}</button>

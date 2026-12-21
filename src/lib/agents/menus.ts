@@ -31,9 +31,12 @@ export type MenuState = Record<string, BrandMenu>;
 
 const MENU_LINK = /menu|drink|product|beverage|飲品|菜單|商品|產品|價目|飲料/i;
 const MENU_IMG = /menu|price|carte|價|菜單|飲品|drink|dm/i;
+const IMG_FILE = /\.(jpe?g|png|webp)(\?|$)/i;
+/** 菜單圖排前面：檔名／說明是價目表的最優先，有地區線索加分；商品照（drink-pic、product）最後 */
+const imgScore = (hint: string) => (/menu|price|carte|價目|菜單|價格/i.test(hint) ? 4 : 0) + (regionHint(hint) ? 1 : 0) + (/drink|飲品|dm/i.test(hint) ? 1 : 0) - (/pic|photo|product|banner|logo|icon/i.test(hint) ? 2 : 0);
 const REGION_HINT: [Region, RegExp][] = [
   ["north", /北部|北區|北北基|台北|臺北|north|_n\b|-n\b|menu_?n\b/i],
-  ["central", /中部|中區|台中|臺中|central|_c\b|-c\b|menu_?c\b/i],
+  ["central", /中部|中區|台中|臺中|central|_c\b|-c\b|menu_?[cm]\b/i],
   ["south", /南部|南區|高雄|台南|臺南|south|_s\b|-s\b|menu_?s\b/i],
   ["east", /東部|東區|花蓮|台東|臺東|east|_e\b|-e\b/i],
 ];
@@ -64,7 +67,7 @@ function menuImages(html: string, base: string): { url: string; hint: string }[]
   // 直接連到圖片檔的連結（「下載菜單」「北區價目表」）
   for (const l of linksOf(html, base)) if (/\.(jpe?g|png|webp)(\?|$)/i.test(l.href) && MENU_IMG.test(`${l.href} ${l.text}`)) out.push({ url: l.href, hint: `${l.href} ${l.text}` });
   const seen = new Set<string>();
-  return out.filter((x) => !seen.has(x.url) && seen.add(x.url)).slice(0, MAX_IMAGES);
+  return out.filter((x) => !seen.has(x.url) && seen.add(x.url));
 }
 
 /** 文字價錢夠多（例如 10 個以上「$55」「55元」）就直接讀網頁文字，不用讀圖 */
@@ -139,7 +142,8 @@ async function checkImage(ai: GeminiSession, brand: string, img: MenuImage, hint
   const hash = createHash("sha1").update(buf).digest("hex");
   if (hash === img.hash) return { read: false, failed: false, changed: false };
   const mimeType = (res.headers.get("content-type") ?? "").split(";")[0] || (/\.png/i.test(img.url) ? "image/png" : /\.webp/i.test(img.url) ? "image/webp" : "image/jpeg");
-  const r = await ai.json<Read>(PROMPT(brand, hint), ITEM_SCHEMA, { preferFlash: true, images: [{ mimeType, data: buf.toString("base64") }] });
+  // 看圖：Lite 先（快、額度多），不開思考，每次最多等 45 秒
+  const r = await ai.json<Read>(PROMPT(brand, hint), ITEM_SCHEMA, { images: [{ mimeType, data: buf.toString("base64") }], timeoutMs: 45_000 });
   if (!r.data) return { read: true, failed: true, changed: false };
   img.hash = hash;
   img.readAt = today;
@@ -157,7 +161,7 @@ async function findMenuPages(site: string): Promise<{ url: string; html: string;
   const home = await getText(site).catch(() => null);
   if (!home || home.status !== 200) return out;
   const host = new URL(home.finalUrl).hostname;
-  const cands = linksOf(home.text, home.finalUrl).filter((l) => new URL(l.href).hostname === host && MENU_LINK.test(`${l.href} ${l.text}`) && !/news|最新消息|門市|store|join|加盟/i.test(`${l.href} ${l.text}`));
+  const cands = linksOf(home.text, home.finalUrl).filter((l) => new URL(l.href).hostname === host && !IMG_FILE.test(l.href) && !/\.pdf(\?|$)/i.test(l.href) && MENU_LINK.test(`${l.href} ${l.text}`) && !/news|最新消息|門市|store|join|加盟/i.test(`${l.href} ${l.text}`));
   const queue = [...new Set(cands.map((l) => l.href))].slice(0, 3);
   for (let i = 0; i < queue.length && out.length < 6; i++) {
     const u = queue[i];
@@ -167,10 +171,10 @@ async function findMenuPages(site: string): Promise<{ url: string; html: string;
     if (!p || p.status !== 200) continue;
     out.push({ url: p.finalUrl, html: p.text, title: htmlToText(p.text).title });
     // 分區頁：連結文字有「北部／中部／南部」
-    for (const l of linksOf(p.text, p.finalUrl)) if (new URL(l.href).hostname === host && regionHint(l.text) && queue.length < 8 && !queue.includes(l.href)) queue.push(l.href);
+    for (const l of linksOf(p.text, p.finalUrl)) if (new URL(l.href).hostname === host && !IMG_FILE.test(l.href) && regionHint(l.text) && queue.length < 8 && !queue.includes(l.href)) queue.push(l.href);
   }
-  // 首頁本身有菜單圖時也算
-  if (!out.length && menuImages(home.text, home.finalUrl).length) out.push({ url: home.finalUrl, html: home.text, title: htmlToText(home.text).title });
+  // 首頁本身的菜單圖（或「北區菜單」圖片連結）也算，放最後
+  if (menuImages(home.text, home.finalUrl).length) out.push({ url: home.finalUrl, html: home.text, title: htmlToText(home.text).title });
   return out;
 }
 
@@ -222,9 +226,16 @@ export async function checkMenus(ai: GeminiSession, drinks: DrinkState, menus: M
         }
       }
       // ② 菜單圖片：網址清單有變就更新；同網址用 ETag／修改時間問有沒有更新
-      const found = pages.flatMap((p) => menuImages(p.html, p.url).map((x) => ({ ...x, hint: `${x.hint} ${p.title} ${p.url}` }))).slice(0, MAX_IMAGES);
-      const keep = new Map(m.images.map((i) => [i.url, i]));
-      m.images = found.map((f) => keep.get(f.url) ?? { url: f.url });
+      const seenImg = new Set<string>();
+      const found = pages
+        .flatMap((p) => menuImages(p.html, p.url).map((x) => ({ ...x, hint: `${x.hint} ${p.title}` })))
+        .filter((x) => !seenImg.has(x.url.replace(/\?.*$/, "")) && seenImg.add(x.url.replace(/\?.*$/, "")))
+        .sort((a, b) => imgScore(b.hint) - imgScore(a.hint))
+        .slice(0, MAX_IMAGES);
+      // 網址後面的 ?t=亂數 每次都不同（防快取），比對時去掉，才能沿用上次的指紋
+      const bare = (u: string) => u.replace(/\?.*$/, "");
+      const keep = new Map(m.images.map((i) => [bare(i.url), i]));
+      m.images = found.map((f) => ({ ...(keep.get(bare(f.url)) ?? {}), url: f.url }));
       for (const f of found) {
         if (timeLeft() < 120_000 || !aiOk()) break;
         const img = m.images.find((i) => i.url === f.url)!;
