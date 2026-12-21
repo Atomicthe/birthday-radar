@@ -75,14 +75,17 @@ export default async function Home() {
 
       <section className="space-y-4">
         <h2 className="text-lg font-bold">依類別找</h2>
-        {(Object.keys(CATEGORY_GROUPS) as (keyof typeof CATEGORY_GROUPS)[]).map((g) => (
+        {(Object.keys(CATEGORY_GROUPS) as (keyof typeof CATEGORY_GROUPS)[])
+          // 0 家的類別不顯示；整組都是 0 就連標題一起隱藏
+          .filter((g) => Object.entries(CATEGORIES).some(([c, v]) => v.group === g && counts[c]))
+          .map((g) => (
           <div key={g} className="space-y-2">
             <p className="text-xs font-semibold tracking-wide text-mute">{CATEGORY_GROUPS[g]}</p>
             <div className="grid grid-cols-4 gap-2 sm:grid-cols-5 lg:grid-cols-8">
               {(Object.entries(CATEGORIES) as [Category, (typeof CATEGORIES)[Category]][])
-                .filter(([, v]) => v.group === g)
+                .filter(([c, v]) => v.group === g && counts[c])
                 .map(([c, v]) => (
-                  <Link key={c} href={`/category/${c}`} className={`tilt flex flex-col items-center gap-1 rounded-2xl border border-oat-300/70 bg-card px-1 py-3 text-center text-[13px] transition hover:-translate-y-0.5 hover:border-accent ${counts[c] ? "" : "opacity-55"}`}>
+                  <Link key={c} href={`/category/${c}`} className={`tilt flex flex-col items-center gap-1 rounded-2xl border border-oat-300/70 bg-card px-1 py-3 text-center text-[13px] transition hover:-translate-y-0.5 hover:border-accent`}>
                     <span className="tilt-emoji text-2xl">{v.emoji}</span>
                     <span className="font-medium leading-tight">{v.label}</span>
                     <span className="text-[11px] text-mute">{counts[c] ?? 0} 家</span>
