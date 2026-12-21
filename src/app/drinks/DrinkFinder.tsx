@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import type { DrinkData } from "@/lib/data";
 import { distance } from "@/lib/geo";
@@ -136,35 +135,30 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
-/** 價目：符合搜尋／預算的品項先列；點開看全部（標明是哪一區的價錢） */
-function Prices({ p, meta, query, cap }: { p?: { rows: MenuRow[]; region: Region }; meta?: { page?: string; at?: string }; query: string; cap: number }) {
+const fmtPrice = (r: MenuRow) => (r[3] && r[4] ? `中 $${r[3]}・大 $${r[4]}` : `$${priceOf(r)}`);
+/** 卡片收合時顯示的價錢：符合搜尋／預算的品項先列，沒篩選就列最便宜的 3 項 */
+function priceHighlights(p: { rows: MenuRow[] } | undefined, query: string, cap: number) {
+  if (!p?.rows.length) return [];
+  return query || cap ? p.rows.filter((r) => (!query || r[2].includes(query)) && (!cap || priceOf(r) <= cap)).slice(0, 3) : [...p.rows].sort((a, b) => priceOf(a) - priceOf(b)).slice(0, 3);
+}
+/** 展開後的完整價目（標明是哪一區的價錢） */
+function PriceTable({ p, meta }: { p?: { rows: MenuRow[]; region: Region }; meta?: { page?: string; at?: string } }) {
   if (!p?.rows.length) return null;
-  const hit = p.rows.filter((r) => (!query || r[2].includes(query)) && (!cap || priceOf(r) <= cap));
-  const show = query || cap ? hit : [...p.rows].sort((a, b) => priceOf(a) - priceOf(b)).slice(0, 3);
-  const fmt = (r: MenuRow) => (r[3] && r[4] ? `中 $${r[3]}・大 $${r[4]}` : `$${priceOf(r)}`);
   return (
-    <details className="text-[12px]">
-      <summary className="cursor-pointer list-none">
-        <span className="mr-1">💲</span>
-        {show.slice(0, 3).map((r) => (
-          <span key={r[2]} className="mr-2 inline-block">
-            {r[2]} <b className="text-accent">{fmt(r)}</b>
-          </span>
-        ))}
-        <span className="text-mute underline">看全部 {p.rows.length} 項</span>
-      </summary>
-      <ul className="mt-1.5 grid grid-cols-[1fr_auto] gap-x-3 gap-y-0.5 rounded-2xl bg-oat-200/50 p-2.5">
+    <div className="space-y-1">
+      <p className="text-xs font-semibold text-mute">💲 價目（{p.rows.length} 項）</p>
+      <ul className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-0.5 rounded-2xl bg-oat-200/50 p-2.5 text-[12px]">
         {p.rows.map((r) => (
           <li key={r[2]} className="contents">
             <span className="truncate">
               {r[2]}
               {r[6] ? " ♨️" : ""}
             </span>
-            <span className="text-right tabular-nums">{fmt(r)}</span>
+            <span className="text-right tabular-nums">{fmtPrice(r)}</span>
           </li>
         ))}
       </ul>
-      <p className="mt-1 text-[11px] text-mute">
+      <p className="text-[11px] text-mute">
         {REGION_LABEL[p.region]}價目・官網菜單{meta?.at ? ` ${md(meta.at)} 更新` : ""}
         {meta?.page && (
           <>
@@ -176,7 +170,7 @@ function Prices({ p, meta, query, cap }: { p?: { rows: MenuRow[]; region: Region
         )}
         ・實際價錢以門市為準
       </p>
-    </details>
+    </div>
   );
 }
 
@@ -199,6 +193,40 @@ function DealLine({ d, day, dow }: { d: Deal; day: string; dow: number }) {
         </a>
       </p>
     </li>
+  );
+}
+
+/** 展開後：離你最近的 3 間分店（沒定位就列這個縣市的），每間都能開地圖 */
+function NearBranches({ rows, brandKey, name }: { rows: DrinkRow[] | null; brandKey: string; name: string }) {
+  const w = useWhere();
+  const list = useMemo(() => {
+    const mine = (rows ?? []).filter((r) => r[0] === brandKey);
+    if (w.pos) return mine.map((r) => ({ r, m: distance(w.pos!, { lat: r[4], lon: r[5] }) })).sort((a, b) => a.m - b.m).slice(0, 3);
+    return mine.filter((r) => !w.area || (r[2] === w.area.city && (!w.area.district || r[3] === w.area.district))).slice(0, 3).map((r) => ({ r, m: -1 }));
+  }, [rows, brandKey, w.pos, w.area]);
+  return (
+    <div className="space-y-1">
+      <p className="text-xs font-semibold text-mute">📍 {w.pos ? "最近的分店" : "分店"}</p>
+      {list.length ? (
+        <ul className="space-y-1 text-sm">
+          {list.map(({ r, m }) => (
+            <li key={`${r[1]}${r[4]}`} className="flex items-center gap-2">
+              <span className="min-w-0 flex-1 truncate">
+                {r[1]} <span className="text-[11px] text-mute">{r[2].slice(0, 3)}{r[3]}</span>
+              </span>
+              {m >= 0 && <span className="shrink-0 text-xs font-semibold tabular-nums text-accent">{fmtDist(m)}</span>}
+              <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${name} ${r[1]} ${r[4]},${r[5]}`)}`} target="_blank" rel="noopener noreferrer" className="shrink-0 rounded-full bg-oat-200 px-2 py-0.5 text-[11px] text-mute hover:text-accent">
+                🗺️ 地圖・營業時間
+              </a>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(name)}`} target="_blank" rel="noopener noreferrer" className="inline-block rounded-full bg-oat-200 px-2 py-0.5 text-[11px] text-mute hover:text-accent">
+          🗺️ 在 Google 地圖找分店
+        </a>
+      )}
+    </div>
   );
 }
 
@@ -418,81 +446,96 @@ export default function DrinkFinder({ data, offers }: { data: DrinkData; offers:
         {!data.brands.length && <p className="rounded-2xl bg-oat-200/60 p-4 text-sm text-mute">手搖品牌與優惠整理中：agent 每小時更新，第一批大約一天內出現。</p>}
         <div className="grid gap-3 sm:grid-cols-2">
           {list.slice(0, shown).map(({ b, deals, offer, n }) => {
-            const extra = deals.length - 2;
             const perk = offer?.perks[0];
             return (
-              <article key={b.key} className="reveal space-y-2 rounded-3xl border border-oat-300/70 bg-card p-4">
-                <div className="flex items-start gap-3">
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-accent-50 text-2xl">{FLAVOR_EMOJI[b.styles?.[0] ?? ""] ?? "🧋"}</span>
-                  <div className="min-w-0 flex-1">
-                    <p className="font-bold">
-                      {b.name}
-                      {n && n.m >= 0 && <span className="ml-1.5 text-sm text-accent">{fmtDist(n.m)}</span>}
-                    </p>
-                    <p className="truncate text-[11px] text-mute">
-                      {n ? n.name : hasWhere ? "位置未收錄" : b.count ? `約 ${b.count} 間分店` : ""}
-                      {b.styles?.length ? `・${b.styles.join("、")}` : ""}
-                    </p>
+              <details key={b.key} className="expand reveal group rounded-3xl border border-oat-300/70 bg-card transition open:border-accent/40 open:shadow-md hover:border-accent/40">
+                <summary className="space-y-2 p-4">
+                  <div className="flex items-start gap-3">
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-accent-50 text-2xl">{FLAVOR_EMOJI[b.styles?.[0] ?? ""] ?? "🧋"}</span>
+                    <div className="min-w-0 flex-1">
+                      <p className="font-bold">
+                        {b.name}
+                        {n && n.m >= 0 && <span className="ml-1.5 text-sm text-accent">{fmtDist(n.m)}</span>}
+                      </p>
+                      <p className="truncate text-[11px] text-mute">
+                        {n ? n.name : hasWhere ? "位置未收錄" : b.count ? `約 ${b.count} 間分店` : ""}
+                        {b.styles?.length ? `・${b.styles.join("、")}` : ""}
+                      </p>
+                    </div>
+                    <span className="chev mt-1 text-mute transition">▾</span>
                   </div>
-                </div>
-
-                {deals.length > 0 && deal !== "birthday" && (
-                  <ul className="space-y-1.5">
-                    {deals.slice(0, 2).map((d) => (
-                      <DealLine key={d.id} d={d} day={day} dow={dow} />
-                    ))}
-                    {extra > 0 && (
-                      <li>
-                        <details>
-                          <summary className="cursor-pointer text-xs text-mute underline">還有 {extra} 則優惠</summary>
-                          <ul className="mt-1.5 space-y-1.5">
-                            {deals.slice(2).map((d) => (
-                              <DealLine key={d.id} d={d} day={day} dow={dow} />
-                            ))}
-                          </ul>
-                        </details>
-                      </li>
-                    )}
-                  </ul>
-                )}
-
-                {offer && perk && deal !== "deals" && (
-                  <Link href={`/brand/${offer.slug}`} className="block rounded-2xl bg-leaf/10 px-3 py-2 text-sm transition hover:bg-leaf/15">
-                    🎂 <b>壽星：</b>
-                    {periodLabel(perk)}・{perk.text}
-                    {offer.perks.length > 1 ? `（還有 ${offer.perks.length - 1} 項）` : ""}
-                    <span className="block text-[11px] text-mute">
-                      {earlySteps(offer).length
-                        ? `⏰ 要先準備：${earlySteps(offer)
-                            .map((a) => `${a.what}（${ADV(a)}）`)
-                            .join("、")}`
-                        : offer.conditions.some((c) => MEMBER.test(c))
-                          ? "📱 要是會員（不用提前）"
-                          : "🙆 沒寫要先加入會員"}
-                      {(offer.advance ?? []).some((a) => a.kind === "daysBefore") ? `・訂位：${(offer.advance ?? []).filter((a) => a.kind === "daysBefore").map(ADV).join("、")}` : ""}
-                      ・看條件 →
-                    </span>
-                  </Link>
-                )}
-
-                <Prices p={priced.get(b.key)} meta={menus?.meta[b.key]} query={query} cap={cap} />
-
-                <div className="flex flex-wrap gap-1.5 text-[11px]">
-                  <a
-                    href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(n ? `${b.name} ${n.name} ${n.lat},${n.lon}` : b.name)}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="rounded-full bg-oat-200 px-2 py-0.5 text-mute hover:text-accent"
-                  >
-                    🗺️ 地圖・營業時間
-                  </a>
-                  {deal === "deals" && offer && (
-                    <Link href={`/brand/${offer.slug}`} className="rounded-full bg-leaf/10 px-2 py-0.5 text-leaf">
-                      🎂 也有壽星優惠
-                    </Link>
+                  {deals[0] && deal !== "birthday" && (
+                    <p className="truncate rounded-2xl bg-accent-50 px-3 py-1.5 text-sm">
+                      {KIND[deals[0].kind].emoji} {deals[0].text}
+                      {deals.length > 1 && <span className="text-xs text-mute">（共 {deals.length} 則）</span>}
+                    </p>
                   )}
+                  {offer && perk && deal !== "deals" && (
+                    <p className="truncate rounded-2xl bg-leaf/10 px-3 py-1.5 text-sm">
+                      🎂 {periodLabel(perk)}・{perk.text}
+                      {earlySteps(offer).length ? <span className="text-xs text-warn">・⏰ 要先準備</span> : null}
+                    </p>
+                  )}
+                  {priceHighlights(priced.get(b.key), query, cap).length > 0 && (
+                    <p className="truncate text-[12px]">
+                      💲{" "}
+                      {priceHighlights(priced.get(b.key), query, cap).map((r) => (
+                        <span key={r[2]} className="mr-2">
+                          {r[2]} <b className="text-accent">{fmtPrice(r)}</b>
+                        </span>
+                      ))}
+                    </p>
+                  )}
+                </summary>
+
+                <div className="space-y-3 border-t border-oat-300/60 px-4 pb-4 pt-3">
+                  {deals.length > 0 && (
+                    <div className="space-y-1.5">
+                      <p className="text-xs font-semibold text-mute">🔥 本週優惠</p>
+                      <ul className="space-y-1.5">
+                        {deals.map((d) => (
+                          <DealLine key={d.id} d={d} day={day} dow={dow} />
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {offer && (
+                    <div className="space-y-1.5 rounded-2xl bg-leaf/10 p-3 text-sm">
+                      <p className="text-xs font-semibold text-leaf">🎂 壽星優惠</p>
+                      <ul className="space-y-1">
+                        {offer.perks.map((p) => (
+                          <li key={p.text}>
+                            <b>{periodLabel(p)}</b>・{p.text}
+                          </li>
+                        ))}
+                      </ul>
+                      {offer.conditions.length > 0 && <p className="text-xs text-mute">條件：{offer.conditions.join("、")}</p>}
+                      <p className="text-xs">
+                        {earlySteps(offer).length
+                          ? `⏰ 要先準備：${earlySteps(offer)
+                              .map((a) => `${a.what}（${ADV(a)}）`)
+                              .join("、")}`
+                          : offer.conditions.some((c) => MEMBER.test(c))
+                            ? "📱 要是會員（不用提前）"
+                            : "🙆 沒寫要先加入會員"}
+                        {(offer.advance ?? []).some((a) => a.kind === "daysBefore") ? `・訂位：${(offer.advance ?? []).filter((a) => a.kind === "daysBefore").map(ADV).join("、")}` : ""}
+                      </p>
+                      <p className="text-[11px] text-mute">
+                        來源：
+                        {offer.sources.slice(0, 2).map((src, i) => (
+                          <a key={src.url} href={src.url} target="_blank" rel="noopener noreferrer" className="underline">
+                            {i ? "、" : ""}
+                            {(src.site ?? new URL(src.url).hostname).replace(/^www\./, "")}
+                          </a>
+                        ))}
+                        {offer.verifiedAt ? `・官網查證 ${offer.verifiedAt}` : ""}
+                      </p>
+                    </div>
+                  )}
+                  <PriceTable p={priced.get(b.key)} meta={menus?.meta[b.key]} />
+                  <NearBranches rows={rows} brandKey={b.key} name={b.name} />
                 </div>
-              </article>
+              </details>
             );
           })}
         </div>
