@@ -6,7 +6,7 @@ export const revalidate = 21600;
 
 export const metadata: Metadata = {
   title: "我附近的壽星優惠：方圓 1 公里內的餐廳生日優惠",
-  description: "打開定位，找你附近 1、3、5、10 公里內有壽星優惠的餐廳分店；也可以直接選縣市、行政區。位置只在你的手機上計算，不會上傳。",
+  description: "打開定位，找你附近 1～50 公里內有壽星優惠的餐廳分店；也可以直接選縣市、行政區。位置只在你的手機上計算，不會上傳。",
   alternates: { canonical: "/near" },
 };
 

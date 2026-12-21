@@ -10,7 +10,7 @@ import OfferCard, { mapsUrl, PartyChips, VerifyBadge } from "../../OfferCard";
 // 新收錄的品牌不用重新部署，第一次有人看時產生
 export const dynamicParams = true;
 // 每 6 小時最多重新產生一次；資料庫連不上時保留上一版
-export const revalidate = 21600;
+export const revalidate = 86400; // 1 天（資料更新時 agent 會另外通知重新產生；省 ISR 寫入額度）
 
 // 建置時不預先產生品牌頁（有人看才產生並快取），每次部署少寫幾百個 ISR 檔
 export async function generateStaticParams() {

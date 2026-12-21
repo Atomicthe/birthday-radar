@@ -47,7 +47,9 @@ export function crawlPlan(o: Offer, st: OfficialState[string] | undefined, today
   let every = 30;
   if (!o.verifiedAt) {
     priority = 1;
-    every = (st?.crawlCount ?? 0) < 4 ? 7 : 30;
+    // 待查證：前 7 次每天試，接著每週 4 次，之後每月追蹤
+    const n = st?.crawlCount ?? 0;
+    every = n < 7 ? 1 : n < 11 ? 7 : 30;
   } else if (o.expired || (until && until < today)) {
     priority = 3;
     every = until && days(until, today) <= 90 ? 14 : 30;
@@ -59,8 +61,8 @@ export function crawlPlan(o: Offer, st: OfficialState[string] | undefined, today
   return { due: days(st.crawlAt, today) >= every, priority, every };
 }
 
-/** 找官網重試間隔：前 4 次每週，之後每月 */
-export const siteRetryDays = (n = 0) => (n < 4 ? 7 : 30);
+/** 找官網重試間隔：前 5 次每天，再 4 次每週，之後每月 */
+export const siteRetryDays = (n = 0) => (n < 5 ? 1 : n < 9 ? 7 : 30);
 
 const hashOf = (s: string) => createHash("sha1").update(s.replace(/\s+/g, " ").trim()).digest("hex").slice(0, 16);
 

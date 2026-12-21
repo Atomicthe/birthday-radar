@@ -48,7 +48,7 @@ const ADV = (a: NonNullable<Offer["advance"]>[number]) =>
 export default function OfferCard({ o, branchCount, near, noBirthday = false }: { o: Offer; branchCount?: number; near?: string; /** 聚餐沒有壽星：以聚餐資訊為主 */ noBirthday?: boolean }) {
   const cat = CATEGORIES[o.category] ?? CATEGORIES.restaurant;
   return (
-    <details className="expand group rounded-3xl border border-oat-300/70 bg-card shadow-[0_1px_2px_rgb(0_0_0/0.04)] backdrop-blur transition hover:border-accent/40 hover:shadow-md open:border-accent/40 open:shadow-md">
+    <details className="expand reveal group w-full min-w-0 rounded-3xl border border-oat-300/70 bg-card shadow-[0_1px_2px_rgb(0_0_0/0.04)] backdrop-blur transition hover:border-accent/40 hover:shadow-md open:border-accent/40 open:shadow-md">
       <summary className="flex flex-col gap-3 p-4 sm:p-5">
         <header className="flex items-start gap-3">
           <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-oat-200 text-xl">{cat.emoji}</span>
@@ -89,7 +89,7 @@ export default function OfferCard({ o, branchCount, near, noBirthday = false }: 
         </div>
       </summary>
         <div className="space-y-3 border-t border-oat-300/60 px-4 pb-4 pt-3 text-sm sm:px-5">
-          <NearestBranches slug={o.slug} brand={o.brand} />
+          <NearestBranches slug={o.slug} brand={o.brand} sweet={o.category === "dessert" || o.category === "bakery"} />
           {noBirthday && (
             <div className="rounded-2xl bg-oat-200/70 p-3">
               <p className="mb-1 text-xs font-semibold text-mute">🎂 壽星優惠（這次沒有壽星，不適用）</p>
@@ -136,6 +136,15 @@ export default function OfferCard({ o, branchCount, near, noBirthday = false }: 
             </dl>
           ) : null}
           <PartyChips o={o} />
+          {o.party?.roomSrc && (
+            <p className="text-[11px] text-mute">
+              包廂資訊出處：
+              <a href={o.party.roomSrc} target="_blank" rel="noopener noreferrer" className="underline">
+                {new URL(o.party.roomSrc).hostname.replace(/^www\./, "")}
+              </a>
+              （常依分店不同，訂位前請向分店確認）
+            </p>
+          )}
           {o.validUntil && <p className="text-xs text-mute">活動到 {o.validUntil}</p>}
           <p className="text-xs text-mute">
             來源：

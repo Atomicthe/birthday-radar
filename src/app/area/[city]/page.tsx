@@ -6,7 +6,7 @@ import { CITIES, cityById } from "@/lib/geo";
 import { cityStats } from "@/lib/places";
 import OfferCard from "../../OfferCard";
 
-export const revalidate = 21600;
+export const revalidate = 86400; // 1 天（資料更新時 agent 會另外通知重新產生；省 ISR 寫入額度）
 export const dynamicParams = false;
 
 export function generateStaticParams() {

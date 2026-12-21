@@ -1,5 +1,5 @@
 import "server-only";
-import { CATEGORIES, TAGS, type Category, type Period, type Tag } from "../offers";
+import { CATEGORIES, STYLES, TAGS, type Category, type Period, type Tag } from "../offers";
 import type { GeminiSession } from "./gemini";
 
 /** 閱讀 agent：把一篇文章整理成結構化的壽星優惠 */
@@ -123,6 +123,49 @@ export async function extractOffers(ai: GeminiSession, article: { title: string;
 }
 
 /** 舊資料重新分類（類別變多了）：一次一批 */
+/** 包廂、聚餐文章：列出文中有寫到包廂資訊的餐廳品牌（只抄原文有寫的） */
+export type RoomFact = { brand: string; room: "yes" | "some" | "no"; roomPeople: string; roomMinSpend: string };
+export async function extractRooms(ai: GeminiSession, a: { title: string; text: string }) {
+  const S = (d: string) => ({ type: "STRING", description: d });
+  const schema = {
+    type: "OBJECT",
+    properties: {
+      items: {
+        type: "ARRAY",
+        items: {
+          type: "OBJECT",
+          properties: {
+            brand: S("餐廳品牌名稱（連鎖品牌名，不要寫分店名）"),
+            room: { type: "STRING", enum: ["yes", "some", "no"] },
+            roomPeople: S("包廂可坐人數，原文沒寫就空字串"),
+            roomMinSpend: S("包廂低消，原文沒寫就空字串"),
+          },
+          required: ["brand", "room", "roomPeople", "roomMinSpend"],
+        },
+      },
+    },
+    required: ["items"],
+  };
+  const prompt = `下面是一篇台灣的聚餐、包廂餐廳文章。列出文中「明確寫到包廂」的餐廳品牌：
+- room：文中寫這個品牌（大多數分店）有包廂＝yes；只寫某間分店有包廂＝some；明寫沒有包廂＝no。沒寫到包廂的品牌不要列。
+- 人數、低消原文有寫才填，沒寫就空字串。不要猜。
+標題：${a.title}
+${a.text.slice(0, 12000)}`;
+  return ai.json<{ items: RoomFact[] }>(prompt, schema);
+}
+
+/** 類型：每個品牌從所屬類別的固定選項挑 0～3 個（例如火鍋：個人鍋、共鍋、麻辣鍋） */
+export async function classifyStyles(ai: GeminiSession, list: { slug: string; brand: string; category: Category; text: string }[]) {
+  const schema = {
+    type: "OBJECT",
+    properties: { items: { type: "ARRAY", items: { type: "OBJECT", properties: { slug: { type: "STRING" }, styles: { type: "ARRAY", items: { type: "STRING" } } }, required: ["slug", "styles"] } } },
+    required: ["items"],
+  };
+  const prompt = `幫台灣的餐飲品牌標「類型」。每個品牌只能從它那一行列出的選項挑 0～3 個，要你確定才挑（例如火鍋品牌是一人一鍋就是「個人鍋」，大鍋一起吃就是「共鍋」）。不確定就回空陣列，不要猜。
+${list.map((o) => `${o.slug}｜${o.brand}｜選項：${(STYLES[o.category] ?? []).join("、")}｜${o.text}`).join("\n")}`;
+  return ai.json<{ items: { slug: string; styles: string[] }[] }>(prompt, schema);
+}
+
 export async function classifyOffers(ai: GeminiSession, list: { slug: string; brand: string; group?: string; perks: string }[]) {
   const schema = {
     type: "OBJECT",

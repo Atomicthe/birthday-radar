@@ -4,8 +4,8 @@
 import { distance } from "./geo";
 
 export type Pos = { lat: number; lon: number; at: number };
-// [品牌, 店名, 縣市, 行政區, 緯度, 經度, 精度(1 精確 2 路段 0 無), 地址]
-export type Row = [string, string, string, string, number | null, number | null, 0 | 1 | 2, string];
+// [品牌, 店名, 縣市, 行政區, 緯度, 經度, 精度(1 官網座標 2 路段推算 3 OpenStreetMap 0 無), 地址]
+export type Row = [string, string, string, string, number | null, number | null, 0 | 1 | 2 | 3, string];
 
 const KEY = "br:pos";
 const TTL = 7 * 86400_000;

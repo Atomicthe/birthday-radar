@@ -8,7 +8,7 @@ import { mapsUrl } from "../../../OfferCard";
 import OfferCard from "../../../OfferCard";
 
 // 行政區頁：有分店資料的才會有（第一次有人看時產生，之後每 6 小時更新）
-export const revalidate = 21600;
+export const revalidate = 86400; // 1 天（資料更新時 agent 會另外通知重新產生；省 ISR 寫入額度）
 export const dynamicParams = true;
 export function generateStaticParams() {
   return [];

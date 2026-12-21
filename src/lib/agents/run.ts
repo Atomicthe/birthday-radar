@@ -1,12 +1,13 @@
 import "server-only";
-import { CATEGORIES, isFood, type Branch, type Offer, type Source } from "../offers";
+import { CATEGORIES, isFood, STYLES, type Branch, type Offer, type Source } from "../offers";
 import { SEED_OFFERS } from "../seed";
 import { readJson, tryLock, unlock, writeJson } from "../store";
 import { sendAlert } from "./alert";
-import { classifyOffers, extractOffers } from "./extract";
+import { classifyOffers, classifyStyles, extractOffers, extractRooms } from "./extract";
+import { osmBranches } from "./osm";
 import { GeminiSession } from "./gemini";
 import { guardOffer } from "./guard";
-import { fixPeriod, mergeOffers, type Change } from "./merge";
+import { findSame, fixPeriod, mergeOffers, type Change } from "./merge";
 import { reviewOffers } from "./review";
 import { recordRun } from "./neon-budget";
 import type { Plan } from "./governor";
@@ -26,7 +27,7 @@ import { allowedByRobots, getText, htmlToText, linksOf, parseFeed } from "./web"
  * 每 5 分鐘存一次進度，中途當掉也不會白做。
  */
 
-export type QueueItem = { url: string; title: string; source: string; sid?: string; date?: string; addedAt: string; via?: string };
+export type QueueItem = { url: string; title: string; source: string; sid?: string; date?: string; addedAt: string; via?: string; /** room＝包廂、聚餐文章（只補包廂資訊） */ kind?: "room" };
 export type SeenEntry = { at: string; result: string; offers?: number };
 export type RunLog = {
   at: string;
@@ -257,7 +258,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         disc,
         (u) => Boolean(seen[u]) || known.has(u),
         (it) => {
-          queue.push({ ...it, addedAt: today, via: "標籤頁" });
+          queue.push({ ...it, addedAt: today, via: it.kind === "room" ? "包廂標籤頁" : "標籤頁" });
           known.add(it.url);
         },
         today,
@@ -282,6 +283,35 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         const day = item.date ?? dayOf(date) ?? today;
         if (ageDays(day) > MAX_AGE_DAYS) throw new Error("文章太舊");
         if (text.length < 300) throw new Error("內文太短（可能需要 JavaScript 才看得到）");
+
+        // 包廂、聚餐文章：只替已收錄的品牌補包廂資訊（品牌名稱和「包廂」要在原文裡靠得很近）
+        if (item.kind === "room") {
+          const r = await extractRooms(ai, { title: title || item.title, text });
+          if (!r.data) {
+            aiFails++;
+            retryLater.push(item);
+            return;
+          }
+          aiFails = 0;
+          let n = 0;
+          for (const e of r.data.items) {
+            const o = findSame(offers, { brand: e.brand });
+            if (!o || o.party?.room) continue;
+            const core = e.brand.replace(/\s+/g, "").slice(0, 4);
+            const near = [...text.matchAll(new RegExp(core.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g"))].some((m) => /包廂/.test(text.slice(Math.max(0, (m.index ?? 0) - 250), (m.index ?? 0) + 250)));
+            if (!near) continue;
+            o.party = { ...o.party, room: e.room, ...(e.roomPeople && text.includes(e.roomPeople.replace(/\s/g, "").slice(0, 2)) && { roomPeople: e.roomPeople.slice(0, 30) }), ...(e.roomMinSpend && { roomMinSpend: e.roomMinSpend.slice(0, 40) }) };
+            // 包廂來源另外記，不算進壽星優惠的來源（不影響「幾個來源」可信度）
+            o.party.roomSrc = page.finalUrl;
+            touched.add(o.slug);
+            dirty = true;
+            n++;
+          }
+          seen[item.url] = { at: today, result: `包廂文章：補了 ${n} 個品牌`, offers: 0 };
+          if (n) log.notes.push(`${item.source}：從包廂文章補了 ${n} 個品牌的包廂資訊`);
+          log.read++;
+          return;
+        }
 
         // 記下文章裡的「#壽星優惠」標籤頁，之後定期翻頁回補舊文章
         collectTagPages(disc, page.text, page.finalUrl, item.source, today);
@@ -414,6 +444,27 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
       await maybeSave();
     }
 
+    // ③-4 類型（火鍋的個人鍋／共鍋等，給「幫我選」用）：Flash Lite 一次 25 個品牌
+    while (timeLeft() > 60_000 && aiPaced() && !aiBroken()) {
+      const batch = offers.filter((o) => (o.styleV ?? 0) < 1 && STYLES[o.category]).slice(0, 25);
+      if (!batch.length) break;
+      const r = await classifyStyles(ai, batch.map((o) => ({ slug: o.slug, brand: o.brand, category: o.category, text: [o.group, ...o.perks.map((p) => p.text), ...(o.details ?? []).map((d) => d.v)].filter(Boolean).join("／").slice(0, 120) })));
+      if (!r.data) {
+        aiFails++;
+        continue;
+      }
+      for (const it of r.data.items) {
+        const o = batch.find((x) => x.slug === it.slug);
+        const allowed = o && STYLES[o.category];
+        if (!o || !allowed) continue;
+        const styles = [...new Set(it.styles.filter((s) => allowed.includes(s)))].slice(0, 3);
+        if (styles.length) o.styles = styles;
+      }
+      for (const o of batch) o.styleV = 1;
+      dirty = true;
+      await maybeSave();
+    }
+
     // ④ 找官網：維基數據批次 → 文章連結 → 維基數據模糊搜尋（都不花 AI）→ Gemini 推測（花 AI）；每個都實際打開驗證
     if (timeLeft() > 60_000) {
       const m = meta as { siteScan?: Record<string, string> };
@@ -488,6 +539,50 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     }
     });
 
+    // ⑤-2 包廂：官網首頁和「包廂／訂位／宴會」頁有寫到包廂，才請 Decision 2 判斷（每 60 天查一次）
+    for (const o of offers) {
+      if (timeLeft() < 90_000) break;
+      if (!o.website || !isFood(o) || o.party?.room) continue;
+      if (o.roomAt && Date.parse(today) - Date.parse(o.roomAt) < 60 * 86400_000) continue;
+      o.roomAt = today;
+      dirty = true;
+      try {
+        if (!(await allowedByRobots(o.website))) continue;
+        const home = await getText(o.website);
+        if (home.status !== 200) continue;
+        const pages = [home];
+        const links = linksOf(home.text, home.finalUrl).filter((l) => /包廂|訂位|宴會|聚餐|空間|環境|場地/.test(l.text) && new URL(l.href).hostname === new URL(home.finalUrl).hostname).slice(0, 2);
+        // 門市頁常寫哪幾間有包廂；壽星頁有時寫「包廂另計」
+        const known = [official[o.slug]?.storesUrl, official[o.slug]?.birthdayUrl].filter((u): u is string => Boolean(u) && !links.some((l) => l.href === u));
+        for (const href of [...links.map((l) => l.href), ...known]) {
+          if (!(await allowedByRobots(href))) continue;
+          const p = await getText(href).catch(() => null);
+          if (p?.status === 200) pages.push(p);
+          await sleep(1_000);
+        }
+        const text = pages.map((p) => htmlToText(p.text).text).join("\n");
+        const bits = [...text.matchAll(/.{0,120}包廂.{0,120}/g)].map((m) => m[0]).slice(0, 8);
+        if (!bits.length) continue;
+        const a = await ai.decide(bits.join("\n"), {
+          room: {
+            type: "choice",
+            instructions: `依上面「${o.brand}」官網的文字，這個品牌的餐廳有沒有包廂？`,
+            criteria: { yes: "全部或大多數分店都有包廂", some: "只有部分分店有包廂", no: "明確寫沒有包廂", unknown: "看不出來，或只是提到包廂但沒說哪裡有" },
+          },
+        });
+        const probs = a?.room?.probabilities ?? {};
+        const best = Object.entries(probs).sort((x, y) => y[1] - x[1])[0];
+        const label = { yes: "有包廂", some: "部分分店有包廂", no: "沒有包廂" } as const;
+        if (best && best[1] >= 0.7 && best[0] in label) {
+          const room = best[0] as keyof typeof label;
+          o.party = { ...o.party, room, roomSrc: o.website };
+          log.notes.push(`${o.brand}：官網寫到包廂 → ${label[room]}`);
+          touched.add(o.slug);
+        }
+      } catch {}
+      await maybeSave();
+    }
+
     // ⑥ 分店地址 → 約略座標（每秒 1 次，不花 AI）
     for (const list of Object.values(branches)) {
       for (const b of list) {
@@ -505,6 +600,26 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         await sleep(1_100);
       }
       await maybeSave();
+    }
+
+    // ⑥-2 分店補齊（OpenStreetMap）：官網沒列到的縣市（例如台中）用地圖資料補；每個品牌 30 天查一次，分店少的先查
+    {
+      const due = offers
+        .filter((o) => (isFood(o) || ["cafe", "dessert", "drinks", "bakery"].includes(o.category)) && (!o.osmAt || Date.parse(today) - Date.parse(o.osmAt) >= 30 * 86400_000))
+        .sort((a, b) => (branches[a.slug]?.length ?? 0) - (branches[b.slug]?.length ?? 0));
+      for (const o of due) {
+        if (timeLeft() < 120_000) break;
+        o.osmAt = today;
+        dirty = true;
+        const found = await osmBranches(o, branches[o.slug] ?? [], today, timeLeft).catch(() => []);
+        if (found.length) {
+          branches[o.slug] = [...(branches[o.slug] ?? []), ...found];
+          log.branches += found.length;
+          log.notes.push(`${o.brand}：從 OpenStreetMap 補了 ${found.length} 間分店（${[...new Set(found.map((b) => b.city.slice(0, 2)))].join("、")}）`);
+          touched.add(o.slug);
+        }
+        await maybeSave();
+      }
     }
 
     log.queueLeft = queue.length;

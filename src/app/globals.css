@@ -136,7 +136,68 @@ details.expand[open] .chev {
   animation: float-in 0.35s ease-out both;
 }
 
+/* 底部面板 */
+@keyframes sheet-up {
+  from { transform: translateY(24px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+@keyframes sheet-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.sheet-up { animation: sheet-up 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.sheet-fade { animation: sheet-fade 0.2s ease-out both; }
+
+/* 幫我選的圖卡 */
+.wiz-card {
+  transition: transform 0.18s, border-color 0.18s, box-shadow 0.18s;
+}
+.wiz-card:hover, .wiz-card:focus-visible {
+  transform: translateY(-2px) rotate(-0.4deg);
+  border-color: var(--c-accent);
+  box-shadow: 0 8px 20px -10px color-mix(in srgb, var(--c-accent) 50%, transparent);
+}
+.wiz-card:active { transform: scale(0.97); }
+@keyframes fab-in {
+  from { transform: translateY(16px) scale(0.9); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+.wiz-fab { animation: fab-in 0.4s 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+
+/* 類別圖示：滑過時食物跳一下 */
+.tilt:hover .tilt-emoji { animation: hop 0.5s ease-out; }
+@keyframes hop {
+  30% { transform: translateY(-5px) rotate(-8deg) scale(1.12); }
+  60% { transform: translateY(0) rotate(4deg); }
+}
+
+/* 視差：用捲動驅動動畫（支援的瀏覽器才有；不支援就靜止） */
+@supports (animation-timeline: scroll()) {
+  .px-layer {
+    animation: px-move linear both;
+    animation-timeline: scroll(root);
+    animation-range: 0 600px;
+  }
+  .px-slow { --px: 60px; }
+  .px-mid { --px: 130px; }
+  .px-fast { --px: 220px; }
+  @keyframes px-move {
+    from { transform: translateY(0) rotate(0); }
+    to { transform: translateY(calc(var(--px) * -1)) rotate(12deg); }
+  }
+  /* 卡片進入畫面時浮上來 */
+  .reveal {
+    animation: reveal linear both;
+    animation-timeline: view();
+    animation-range: entry 0% entry 60%;
+  }
+  @keyframes reveal {
+    from { opacity: 0.3; transform: translateY(18px) scale(0.98); }
+    to { opacity: 1; transform: none; }
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .pin-pop, .ripple, .float-in { animation: none; }
+  .pin-pop, .ripple, .float-in, .sheet-up, .sheet-fade, .wiz-fab, .px-layer, .reveal, .tilt:hover .tilt-emoji { animation: none; }
   details.expand::details-content { transition: none; }
 }

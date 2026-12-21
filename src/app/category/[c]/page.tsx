@@ -2,12 +2,12 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { CATEGORIES, usedCategories, type Category } from "@/lib/offers";
 import { getOffers, sortOffers } from "@/lib/data";
-import OfferCard from "../../OfferCard";
+import OfferBrowser from "../../OfferBrowser";
 
 // 新類別有資料時才會出現，所以允許之後再產生
 export const dynamicParams = true;
 // 每 6 小時最多重新產生一次；資料庫連不上時保留上一版
-export const revalidate = 21600;
+export const revalidate = 86400; // 1 天（資料更新時 agent 會另外通知重新產生；省 ISR 寫入額度）
 
 export async function generateStaticParams() {
   return usedCategories(await getOffers()).map((c) => ({ c }));
@@ -36,9 +36,7 @@ export default async function CategoryPage({ params }: { params: Promise<{ c: st
     <div className="space-y-4">
       <h1 className="text-xl font-bold">{cat.emoji} {cat.seo}（{list.length}）</h1>
       {!list.length && <p className="text-sm text-mute">這個類別還在整理中，每天自動更新。</p>}
-      <div className="grid gap-3 sm:grid-cols-2">
-        {list.map((o) => <OfferCard key={o.slug} o={o} />)}
-      </div>
+      {list.length > 0 && <OfferBrowser offers={list} lockCat />}
     </div>
   );
 }

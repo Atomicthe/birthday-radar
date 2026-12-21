@@ -57,6 +57,13 @@ export type Offer = {
   cities?: string[];
   /** 分類版本：舊資料重新分類用 */
   catV?: number;
+  /** 類型（例如火鍋的個人鍋／共鍋、麻辣），AI 從類別的固定選項裡挑；styleV＝做過了沒 */
+  styles?: string[];
+  styleV?: number;
+  /** 包廂查過了沒（官網找「包廂」字樣；日期） */
+  roomAt?: string;
+  /** OpenStreetMap 分店補齊查過了沒（日期） */
+  osmAt?: string;
 };
 
 /** 分店（官網門市頁整理而來） */
@@ -69,7 +76,7 @@ export type Branch = {
   lat?: number;
   lon?: number;
   /** exact＝官網座標；road＝依路名估算（約略）；none＝只知道行政區 */
-  precision: "exact" | "road" | "none";
+  precision: "exact" | "road" | "osm" | "none"; // osm＝OpenStreetMap 地圖資料（位置通常準，但可能已歇業）
   phone?: string;
   source: string; // 來源網址
   at: string; // 收錄日期
@@ -84,6 +91,7 @@ export type Party = {
   room?: "yes" | "some" | "no"; // 包廂：全部分店有／部分分店有／沒有
   roomMinSpend?: string; // 包廂低消（常依分店、時段不同，用文字記）
   roomPeople?: string; // 包廂可坐人數，例「8–12 人」
+  roomSrc?: string; // 包廂資訊的出處（官網或聚餐文章）
 };
 
 export const CATEGORIES: Record<Category, { label: string; emoji: string; seo: string; group: "food" | "sweet" | "life" }> = {
@@ -183,3 +191,38 @@ export function trustOf(o: Offer, today = new Date()): Trust {
 }
 
 export const needsAdvance = (o: Offer) => (o.advance ?? []).some((a) => a.kind !== "daysBefore");
+
+/** 各類別的「類型」選項（給幫我選與篩選用；AI 只能從這裡挑） */
+export const STYLES: Partial<Record<Category, string[]>> = {
+  hotpot: ["個人鍋", "共鍋", "麻辣鍋", "壽喜燒", "涮涮鍋", "吃到飽", "海鮮鍋", "養生鍋"],
+  bbq: ["吃到飽", "單點", "日式燒肉", "韓式烤肉", "桌邊代烤"],
+  buffet: ["飯店自助餐", "火鍋吃到飽", "燒肉吃到飽", "海鮮", "甜點吃到飽"],
+  steak: ["平價牛排", "高級牛排館", "套餐"],
+  japanese: ["壽司", "迴轉壽司", "拉麵", "丼飯", "定食", "日式燒鳥", "割烹・無菜單"],
+  korean: ["韓式烤肉", "部隊鍋", "韓式炸雞", "韓式家常"],
+  chinese: ["台菜", "港式飲茶", "川湘菜", "江浙菜", "合菜・桌菜", "小吃"],
+  thai: ["泰式", "越南", "南洋", "印度"],
+  western: ["義大利麵", "披薩", "美式漢堡", "法式", "早午餐"],
+  bar: ["居酒屋", "酒吧", "啤酒餐廳", "熱炒"],
+  cafe: ["咖啡廳", "早午餐", "下午茶"],
+  dessert: ["生日蛋糕", "冰品", "甜點店", "巧克力"],
+  drinks: ["手搖茶飲", "果汁", "咖啡外帶"],
+  fun: ["樂園", "電影", "KTV", "密室・桌遊", "運動"],
+};
+
+/** 贈品種類（從優惠文字判斷，不用 AI） */
+export type GiftKind = "cake" | "dessert" | "drink" | "dish" | "meat" | "voucher" | "goods" | "photo";
+export const GIFTS: Record<GiftKind, { label: string; emoji: string; re: RegExp }> = {
+  cake: { label: "蛋糕", emoji: "🎂", re: /蛋糕|慶生蛋糕|生日蛋糕|cake/i },
+  dessert: { label: "甜點・冰品", emoji: "🍨", re: /甜點|冰淇淋|霜淇淋|布丁|鬆餅|冰品|甜湯|麻糬|聖代|蛋塔/ },
+  drink: { label: "飲料・酒", emoji: "🥤", re: /飲料|飲品|咖啡|紅茶|奶茶|果汁|啤酒|調酒|紅酒|香檳|氣泡|梅酒|茶飲/ },
+  dish: { label: "招待菜", emoji: "🍽️", re: /招待|小菜|前菜|主餐|套餐|義大利麵|披薩|壽司|拉麵|炸物|點心|湯品|料理/ },
+  meat: { label: "肉盤・海鮮", emoji: "🥩", re: /肉盤|牛肉|和牛|豬肉|羊肉|雞肉|牛排|海鮮|龍蝦|蝦|干貝|帝王蟹|生魚片/ },
+  voucher: { label: "折價券・點數", emoji: "🎟️", re: /折價券|優惠券|抵用券|禮券|兌換券|點數|購物金|回饋金/ },
+  goods: { label: "禮品・周邊", emoji: "🎁", re: /禮物|禮品|贈品|周邊|公仔|杯|袋|卡片|帽|徽章|玩偶|小禮/ },
+  photo: { label: "慶生服務", emoji: "📸", re: /拍照|拍立得|唱生日歌|慶生服務|生日歌|布置|氣球/ },
+};
+export function giftKinds(o: Offer): GiftKind[] {
+  const text = o.perks.map((p) => p.text).join("；");
+  return (Object.keys(GIFTS) as GiftKind[]).filter((k) => GIFTS[k].re.test(text));
+}

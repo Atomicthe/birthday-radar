@@ -2,11 +2,11 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { TAGS, usedTags, type Tag } from "@/lib/offers";
 import { getOffers, sortOffers } from "@/lib/data";
-import OfferCard from "../../OfferCard";
+import OfferBrowser from "../../OfferBrowser";
 
 export const dynamicParams = false;
 // 每 6 小時最多重新產生一次；資料庫連不上時保留上一版
-export const revalidate = 21600;
+export const revalidate = 86400; // 1 天（資料更新時 agent 會另外通知重新產生；省 ISR 寫入額度）
 
 export async function generateStaticParams() {
   return usedTags(await getOffers()).map((t) => ({ t }));
@@ -30,9 +30,7 @@ export default async function TagPage({ params }: { params: Promise<{ t: string 
   return (
     <div className="space-y-4">
       <h1 className="text-xl font-bold">{tag.emoji} {tag.label}的壽星優惠（{list.length}）</h1>
-      <div className="grid gap-3 sm:grid-cols-2">
-        {list.map((o) => <OfferCard key={o.slug} o={o} />)}
-      </div>
+      <OfferBrowser offers={list} />
     </div>
   );
 }

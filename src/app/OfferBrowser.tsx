@@ -1,156 +1,236 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { CATEGORIES, isFood, TAGS, type Category, type Offer, type Period, type Tag } from "@/lib/offers";
+import { useEffect, useMemo, useState } from "react";
+import { CATEGORIES, CATEGORY_GROUPS, GIFTS, STYLES, TAGS, giftKinds, type Category, type GiftKind, type Offer, type Tag } from "@/lib/offers";
+import { EMPTY, filterOffers, roomUnknown, type F, type When } from "@/lib/filter";
+import { useCtx } from "@/lib/use-ctx";
+import { fmtDist } from "@/lib/where";
 import OfferCard from "./OfferCard";
+import WhereBar from "./WhereSheet";
+import Wizard from "./Wizard";
 
-type Props = { offers: Offer[]; party?: boolean };
+type Props = { offers: Offer[]; party?: boolean; initial?: Partial<F>; /** 固定類別（類別頁），不顯示類別選項 */ lockCat?: boolean };
 
-const chip = (on: boolean) =>
-  `shrink-0 rounded-full border px-3 py-1.5 text-sm transition ${on ? "border-accent bg-accent text-white" : "border-oat-300 bg-card text-ink hover:bg-oat-200"}`;
+const chip = (on: boolean) => `rounded-full border px-3 py-1.5 text-sm transition ${on ? "border-accent bg-accent text-white" : "border-oat-300 bg-card text-ink hover:bg-oat-200"}`;
+const RADII = [1, 3, 5, 10, 20, 50, 0];
 
-export function matchesParty(o: Offer, people: number, budget: number, room: "any" | "need") {
-  const p = o.party ?? {};
-  if (people && p.minPeople && p.minPeople > people) return false;
-  if (people && p.maxPeople && p.maxPeople < people) return false;
-  if (budget && p.minSpend && p.minSpend > budget) return false;
-  if (room === "need" && p.room !== "yes" && p.room !== "some") return false;
-  return true;
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="space-y-1.5">
+      <p className="text-xs font-semibold text-mute">{label}</p>
+      <div className="flex flex-wrap gap-2">{children}</div>
+    </div>
+  );
 }
 
-export default function OfferBrowser({ offers: OFFERS, party = false }: Props) {
-  const [q, setQ] = useState("");
-  const [cat, setCat] = useState<Category | "">("");
-  const [tag, setTag] = useState<Tag | "">("");
-  const [period, setPeriod] = useState<"" | Period>("");
-  const [diet, setDiet] = useState<"" | "meat" | "veg">("");
-  const [noAdvance, setNoAdvance] = useState(false);
-  const [people, setPeople] = useState(party ? 6 : 0);
-  const [budget, setBudget] = useState(0); // 0 = 不限
-  const [room, setRoom] = useState<"any" | "need">("any");
-  const [hasBirthday, setHasBirthday] = useState(true); // 聚餐：這次有沒有壽星
+/** 網址參數（?cat=hotpot&diet=veg&tag=gift&gift=cake&q=…）帶入初始條件 */
+function fromUrl(): Partial<F> {
+  if (typeof window === "undefined") return {};
+  const u = new URLSearchParams(window.location.search);
+  const out: Partial<F> = {};
+  const cat = u.get("cat");
+  if (cat && cat in CATEGORIES) out.cat = cat as Category;
+  const tag = u.get("tag");
+  if (tag && tag in TAGS) out.tag = tag as Tag;
+  const gift = u.get("gift");
+  if (gift && gift in GIFTS) out.gift = gift as GiftKind;
+  const diet = u.get("diet");
+  if (diet === "veg" || diet === "meat") out.diet = diet;
+  if (u.get("q")) out.q = u.get("q")!;
+  return out;
+}
 
-  const cats = useMemo(() => [...new Set(OFFERS.map((o) => o.category))], [OFFERS]);
-  const list = useMemo(() => {
-    const kw = q.trim().toLowerCase();
-    const out = OFFERS.filter((o) => {
-      if (kw && !`${o.brand} ${o.group ?? ""}`.toLowerCase().includes(kw)) return false;
-      if (cat && o.category !== cat) return false;
-      if (tag && !o.tags.includes(tag)) return false;
-      if (period && !o.perks.some((p) => p.period === period)) return false;
-      // 素食：純素品牌＋有素食選項；葷食：一般餐廳（非素食品牌）
-      if (diet === "veg" && o.diet !== "veg" && o.diet !== "veg-option") return false;
-      if (diet === "meat" && (!isFood(o) || o.diet === "veg")) return false;
-      if (noAdvance && o.advance?.some((a) => a.kind !== "daysBefore")) return false;
-      return matchesParty(o, people, budget, room) && (!party || hasBirthday || isFood(o));
-    });
-    if (party && !hasBirthday) {
-      // 沒壽星：聚餐資訊越完整的越前面
-      const score = (o: Offer) => Object.values(o.party ?? {}).filter((v) => v && v !== "unknown").length;
-      out.sort((a, b) => score(b) - score(a));
-    }
-    return out;
-  }, [OFFERS, q, cat, tag, period, diet, noAdvance, people, budget, room, party, hasBirthday]);
+export default function OfferBrowser({ offers, party = false, initial = {}, lockCat = false }: Props) {
+  const base = useMemo<F>(() => ({ ...EMPTY, ...(party && { people: 6 }), ...initial }), [party, initial]);
+  const [f, setF] = useState<F>(base);
+  const set = (p: Partial<F>) => setF((x) => ({ ...x, ...p }));
+  const { ctx, where, loading } = useCtx(offers, party);
+  const [showAll, setShowAll] = useState(false);
 
-  const roomKnown = OFFERS.filter((o) => o.party?.room).length;
+  useEffect(() => {
+    const u = fromUrl();
+    // 網址參數只在打開頁面時讀一次
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (Object.keys(u).length) setF((x) => ({ ...x, ...u }));
+  }, []);
+
+  const list = useMemo(() => filterOffers(offers, f, ctx), [offers, f, ctx]);
+  const maybeRoom = useMemo(() => (f.room === "need" ? roomUnknown(offers, f, ctx) : []), [offers, f, ctx]);
+  const cats = useMemo(() => [...new Set(offers.map((o) => o.category))], [offers]);
+  const styles = useMemo(() => {
+    if (!f.cat) return [];
+    const have = new Set(offers.filter((o) => o.category === f.cat).flatMap((o) => o.styles ?? []));
+    return (STYLES[f.cat] ?? []).filter((s) => have.has(s));
+  }, [offers, f.cat]);
+  const giftCount = useMemo(() => {
+    const m = new Map<GiftKind, number>();
+    for (const o of offers) for (const g of giftKinds(o)) m.set(g, (m.get(g) ?? 0) + 1);
+    return m;
+  }, [offers]);
+
+  const near = (o: Offer) => {
+    const m = ctx.dist.get(o.slug);
+    if (ctx.hasPos && m != null) return `最近 ${fmtDist(m)}`;
+    const a = ctx.area.get(o.slug);
+    if (a) return a.confirmed ? `${where.area?.district ?? where.area?.city ?? ""} ${a.n} 間` : `${where.area?.city.slice(0, 2)}有店・位置未確認`;
+    return undefined;
+  };
+
+  const shown = showAll ? list : list.slice(0, 30);
+  const next = RADII[RADII.indexOf(f.radius) + 1];
 
   return (
     <div className="space-y-4">
-      <div className="space-y-3 rounded-2xl border border-oat-300/70 bg-card p-4">
-        <input
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          placeholder="搜尋品牌，例如：原燒、饗食天堂"
-          className="w-full rounded-xl border border-oat-300 bg-card px-3 py-2 text-sm outline-none focus:border-accent"
-        />
+      <WhereBar />
+      {where.pos && (
+        <Row label="距離">
+          {RADII.map((r) => (
+            <button key={r} type="button" className={chip(f.radius === r)} onClick={() => set({ radius: r })}>
+              {r ? `${r} 公里內` : "不限距離"}
+            </button>
+          ))}
+        </Row>
+      )}
+
+      <div className="space-y-4 rounded-3xl border border-oat-300/70 bg-card p-4">
+        <input value={f.q} onChange={(e) => set({ q: e.target.value })} placeholder="搜尋品牌，例如：原燒、饗食天堂" className="w-full rounded-xl border border-oat-300 bg-card px-3 py-2 text-sm outline-none focus:border-accent" />
 
         {party && (
-          <div className="flex flex-wrap items-center gap-2 text-sm">
-            <span className="text-xs text-mute">這次有壽星嗎？</span>
-            <button type="button" className={chip(hasBirthday)} onClick={() => setHasBirthday(true)}>🎂 有壽星</button>
-            <button type="button" className={chip(!hasBirthday)} onClick={() => setHasBirthday(false)}>沒有壽星</button>
-            <span className="text-xs text-mute">{hasBirthday ? "顯示壽星優惠，人數、低消一起篩。" : "以包廂、人數、低消等聚餐資訊為主。"}</span>
-          </div>
-        )}
-
-        {party && (
-          <div className="grid gap-3 rounded-xl bg-accent-50/60 p-3 sm:grid-cols-3">
-            <label className="text-sm">
-              <span className="mb-1 block text-xs text-mute">幾個人</span>
-              <div className="flex items-center gap-2">
-                <button type="button" onClick={() => setPeople((n) => Math.max(1, n - 1))} className="h-8 w-8 rounded-full bg-card">－</button>
-                <span className="w-10 text-center text-lg font-bold">{people}</span>
-                <button type="button" onClick={() => setPeople((n) => Math.min(40, n + 1))} className="h-8 w-8 rounded-full bg-card">＋</button>
+          <>
+            <Row label="這次有壽星嗎？">
+              <button type="button" className={chip(f.hasBirthday)} onClick={() => set({ hasBirthday: true })}>🎂 有壽星</button>
+              <button type="button" className={chip(!f.hasBirthday)} onClick={() => set({ hasBirthday: false })}>沒有壽星</button>
+            </Row>
+            <div className="grid gap-3 rounded-2xl bg-accent-50/60 p-3 sm:grid-cols-3">
+              <div className="text-sm">
+                <span className="mb-1 block text-xs text-mute">幾個人</span>
+                <div className="flex items-center gap-2">
+                  <button type="button" onClick={() => set({ people: Math.max(1, f.people - 1) })} className="h-8 w-8 rounded-full bg-card">－</button>
+                  <span className="w-10 text-center text-lg font-bold">{f.people}</span>
+                  <button type="button" onClick={() => set({ people: Math.min(40, f.people + 1) })} className="h-8 w-8 rounded-full bg-card">＋</button>
+                </div>
               </div>
-            </label>
-            <label className="text-sm">
-              <span className="mb-1 block text-xs text-mute">{party && !hasBirthday ? "低消不超過" : "壽星優惠低消不超過"}</span>
-              <select value={budget} onChange={(e) => setBudget(Number(e.target.value))} className="w-full rounded-lg border border-oat-300 bg-card px-2 py-1.5">
-                <option value={0}>不限</option>
-                <option value={500}>$500</option>
-                <option value={1000}>$1,000</option>
-                <option value={2000}>$2,000</option>
-                <option value={3000}>$3,000</option>
-              </select>
-            </label>
-            <div className="text-sm">
-              <span className="mb-1 block text-xs text-mute">包廂</span>
-              <div className="flex gap-2">
-                <button type="button" className={chip(room === "any")} onClick={() => setRoom("any")}>不需要</button>
-                <button type="button" className={chip(room === "need")} onClick={() => setRoom("need")}>要包廂</button>
+              <label className="text-sm">
+                <span className="mb-1 block text-xs text-mute">{f.hasBirthday ? "壽星優惠低消不超過" : "低消不超過"}</span>
+                <select value={f.budget} onChange={(e) => set({ budget: Number(e.target.value) })} className="w-full rounded-lg border border-oat-300 bg-card px-2 py-1.5">
+                  <option value={0}>不限</option>
+                  <option value={500}>$500</option>
+                  <option value={1000}>$1,000</option>
+                  <option value={2000}>$2,000</option>
+                  <option value={3000}>$3,000</option>
+                </select>
+              </label>
+              <div className="text-sm">
+                <span className="mb-1 block text-xs text-mute">包廂</span>
+                <div className="flex gap-2">
+                  <button type="button" className={chip(f.room === "any")} onClick={() => set({ room: "any" })}>不需要</button>
+                  <button type="button" className={chip(f.room === "need")} onClick={() => set({ room: "need" })}>要包廂</button>
+                </div>
               </div>
             </div>
-            {room === "need" && roomKnown === 0 && (
-              <p className="text-xs text-warn sm:col-span-3">包廂資料還在蒐集中（常依分店不同），目前還沒有確認過的餐廳。訂位前請直接打電話問分店。</p>
-            )}
-          </div>
+          </>
         )}
 
-        <div className="no-scrollbar -mx-1 flex gap-2 overflow-x-auto px-1">
-          <button type="button" className={chip(!cat)} onClick={() => setCat("")}>全部類別</button>
-          {cats.map((c) => (
-            <button type="button" key={c} className={chip(cat === c)} onClick={() => setCat(cat === c ? "" : c)}>
-              {CATEGORIES[c].emoji} {CATEGORIES[c].label}
-            </button>
-          ))}
-        </div>
-        <div className="no-scrollbar -mx-1 flex gap-2 overflow-x-auto px-1">
-          {(Object.keys(TAGS) as Tag[]).map((t) => (
-            <button type="button" key={t} className={chip(tag === t)} onClick={() => setTag(tag === t ? "" : t)}>
-              {TAGS[t].emoji} {TAGS[t].label}
-            </button>
-          ))}
-        </div>
-        <div className="no-scrollbar -mx-1 flex gap-2 overflow-x-auto px-1">
-          <span className="shrink-0 self-center text-xs text-mute">什麼時候用</span>
-          {(
-            [
-              ["day", "生日當天"],
-              ["window", "生日前後幾天"],
-              ["week", "生日當週"],
-              ["month", "整個生日月"],
-            ] as [Period, string][]
-          ).map(([k, label]) => (
-            <button key={k} type="button" className={chip(period === k)} onClick={() => setPeriod(period === k ? "" : k)}>
-              {label}
-            </button>
-          ))}
-        </div>
-        <div className="no-scrollbar -mx-1 flex gap-2 overflow-x-auto px-1">
-          <button type="button" className={chip(diet === "meat")} onClick={() => setDiet(diet === "meat" ? "" : "meat")}>🍖 葷食</button>
-          <button type="button" className={chip(diet === "veg")} onClick={() => setDiet(diet === "veg" ? "" : "veg")}>🥬 素食可</button>
-          <button type="button" className={chip(noAdvance)} onClick={() => setNoAdvance(!noAdvance)}>不用先加入會員</button>
-        </div>
-        {diet === "veg" && <p className="text-xs text-mute">「素食可」包含純素／蔬食品牌，以及官網或報導寫到有素食餐點的店；素食種類（全素、蛋奶素）請向店家確認。</p>}
+        {!lockCat && (
+          <Row label="類別">
+            <button type="button" className={chip(!f.cat)} onClick={() => set({ cat: "", style: "" })}>全部類別</button>
+            {(Object.keys(CATEGORY_GROUPS) as (keyof typeof CATEGORY_GROUPS)[]).flatMap((g) =>
+              cats
+                .filter((c) => CATEGORIES[c].group === g)
+                .map((c) => (
+                  <button type="button" key={c} className={chip(f.cat === c)} onClick={() => set({ cat: f.cat === c ? "" : c, style: "" })}>
+                    {CATEGORIES[c].emoji} {CATEGORIES[c].label}
+                  </button>
+                )),
+            )}
+          </Row>
+        )}
+        {styles.length > 0 && (
+          <Row label={`${CATEGORIES[f.cat as Category].label}類型`}>
+            {styles.map((s) => (
+              <button key={s} type="button" className={chip(f.style === s)} onClick={() => set({ style: f.style === s ? "" : s })}>{s}</button>
+            ))}
+          </Row>
+        )}
+
+        {!(party && !f.hasBirthday) && (
+          <>
+            <Row label="優惠種類">
+              {(Object.keys(TAGS) as Tag[]).map((t) => (
+                <button type="button" key={t} className={chip(f.tag === t)} onClick={() => set({ tag: f.tag === t ? "" : t })}>
+                  {TAGS[t].emoji} {TAGS[t].label}
+                </button>
+              ))}
+            </Row>
+            <Row label="送什麼">
+              {(Object.keys(GIFTS) as GiftKind[])
+                .filter((g) => giftCount.get(g))
+                .map((g) => (
+                  <button type="button" key={g} className={chip(f.gift === g)} onClick={() => set({ gift: f.gift === g ? "" : g })}>
+                    {GIFTS[g].emoji} {GIFTS[g].label} <span className="opacity-60">{giftCount.get(g)}</span>
+                  </button>
+                ))}
+            </Row>
+            <Row label="優惠期間">
+              {(
+                [
+                  ["", "不限"],
+                  ["day", "只限生日當天"],
+                  ["near", "生日前後幾天"],
+                  ["month", "整個生日月"],
+                ] as [When, string][]
+              ).map(([k, label]) => (
+                <button key={k} type="button" className={chip(f.when === k)} onClick={() => set({ when: k })}>{label}</button>
+              ))}
+            </Row>
+          </>
+        )}
+        <Row label="其他">
+          <button type="button" className={chip(f.diet === "meat")} onClick={() => set({ diet: f.diet === "meat" ? "" : "meat" })}>🍖 葷食</button>
+          <button type="button" className={chip(f.diet === "veg")} onClick={() => set({ diet: f.diet === "veg" ? "" : "veg" })}>🥬 素食可</button>
+          <button type="button" className={chip(f.noAdvance)} onClick={() => set({ noAdvance: !f.noAdvance })}>不用先加入會員</button>
+        </Row>
+        {f.diet === "veg" && <p className="text-xs text-mute">「素食可」包含純素／蔬食品牌，以及官網或報導寫到有素食餐點的店；素食種類請向店家確認。</p>}
       </div>
 
-      <p className="text-sm text-mute">共 {list.length} 個品牌</p>
+      <div id="results" className="flex scroll-mt-20 items-center justify-between">
+        <p className="text-sm text-mute">
+          {loading ? "載入分店位置中…" : <>共 <b className="text-ink">{list.length}</b> 個品牌{ctx.hasPos ? "・由近到遠" : ""}</>}
+        </p>
+        {JSON.stringify(f) !== JSON.stringify(base) && (
+          <button type="button" onClick={() => setF(base)} className="text-xs text-mute underline">清除條件</button>
+        )}
+      </div>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {list.map((o) => (
-          <OfferCard key={o.slug} o={o} noBirthday={party && !hasBirthday} />
+        {shown.map((o) => (
+          <OfferCard key={o.slug} o={o} near={near(o)} noBirthday={party && !f.hasBirthday} />
         ))}
       </div>
-      {!list.length && <p className="py-10 text-center text-mute">沒有符合的優惠，試著放寬條件。</p>}
+      {list.length > shown.length && (
+        <button type="button" onClick={() => setShowAll(true)} className="w-full rounded-2xl border border-oat-300 py-3 text-sm">看全部 {list.length} 個</button>
+      )}
+      {!list.length && !loading && (
+        <div className="space-y-2 py-8 text-center text-sm text-mute">
+          <p>沒有符合的優惠。</p>
+          {ctx.hasPos && f.radius > 0 && next !== undefined && (
+            <button type="button" onClick={() => set({ radius: next })} className="rounded-full bg-accent px-4 py-2 font-medium text-white">{next ? `放大到 ${next} 公里` : "不限距離"}</button>
+          )}
+        </div>
+      )}
+
+      {f.room === "need" && maybeRoom.length > 0 && (
+        <details className="rounded-3xl border border-dashed border-oat-300 p-4">
+          <summary className="cursor-pointer text-sm font-semibold">📞 包廂未確認、但其他條件都符合的（{maybeRoom.length}）</summary>
+          <p className="mt-1 text-xs text-mute">包廂常依分店不同，網站還沒查到。訂位前打電話問分店最準。</p>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {maybeRoom.slice(0, 30).map((o) => (
+              <OfferCard key={o.slug} o={o} near={near(o)} noBirthday={party && !f.hasBirthday} />
+            ))}
+          </div>
+        </details>
+      )}
+
+      <Wizard offers={offers} f={f} setF={setF} ctx={ctx} party={party} />
     </div>
   );
 }

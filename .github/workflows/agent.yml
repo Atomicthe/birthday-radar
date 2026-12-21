@@ -2,7 +2,8 @@
 # 目標是把 Gemini 免費額度用完（Flash Lite 約 1,000 次／天）。
 # 每小時跑一次：新文章約 1 小時內收錄，Gemini 免費額度分散到全天用完。
 # 每輪最多跑幾分鐘由 Neon 預算自動決定（目標每月用八成 = 80 CU-hours，4～45 分鐘）；沒事做會提早結束。
-# GitHub 排程常延遲幾分鐘到幾十分鐘，沒關係；同一時間只會跑一個。Vercel Cron 03:00 是備援。
+# GitHub 排程常被略過（實測 3～6 小時才觸發一次），所以觸發後在同一個工作裡每小時跑一輪，最多 5.5 小時；
+# 同一時間只會跑一個，下一次觸發會排隊等。Vercel Cron 03:00 是備援。
 # ⚠️ repo 是私人時，每次最多跑 6 分鐘（私人 repo 每月只有 2,000 分鐘，小說家優先，這裡約用 200 分鐘）；改成公開後免費無限，會跑到額度用完。
 name: daily-agent
 
@@ -28,7 +29,7 @@ permissions:
 jobs:
   agent:
     runs-on: ubuntu-latest
-    timeout-minutes: 330 # 手動執行可以跑長的；排程依 Neon 預算 4～45 分鐘
+    timeout-minutes: 350 # 排程：每小時一輪、最多 5.5 小時；每輪時間依 Neon 預算 4～45 分鐘
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -62,4 +63,6 @@ jobs:
           ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
           RUN_MINUTES: ${{ steps.budget.outputs.minutes }}
           FORCE: ${{ github.event.inputs.force == '1' && '1' || '0' }}
+          # 排程觸發：在同一個工作裡每小時跑一輪，最多 5.5 小時（GitHub 排程常被略過）；手動只跑一輪
+          LOOP_HOURS: ${{ github.event_name == 'schedule' && '5.5' || '0' }}
         run: node --conditions=react-server --import tsx scripts/agent.mts

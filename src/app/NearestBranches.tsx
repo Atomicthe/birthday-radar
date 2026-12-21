@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { askPos, fmtDist, loadPos, loadRows, nearest, type Pos, type Row } from "@/lib/where";
 
 /** 卡片展開後：離你最近的 3 間分店與距離（有定位才顯示；位置只在你的手機上計算） */
-export default function NearestBranches({ slug, brand }: { slug: string; brand: string }) {
+export default function NearestBranches({ slug, brand, sweet = false }: { slug: string; brand: string; /** 甜點蛋糕店：改成找附近餐廳 */ sweet?: boolean }) {
   const [pos, setPos] = useState<Pos | null>(null);
   const [rows, setRows] = useState<Row[] | null>(null);
   const [msg, setMsg] = useState("");
@@ -62,14 +62,22 @@ export default function NearestBranches({ slug, brand }: { slug: string; brand: 
               {row[1]}
               <span className="text-xs text-mute">・{row[3]}</span>
             </a>
-            <span className="shrink-0 font-semibold tabular-nums text-accent">
-              {row[6] === 2 ? "約 " : ""}
-              {fmtDist(m)}
+            <span className="flex shrink-0 items-baseline gap-2">
+              <a
+                href={sweet ? `/near?lat=${row[4]}&lon=${row[5]}&from=${encodeURIComponent(row[1])}` : `/cake?lat=${row[4]}&lon=${row[5]}&from=${encodeURIComponent(`${brand.split("／")[0]} ${row[1]}`)}`}
+                className="rounded-full bg-card px-2 py-0.5 text-[11px] text-mute hover:text-accent"
+              >
+                {sweet ? "🍽️ 附近餐廳" : "🎂 附近蛋糕"}
+              </a>
+              <span className="font-semibold tabular-nums text-accent">
+                {row[6] >= 2 ? "約 " : ""}
+                {fmtDist(m)}
+              </span>
             </span>
           </li>
         ))}
       </ol>
-      {list.some(({ row }) => row[6] === 2) && <p className="mt-1.5 text-[11px] text-mute">「約」是依地址路段推算（© OpenStreetMap 貢獻者），以實際位置為準。</p>}
+      {list.some(({ row }) => row[6] >= 2) && <p className="mt-1.5 text-[11px] text-mute">「約」是依地址推算或取自開放地圖（© OpenStreetMap 貢獻者），以實際位置為準。</p>}
     </div>
   );
 }

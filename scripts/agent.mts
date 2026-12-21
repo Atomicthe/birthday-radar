@@ -9,10 +9,6 @@ if (process.env.GITHUB_ACTIONS && !process.env.DATABASE_URL) {
   process.exit(1);
 }
 
-// 調度員：看 Neon、Gemini 用量和最近幾輪狀況，決定這輪跑多久、多快、先做什麼
-const plan = await makePlan();
-const minutes = process.env.RUN_MINUTES === "auto" || !process.env.RUN_MINUTES ? plan.minutes : Number(process.env.RUN_MINUTES);
-console.log(`調度員：這輪最多 ${minutes} 分鐘\n- ${plan.reasons.join("\n- ")}`);
 const site = (process.env.SITE_URL || "").replace(/\/$/, "");
 const secret = process.env.CRON_SECRET || "";
 
@@ -22,6 +18,27 @@ async function revalidate() {
   if (!r.ok) throw new Error(`revalidate ${r.status}`);
 }
 
-const log = await runDaily({ force: process.env.FORCE === "1", timeBudgetMs: minutes * 60_000, runner: "github", onSaved: revalidate, plan });
-console.log(JSON.stringify({ ...log, feeds: log.feeds.map((f) => `${f.id}:${f.ok ? f.hits : f.error}`) }, null, 2));
-if (log.errors.some((e) => e.startsWith("流程中斷"))) process.exit(1);
+/**
+ * GitHub 的每小時排程常被略過（實測 3～6 小時才跑一次），所以排程觸發後在同一個工作裡每小時跑一輪，
+ * 最多 LOOP_HOURS 小時（公開 repo 的 GitHub Actions 免費）。輪與輪之間資料庫會自動休眠，不多花 Neon 額度。
+ * 手動執行（LOOP_HOURS=0）只跑一輪。
+ */
+const loopMs = Number(process.env.LOOP_HOURS || 0) * 3600_000;
+const begun = Date.now();
+let failed = false;
+for (let pass = 1; ; pass++) {
+  const passStart = Date.now();
+  // 調度員：看 Neon、Gemini 用量和最近幾輪狀況，決定這輪跑多久、多快、先做什麼
+  const plan = await makePlan();
+  const minutes = process.env.RUN_MINUTES === "auto" || !process.env.RUN_MINUTES ? plan.minutes : Number(process.env.RUN_MINUTES);
+  console.log(`\n=== 第 ${pass} 輪（${new Date().toISOString()}）調度員：最多 ${minutes} 分鐘\n- ${plan.reasons.join("\n- ")}`);
+  const log = await runDaily({ force: pass === 1 && process.env.FORCE === "1", timeBudgetMs: minutes * 60_000, runner: "github", onSaved: revalidate, plan });
+  console.log(JSON.stringify({ ...log, feeds: log.feeds.map((f) => `${f.id}:${f.ok ? f.hits : f.error}`) }, null, 2));
+  if (log.errors.some((e) => e.startsWith("流程中斷"))) failed = true;
+  const next = passStart + 60 * 60_000;
+  // 下一輪若會超過總時間（再留 50 分鐘給那一輪），就結束
+  if (!loopMs || next + 50 * 60_000 > begun + loopMs) break;
+  console.log(`休息到 ${new Date(next).toISOString()} 再跑下一輪`);
+  await new Promise((r) => setTimeout(r, Math.max(0, next - Date.now())));
+}
+if (failed) process.exit(1);

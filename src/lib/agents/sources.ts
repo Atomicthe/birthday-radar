@@ -26,7 +26,9 @@ export const SOURCES: FeedSource[] = [
 ];
 
 /** 標題要有這些字才讀內文（省 Gemini 額度） */
-export const TITLE_KEYWORDS = /壽星|生日優惠|生日月|生日禮|生日當天|生日當月|慶生優惠|生日券|生日免費/;
+export const TITLE_KEYWORDS = /壽星|生日優惠|生日月|生日禮|生日當天|生日當月|生日當週|慶生優惠|慶生餐廳|生日券|生日免費|會員生日|生日餐/;
+/** 包廂、聚餐類文章（只用來補已收錄品牌的包廂資訊） */
+export const ROOM_KEYWORDS = /包廂|聚餐餐廳|尾牙|春酒|宴客|家庭聚會|聚餐推薦/;
 
 /** Google 新聞只當「雷達」：統計哪些網站常寫壽星優惠，提示可以加進來源（連結本身無法直接讀） */
 export const SIGNAL_QUERIES = ["壽星優惠", "生日優惠", "壽星 免費", "生日 吃到飽"];

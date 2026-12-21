@@ -18,6 +18,10 @@ export default function MyBirthday({ offers, compact = false }: { offers: Offer[
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setB(loadBirthday());
     setReady(true);
+    // 首頁引導填了生日，這裡跟著更新
+    const sync = () => setB(loadBirthday());
+    window.addEventListener("br:birthday", sync);
+    return () => window.removeEventListener("br:birthday", sync);
   }, []);
 
   const info = useMemo(() => {

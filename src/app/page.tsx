@@ -2,6 +2,7 @@ import Link from "next/link";
 import { getBranches, getOffers, sortOffers } from "@/lib/data";
 import { CATEGORIES, CATEGORY_GROUPS, TAGS, usedTags, type Category } from "@/lib/offers";
 import { cityStats } from "@/lib/places";
+import HomeStart from "./HomeStart";
 import MyBirthday from "./MyBirthday";
 import OfferCard from "./OfferCard";
 import TaiwanMap, { type MapCity } from "./TaiwanMap";
@@ -37,23 +38,41 @@ export default async function Home() {
   const freeMeal = sortOffers(OFFERS.filter((o) => o.tags.includes("free-meal"))).slice(0, 6);
   const fresh = [...OFFERS].sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? "") || b.lastSeen.localeCompare(a.lastSeen)).slice(0, 6);
   const branchTotal = Object.values(BRANCHES).reduce((n, l) => n + l.length, 0);
+  // 地圖點縣市後展開：縣市 → 行政區 → 有分店的品牌
+  const districts: Record<string, Record<string, string[]>> = {};
+  for (const [slug, list] of Object.entries(BRANCHES)) {
+    if (!bySlug.has(slug)) continue;
+    for (const b of list) {
+      const d = ((districts[b.city] ??= {})[b.district] ??= []);
+      if (!d.includes(slug)) d.push(slug);
+    }
+  }
 
   return (
     <div className="space-y-10">
-      <section className="space-y-3 pt-1">
+      <section className="relative space-y-3 pt-1">
+        {/* 視差：捲動時食物以不同速度飄動（瀏覽器不支援就靜止；減少動態時關閉） */}
+        <div aria-hidden className="pointer-events-none absolute inset-x-0 -top-6 -z-10 h-[340px] overflow-hidden">
+          {[
+            ["🍰", "left-[4%] top-4 text-4xl", "px-slow"],
+            ["🍲", "right-[6%] top-2 text-5xl", "px-fast"],
+            ["🥩", "right-[22%] top-36 text-3xl", "px-mid"],
+            ["🧋", "left-[38%] top-56 text-3xl", "px-fast"],
+            ["🍣", "left-[70%] top-60 text-4xl", "px-slow"],
+            ["🎂", "left-[16%] top-48 text-5xl", "px-mid"],
+            ["🍻", "right-[2%] top-48 text-3xl", "px-slow"],
+          ].map(([e, pos, speed]) => (
+            <span key={e} className={`px-layer absolute opacity-[0.16] blur-[0.3px] ${pos} ${speed}`}>{e}</span>
+          ))}
+        </div>
         <p className="inline-flex items-center gap-1.5 rounded-full border border-oat-300 bg-card px-3 py-1 text-xs text-mute">
           <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-leaf" /> 每天自動更新・{OFFERS.length} 個品牌{branchTotal ? `・${branchTotal.toLocaleString()} 間分店` : ""}
         </p>
         <h1 className="text-[28px] font-extrabold leading-tight tracking-tight sm:text-4xl">
           壽星優惠，<span className="bg-gradient-to-r from-accent to-[color-mix(in_srgb,var(--c-accent)_60%,#d4a017)] bg-clip-text text-transparent">先看門檻</span>再出發
         </h1>
-        <p className="max-w-2xl text-sm leading-relaxed text-mute sm:text-base">低消多少、幾人同行、要不要提前加入會員，一眼看清楚。依縣市、行政區，或打開定位找你附近 1 公里的壽星優惠。</p>
-        <div className="flex flex-wrap gap-2 pt-1">
-          <Link href="/near" className="rounded-full bg-accent px-4 py-2 text-sm font-semibold text-white shadow-sm shadow-accent/30 transition hover:brightness-110">📍 找我附近</Link>
-          <Link href="/offers" className="rounded-full border border-oat-300 bg-card px-4 py-2 text-sm font-medium transition hover:border-accent">🔍 全部優惠</Link>
-          <Link href="/party" className="rounded-full border border-oat-300 bg-card px-4 py-2 text-sm font-medium transition hover:border-accent">🍻 公司聚餐</Link>
-          <Link href="/veg" className="rounded-full border border-oat-300 bg-card px-4 py-2 text-sm font-medium transition hover:border-accent">🥬 素食</Link>
-        </div>
+        <p className="max-w-2xl text-sm leading-relaxed text-mute sm:text-base">低消多少、幾人同行、要不要提前加入會員，一眼看清楚。先告訴我們你在哪、生日哪天，再幫你挑附近能用的優惠。</p>
+        <HomeStart />
       </section>
 
       <MyBirthday offers={OFFERS} compact />
@@ -62,11 +81,11 @@ export default async function Home() {
         <div className="flex items-end justify-between">
           <div>
             <h2 className="text-lg font-bold">🗺️ 各地壽星優惠</h2>
-            <p className="text-xs text-mute">點縣市看當地分店；顏色越深，品牌越多</p>
+            <p className="text-xs text-mute">點縣市，直接在下面看當地品牌；顏色越深，品牌越多</p>
           </div>
           <Link href="/area" className="text-xs text-mute underline">全部地區</Link>
         </div>
-        <TaiwanMap cities={mapCities} />
+        <TaiwanMap cities={mapCities} districts={districts} offers={ranked} />
       </section>
 
       <section className="space-y-4">
@@ -74,13 +93,13 @@ export default async function Home() {
         {(Object.keys(CATEGORY_GROUPS) as (keyof typeof CATEGORY_GROUPS)[]).map((g) => (
           <div key={g} className="space-y-2">
             <p className="text-xs font-semibold tracking-wide text-mute">{CATEGORY_GROUPS[g]}</p>
-            <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-5 sm:overflow-visible sm:px-0 lg:grid-cols-8">
+            <div className="grid grid-cols-4 gap-2 sm:grid-cols-5 lg:grid-cols-8">
               {(Object.entries(CATEGORIES) as [Category, (typeof CATEGORIES)[Category]][])
                 .filter(([, v]) => v.group === g)
                 .map(([c, v]) => (
-                  <Link key={c} href={`/category/${c}`} className={`flex min-w-[84px] shrink-0 flex-col items-center gap-1 rounded-2xl border border-oat-300/70 bg-card px-2 py-3 text-center text-sm transition hover:-translate-y-0.5 hover:border-accent ${counts[c] ? "" : "opacity-55"}`}>
-                    <span className="text-2xl">{v.emoji}</span>
-                    <span className="font-medium">{v.label}</span>
+                  <Link key={c} href={`/category/${c}`} className={`tilt flex flex-col items-center gap-1 rounded-2xl border border-oat-300/70 bg-card px-1 py-3 text-center text-[13px] transition hover:-translate-y-0.5 hover:border-accent ${counts[c] ? "" : "opacity-55"}`}>
+                    <span className="tilt-emoji text-2xl">{v.emoji}</span>
+                    <span className="font-medium leading-tight">{v.label}</span>
                     <span className="text-[11px] text-mute">{counts[c] ?? 0} 家</span>
                   </Link>
                 ))}

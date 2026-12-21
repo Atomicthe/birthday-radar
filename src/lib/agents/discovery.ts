@@ -1,6 +1,6 @@
 import "server-only";
 import type { GeminiSession } from "./gemini";
-import { FOREIGN, SOURCES, TITLE_KEYWORDS, type FeedSource } from "./sources";
+import { FOREIGN, ROOM_KEYWORDS, SOURCES, TITLE_KEYWORDS, type FeedSource } from "./sources";
 import { allowedByRobots, getText, htmlToText, linksOf, parseFeed } from "./web";
 
 /**
@@ -20,7 +20,7 @@ export type DiscoveryState = {
   /** 每個來源的品質統計（近況）：讀到幾則、幾則是壽星文章、整理出幾筆優惠 */
   stats: Record<string, { items: number; hits: number; offers: number; since: string }>;
   /** 媒體的「#壽星優惠」標籤頁（從文章裡的標籤連結自動收集）：定期翻頁回補舊文章 */
-  tagPages: Record<string, { source: string; firstSeen: string; lastAt?: string; found: number; empty: number }>;
+  tagPages: Record<string, { source: string; firstSeen: string; lastAt?: string; found: number; empty: number; kind?: "room" }>;
 };
 
 export const emptyDiscovery = (): DiscoveryState => ({ extra: [], candidates: {}, rejected: {}, stats: {}, tagPages: {} });
@@ -172,7 +172,7 @@ const decodeURIComponentSafe = (u: string) => {
 export async function backfillFromTags(
   state: DiscoveryState,
   isKnown: (url: string) => boolean,
-  push: (item: { url: string; title: string; source: string }) => void,
+  push: (item: { url: string; title: string; source: string; kind?: "room" }) => void,
   today: string,
   timeLeft: () => number,
   maxPages = 60,
@@ -195,8 +195,9 @@ export async function backfillFromTags(
       const host = new URL(p.finalUrl).hostname;
       const links = linksOf(p.text, p.finalUrl);
       for (const l of links) {
-        if (new URL(l.href).hostname !== host || !TITLE_KEYWORDS.test(l.text) || l.text.length < 8 || isKnown(l.href)) continue;
-        push({ url: l.href, title: l.text, source: t.source });
+        const want = t.kind === "room" ? ROOM_KEYWORDS : TITLE_KEYWORDS;
+        if (new URL(l.href).hostname !== host || !want.test(l.text) || l.text.length < (t.kind === "room" ? 12 : 8) || isKnown(l.href)) continue;
+        push({ url: l.href, title: l.text, source: t.source, ...(t.kind && { kind: t.kind }) });
         newHere++;
       }
       next = links.find((l) => NEXT_TEXT.test(l.text.trim()) && l.href !== next)?.href;
@@ -210,7 +211,8 @@ export async function backfillFromTags(
 }
 
 const TAG_PATTERNS = (k: string) => [`/tag/${k}`, `/tags/${k}`, `/topic/${k}`, `/keyword/${k}`, `/search?q=${k}`, `/search/${k}`, `/?s=${k}`, `/search?keyword=${k}`];
-const SEARCH_WORDS = ["壽星優惠", "生日優惠"];
+// 壽星文章，以及「包廂、聚餐」文章（補包廂資訊用）
+const SEARCH_WORDS: [string, "room" | undefined][] = [["壽星優惠", undefined], ["生日優惠", undefined], ["包廂餐廳", "room"], ["聚餐餐廳", "room"]];
 
 /**
  * 主動找站內搜尋／標籤頁：每個來源網站每 30 天試一次常見網址（robots.txt 不允許的不試），
@@ -224,15 +226,16 @@ export async function seedTagPages(state: DiscoveryState, today: string, timeLef
     const host = new URL(src.url).hostname;
     if (m[host] && Date.parse(today) - Date.parse(m[host]) < 30 * 86400_000) continue;
     m[host] = today;
-    for (const w of SEARCH_WORDS)
+    for (const [w, kind] of SEARCH_WORDS)
       for (const p of TAG_PATTERNS(encodeURIComponent(w))) {
         const u = `https://${host}${p}`;
         if (state.tagPages[u] || !(await allowedByRobots(u))) continue;
         const r = await getText(u).catch(() => null);
         if (!r || r.status !== 200) continue;
-        const n = linksOf(r.text, r.finalUrl).filter((l) => TITLE_KEYWORDS.test(l.text) && l.text.length >= 8).length;
+        const want = kind === "room" ? ROOM_KEYWORDS : TITLE_KEYWORDS;
+        const n = linksOf(r.text, r.finalUrl).filter((l) => want.test(l.text) && l.text.length >= (kind === "room" ? 12 : 8)).length;
         if (n >= 3) {
-          state.tagPages[u] = { source: src.name, firstSeen: today, found: 0, empty: 0 };
+          state.tagPages[u] = { source: src.name, firstSeen: today, found: 0, empty: 0, ...(kind && { kind }) };
           found++;
         }
         await sleep(800);

@@ -8,6 +8,6 @@ export async function GET() {
   const all = await getBranches();
   const rows = Object.values(all)
     .flat()
-    .map((b) => [b.slug, b.name, b.city, b.district, b.lat ?? null, b.lon ?? null, b.precision === "exact" ? 1 : b.precision === "road" ? 2 : 0, b.address]);
+    .map((b) => [b.slug, b.name, b.city, b.district, b.lat ?? null, b.lon ?? null, b.precision === "exact" ? 1 : b.precision === "road" ? 2 : b.precision === "osm" ? 3 : 0, b.address]);
   return Response.json({ v: 1, rows });
 }
