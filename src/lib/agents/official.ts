@@ -77,7 +77,7 @@ const safeDecode = (u: string) => {
     return u;
   }
 };
-const CARD_PAGE = /dbs|ctbc|cathay|esun|taishin|fubon|card|bank|信用卡|聯名卡|銀行|持卡/i;
+const CARD_PAGE = /dbs|ctbc|cathay|esun|taishin|fubon|credit-?card|bank|信用卡|聯名卡|銀行|持卡/i;
 const daysSince = (d?: string) => (d ? (Date.now() - Date.parse(d)) / 86400_000 : Infinity);
 
 /** ① 維基數據：一次查一批品牌的官網（P856） */
@@ -166,48 +166,49 @@ ${text.slice(0, 50_000)}`;
   return out;
 }
 
-/** ②③ 讀一個品牌的官網 */
-export async function crawlOfficial(
+type Page = { status: number; text: string; finalUrl: string };
+
+/** 打開官網首頁，回傳首頁和同網域的連結 */
+export async function openSite(site: string): Promise<{ home: Page; links: { href: string; text: string }[] } | { note: string }> {
+  if (!(await allowedByRobots(site))) return { note: "robots.txt 不允許" };
+  const home = await getText(site).catch(() => null);
+  if (!home || home.status !== 200) return { note: `官網讀不到 ${home?.status ?? ""}` };
+  const host = new URL(home.finalUrl).hostname.replace(/^www\./, "");
+  const links = linksOf(home.text, home.finalUrl).filter((l) => new URL(l.href).hostname.replace(/^www\./, "").endsWith(host.split(".").slice(-3).join(".")));
+  return { home, links };
+}
+
+/** 依相關程度排序連結：分數高的優先 */
+export function pickLinks(links: { href: string; text: string }[], scores: [RegExp, number][], n: number) {
+  const seen = new Map<string, number>();
+  for (const l of links) {
+    const hay = `${l.text} ${safeDecode(l.href)}`;
+    const score = Math.max(0, ...scores.filter(([re]) => re.test(hay)).map(([, v]) => v));
+    if (score && !/login|logout|register|signup|登入|登出|cart|javascript:/i.test(hay)) seen.set(l.href, Math.max(score, seen.get(l.href) ?? 0));
+  }
+  return [...seen].sort((a, b) => b[1] - a[1]).slice(0, n).map(([href]) => href);
+}
+
+/** 「壽星／生日」的連結比「會員中心」優先 */
+export const birthdayLinks = (links: { href: string; text: string }[]) => pickLinks(links, [[/壽星|生日|birthday|hbd/i, 3], [/會員權益|會員福利|會員制度|會員專屬/, 2], [BIRTHDAY_LINK, 1]], 3);
+
+/**
+ * ② 讀壽星／會員頁（首頁本身有寫壽星也算）→ 整理成優惠，只收「這個品牌」（或同集團）的。
+ * o 不在 offers 裡時（連鎖品牌清單的新品牌），合併後會新增一筆。
+ */
+export async function readBirthdayPages(
   ai: GeminiSession,
   o: Offer,
   offers: Offer[],
-  state: OfficialState,
-  branches: Record<string, Branch[]>,
+  home: Page,
+  bdLinks: string[],
+  st: OfficialState[string],
   today: string,
-  timeLeft: () => number = () => Infinity,
-): Promise<{ changes: Change[]; branches: number; note: string; aiFailed?: boolean }> {
-  const st: OfficialState[string] = (state[o.slug] = { ...state[o.slug], crawlAt: today, crawlCount: (state[o.slug]?.crawlCount ?? 0) + 1 });
+  timeLeft: () => number,
+): Promise<{ changes: Change[]; unchanged: boolean; aiError: string; sawBirthday: boolean }> {
   const changes: Change[] = [];
-  let branchCount = 0;
   let aiError = "";
-  let unchanged = false;
-  const site = o.website!;
-  if (!(await allowedByRobots(site))) return { changes, branches: 0, note: (st.note = "robots.txt 不允許") };
-  const home = await getText(site).catch(() => null);
-  if (!home || home.status !== 200) return { changes, branches: 0, note: (st.note = `官網讀不到 ${home?.status ?? ""}`) };
-  const host = new URL(home.finalUrl).hostname.replace(/^www\./, "");
-  const links = linksOf(home.text, home.finalUrl).filter((l) => new URL(l.href).hostname.replace(/^www\./, "").endsWith(host.split(".").slice(-3).join(".")));
-  // 依相關程度排序：「壽星／生日」的連結比「會員中心」優先
-  const pick = (scores: [RegExp, number][], n: number) => {
-    const seen = new Map<string, number>();
-    for (const l of links) {
-      const hay = `${l.text} ${safeDecode(l.href)}`;
-      const score = Math.max(0, ...scores.filter(([re]) => re.test(hay)).map(([, v]) => v));
-      if (score && !/login|logout|register|signup|登入|登出|cart|javascript:/i.test(hay)) seen.set(l.href, Math.max(score, seen.get(l.href) ?? 0));
-    }
-    return [...seen].sort((a, b) => b[1] - a[1]).slice(0, n).map(([href]) => href);
-  };
-  const bdLinks = [...new Set([...(st.birthdayUrl ? [st.birthdayUrl] : []), ...pick([[/壽星|生日|birthday|hbd/i, 3], [/會員權益|會員福利|會員制度|會員專屬/, 2], [BIRTHDAY_LINK, 1]], 3)])].slice(0, 3);
-  const storeLinks = st.storesUrl ? st.storesUrl.split(" ") : pick([[/門市|分店|據點|店鋪|店舖|門店|store|shop/i, 2], [STORE_LINK, 1]], 4);
-
-  // 官網寫了素食 → Gemini Decision 2 確認是不是真的有素食餐點可選
-  if ((o.diet ?? "normal") === "normal" && /素食|蔬食|全素|蛋奶素|vegan|vegetarian/i.test(home.text)) {
-    const { text } = htmlToText(home.text);
-    const yes = await ai.yes(text.slice(0, 8000), `依這個官網內容，「${o.brand}」有提供素食餐點（或本身是素食餐廳）嗎？`);
-    if (yes !== null && yes >= 0.8) o.diet = "veg-option";
-  }
-
-  // ② 壽星／會員頁（首頁本身有寫壽星也算）
+  let sawBirthday = false;
   const pages = [...bdLinks, ...(/壽星|生日/.test(home.text) ? [home.finalUrl] : [])].slice(0, 3);
   for (const url of pages) {
     if (timeLeft() < 45_000) break;
@@ -216,12 +217,12 @@ export async function crawlOfficial(
     if (!p || p.status !== 200) continue;
     const { text, title } = htmlToText(p.text);
     if (text.length < 150 || !/壽星|生日/.test(text) || CARD_PAGE.test(`${title} ${p.finalUrl}`)) continue;
+    sawBirthday = true;
     // 頁面內容跟上次一樣 → 優惠沒變，不再花 AI，只更新查證日期
     const h = hashOf(text);
     if (p.finalUrl === st.birthdayUrl && h === st.bdHash && o.verifiedAt) {
       o.verifiedAt = today;
-      unchanged = true;
-      break;
+      return { changes, unchanged: true, aiError, sawBirthday };
     }
     const r = await extractOffers(ai, { title: title || o.brand, text, date: today }, { preferFlash: true });
     if (!r.data) {
@@ -240,6 +241,43 @@ export async function crawlOfficial(
       break;
     }
   }
+  return { changes, unchanged: false, aiError, sawBirthday };
+}
+
+/** ②③ 讀一個品牌的官網 */
+export async function crawlOfficial(
+  ai: GeminiSession,
+  o: Offer,
+  offers: Offer[],
+  state: OfficialState,
+  branches: Record<string, Branch[]>,
+  today: string,
+  timeLeft: () => number = () => Infinity,
+): Promise<{ changes: Change[]; branches: number; note: string; aiFailed?: boolean }> {
+  const st: OfficialState[string] = (state[o.slug] = { ...state[o.slug], crawlAt: today, crawlCount: (state[o.slug]?.crawlCount ?? 0) + 1 });
+  const changes: Change[] = [];
+  let branchCount = 0;
+  let aiError = "";
+  let unchanged = false;
+  const site = o.website!;
+  const h0 = await openSite(site);
+  if ("note" in h0) return { changes, branches: 0, note: (st.note = h0.note) };
+  const { home, links } = h0;
+  const bdLinks = [...new Set([...(st.birthdayUrl ? [st.birthdayUrl] : []), ...birthdayLinks(links)])].slice(0, 3);
+  const storeLinks = st.storesUrl ? st.storesUrl.split(" ") : pickLinks(links, [[/門市|分店|據點|店鋪|店舖|門店|store|shop/i, 2], [STORE_LINK, 1]], 4);
+
+  // 官網寫了素食 → Gemini Decision 2 確認是不是真的有素食餐點可選
+  if ((o.diet ?? "normal") === "normal" && /素食|蔬食|全素|蛋奶素|vegan|vegetarian/i.test(home.text)) {
+    const { text } = htmlToText(home.text);
+    const yes = await ai.yes(text.slice(0, 8000), `依這個官網內容，「${o.brand}」有提供素食餐點（或本身是素食餐廳）嗎？`);
+    if (yes !== null && yes >= 0.8) o.diet = "veg-option";
+  }
+
+  // ② 壽星／會員頁（首頁本身有寫壽星也算）
+  const bd = await readBirthdayPages(ai, o, offers, home, bdLinks, st, today, timeLeft);
+  changes.push(...bd.changes);
+  unchanged = bd.unchanged;
+  if (bd.aiError) aiError = bd.aiError;
 
   // ③ 門市頁（有些品牌依地區分好幾頁，全部合併）
   const found: Branch[] = [];

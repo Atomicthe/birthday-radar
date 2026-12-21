@@ -14,6 +14,7 @@ export type Plan = {
   paceBoost: number; // 次要工作額度倍數（用量落後時 >1 追上）
   backfillPages: number; // 這輪最多翻幾頁標籤頁
   verifyMax: number; // 這輪最多讀幾個官網（驗證）
+  chainMax: number; // 這輪最多讀幾個連鎖品牌官網（新增品牌）
   reasons: string[];
 };
 
@@ -70,16 +71,22 @@ export async function makePlan(): Promise<Plan> {
   // ④ 新增優先：待讀太多就先消化、少翻頁、少驗證
   let backfillPages = 60;
   let verifyMax = 20;
+  let chainMax = 8;
+  if (idle && backlog === 0) {
+    chainMax = 12;
+    reasons.push("沒有新文章 → 多讀幾個連鎖品牌官網（12 個）找新品牌");
+  }
   if (backlog > 100) {
     backfillPages = 10;
     verifyMax = 3;
+    chainMax = 3;
     reasons.push(`待讀堆了 ${backlog} 篇 → 先讀文章，少翻標籤頁、少驗證`);
   } else if (backlog > 20) {
     verifyMax = 8;
     reasons.push("待讀還有一些 → 驗證先做 8 個就好");
   }
 
-  const plan: Plan = { at: new Date().toISOString(), minutes, gapFactor, paceBoost, backfillPages, verifyMax, reasons };
+  const plan: Plan = { at: new Date().toISOString(), minutes, gapFactor, paceBoost, backfillPages, verifyMax, chainMax, reasons };
   await writeJson("governor", plan).catch(() => {});
   return plan;
 }

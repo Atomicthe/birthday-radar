@@ -9,6 +9,7 @@ import type { Branch } from "@/lib/offers";
 import type { OfficialState } from "@/lib/agents/official";
 import type { DiscoveryState } from "@/lib/agents/discovery";
 import type { Plan } from "@/lib/agents/governor";
+import { chainStats, type ChainState } from "@/lib/agents/chains";
 
 export const metadata: Metadata = { title: "後台狀態", robots: { index: false } };
 export const dynamic = "force-dynamic";
@@ -30,9 +31,10 @@ export default async function AdminPage() {
     official: OfficialState | null;
     discovery: DiscoveryState | null;
     governor: Plan | null;
-  } = { offers: null, runs: null, queue: null, seen: null, history: null, usage: null, signals: null, branches: null, official: null, discovery: null, governor: null };
+    chains: ChainState | null;
+  } = { offers: null, runs: null, queue: null, seen: null, history: null, usage: null, signals: null, branches: null, official: null, discovery: null, governor: null, chains: null };
   try {
-    const [offers, runs, queue, seen, history, usage, signals, branches, official, discovery, governor] = await Promise.all([
+    const [offers, runs, queue, seen, history, usage, signals, branches, official, discovery, governor, chains] = await Promise.all([
       readJson<Offer[]>(K.offers),
       readJson<RunLog[]>(K.runs),
       readJson<QueueItem[]>(K.queue),
@@ -44,8 +46,9 @@ export default async function AdminPage() {
       readJson<OfficialState>(K.official),
       readJson<DiscoveryState>(K.discovery),
       readJson<Plan>("governor"),
+      readJson<ChainState>(K.chains),
     ]);
-    data = { offers, runs, queue, seen, history, usage, signals, branches, official, discovery, governor };
+    data = { offers, runs, queue, seen, history, usage, signals, branches, official, discovery, governor, chains };
   } catch (e) {
     error = (e as Error).message;
   }
@@ -136,7 +139,7 @@ export default async function AdminPage() {
         <h2 className="mb-2 font-semibold">調度員（最近一次的決定）</h2>
         {data.governor ? (
           <div className="space-y-1 text-xs">
-            <p>{fmt(data.governor.at)}・最多 {data.governor.minutes} 分鐘・呼叫間隔 ×{data.governor.gapFactor}・次要額度 ×{data.governor.paceBoost}・標籤頁 {data.governor.backfillPages} 頁・驗證 {data.governor.verifyMax} 個</p>
+            <p>{fmt(data.governor.at)}・最多 {data.governor.minutes} 分鐘・呼叫間隔 ×{data.governor.gapFactor}・次要額度 ×{data.governor.paceBoost}・標籤頁 {data.governor.backfillPages} 頁・驗證 {data.governor.verifyMax} 個・連鎖品牌 {data.governor.chainMax ?? "-"} 個</p>
             <ul className="list-disc pl-5">
               {data.governor.reasons.map((r) => (
                 <li key={r}>{r}</li>
@@ -164,6 +167,30 @@ export default async function AdminPage() {
               </tbody>
             </table>
           </div>
+        ) : (
+          <p className="text-mute">還沒有資料（下一輪執行後出現）。</p>
+        )}
+      </section>
+
+      <section className={box}>
+        <h2 className="mb-2 font-semibold">連鎖品牌 agent（沒有媒體寫過的品牌）</h2>
+        {data.chains ? (
+          (() => {
+            const c = chainStats(data.chains);
+            const label = { offer: "✓ 有壽星優惠", none: "沒有壽星優惠", nosite: "找不到官網", error: "讀取失敗" } as const;
+            return (
+              <div className="space-y-1 text-xs">
+                <p>清單更新：{c.listAt ?? "還沒"}・清單 {c.total} 個・餐飲 {c.food} 個・有官網 {c.withSite}・已讀 {c.checked}・找到優惠 {c.offer}・沒有優惠 {c.none}・找不到官網 {c.nosite}</p>
+                <ul className="list-disc pl-5">
+                  {c.recent.map((r) => (
+                    <li key={r.name}>
+                      {r.name}（分店 {r.count}）：{r.result ? label[r.result] : "待讀"}{r.note ? `・${r.note}` : ""}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            );
+          })()
         ) : (
           <p className="text-mute">還沒有資料（下一輪執行後出現）。</p>
         )}

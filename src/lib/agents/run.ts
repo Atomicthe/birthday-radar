@@ -5,6 +5,7 @@ import { readJson, tryLock, unlock, writeJson } from "../store";
 import { sendAlert } from "./alert";
 import { classifyOffers, classifyStyles, extractOffers, extractRooms } from "./extract";
 import { osmBranches } from "./osm";
+import { checkChains, classifyChains, emptyChains, findChainSites, refreshChainList, type ChainState } from "./chains";
 import { GeminiSession } from "./gemini";
 import { guardOffer } from "./guard";
 import { findSame, fixPeriod, mergeOffers, type Change } from "./merge";
@@ -23,7 +24,7 @@ import { allowedByRobots, getText, htmlToText, linksOf, parseFeed } from "./web"
  * - GitHub Actions 每小時跑一次（每次最多 12 分鐘，一天下來把免費額度用完）
  * - Vercel Cron 每天跑一次短的（備援，約 3.5 分鐘）
  * 順序：① 偵察新文章 ② 讀文章（並順著「相關文章」連結找更舊的）③ 重新分類
- *      ④ 找官網（維基數據）⑤ 讀官網壽星頁＋門市頁 ⑥ 分店地址換座標
+ *      ④ 找官網（維基數據）④-2 連鎖品牌清單 → 官網壽星頁（新品牌）⑤ 讀官網壽星頁＋門市頁 ⑥ 分店地址換座標
  * 每 5 分鐘存一次進度，中途當掉也不會白做。
  */
 
@@ -50,11 +51,12 @@ export type RunLog = {
 };
 export type Signal = { site: string; count: number; inSources: boolean };
 
-export const K = { offers: "offers", queue: "queue", seen: "seen", runs: "runs", history: "history", signals: "signals", meta: "meta", official: "official", branches: "branches", discovery: "discovery" } as const;
+export const K = { offers: "offers", queue: "queue", seen: "seen", runs: "runs", history: "history", signals: "signals", meta: "meta", official: "official", branches: "branches", discovery: "discovery", chains: "chains" } as const;
 
 const MAX_AGE_DAYS = 400; // 太舊的文章不讀
 const READ_WORKERS = Number(process.env.READ_WORKERS || 4); // 同時讀幾篇文章
 const VERIFY_WORKERS = Number(process.env.VERIFY_WORKERS || 3); // 同時讀幾個官網
+const CHAIN_MAX = Number(process.env.CHAIN_MAX || 8); // 每輪最多讀幾個連鎖品牌的官網
 const hostOf = (u: string) => {
   try {
     return new URL(u).hostname;
@@ -153,7 +155,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
   }
   try {
     if (!locked) throw new Error("資料庫連不上，今天不執行");
-    const [offersRaw, queueRaw, seenRaw, meta0, official0, branches0, history0, disc0] = await Promise.all([
+    const [offersRaw, queueRaw, seenRaw, meta0, official0, branches0, history0, disc0, chains0] = await Promise.all([
       readJson<Offer[]>(K.offers),
       readJson<QueueItem[]>(K.queue),
       readJson<Record<string, SeenEntry>>(K.seen),
@@ -162,7 +164,9 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
       readJson<Record<string, Branch[]>>(K.branches),
       readJson<Change[]>(K.history),
       readJson<DiscoveryState>(K.discovery),
+      readJson<ChainState>(K.chains),
     ]);
+    const chains = { ...emptyChains(), ...(chains0 ?? {}) };
     const disc = { ...emptyDiscovery(), ...(disc0 ?? {}) };
     const offers = offersRaw?.length ? offersRaw : structuredClone(SEED_OFFERS);
     if (!offersRaw?.length) log.notes.push("資料庫是空的，先寫入種子資料");
@@ -192,6 +196,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         writeJson(K.offers, offers),
         writeJson(K.history, history),
         writeJson(K.discovery, disc),
+        writeJson(K.chains, chains),
         ai.save(),
       ]);
       lastSave = Date.now();
@@ -506,6 +511,34 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
       }
       // 掃過的文章紀錄只留最近 5000 篇
       m.siteScan = Object.fromEntries(Object.entries(m.siteScan).slice(-5000));
+    }
+
+    // ④-2 連鎖品牌清單 → 官網壽星頁：補沒有媒體寫過的品牌（清單每週更新；每輪最多讀 CHAIN_MAX 個官網）
+    if (timeLeft() > 150_000) {
+      try {
+        const note = await refreshChainList(chains, offers, today);
+        if (note) log.notes.push(note);
+        while (timeLeft() > 120_000 && aiPaced() && !aiBroken()) {
+          const r = await classifyChains(ai, chains);
+          if (r.failed) aiFails++;
+          if (!r.done || r.failed) break;
+        }
+        if (timeLeft() > 150_000) {
+          const n = await findChainSites(ai, chains, today, timeLeft, aiPaced() && !aiBroken());
+          if (n) log.notes.push(`連鎖品牌：找到 ${n} 個官網`);
+        }
+        const r = await checkChains(ai, offers, chains, official, today, timeLeft, plan.chainMax ?? CHAIN_MAX, () => aiPaced() && !aiBroken());
+        aiFails += r.aiFailed;
+        if (r.changes.length) {
+          changes.push(...r.changes);
+          dirty = true;
+          for (const c of r.changes) touched.add(c.slug);
+        }
+        if (r.checked) log.notes.push(`連鎖品牌：讀了 ${r.checked} 個官網${r.added.length ? `，新增 ${r.added.join("、")}` : "，這輪沒有新的壽星優惠"}`);
+      } catch (e) {
+        log.errors.push(`連鎖品牌：${(e as Error).message.slice(0, 80)}`);
+      }
+      await maybeSave();
     }
 
     // ⑤ 讀官網：壽星頁＋門市頁（依 crawlPlan：待查證 → 快到期 → 已過期追蹤 → 每月例行確認）
