@@ -53,7 +53,9 @@ const needsMember = (d: Deal) => d.channel === "app" || MEMBER.test(d.conditions
 /** 壽星優惠要「提前」做的事（訂位幾天前不算） */
 const earlySteps = (o: Offer) => (o.advance ?? []).filter((a) => a.kind !== "daysBefore");
 const ADV = (a: NonNullable<Offer["advance"]>[number]) => (a.kind === "beforeMonth" ? "生日月開始前" : a.kind === "prevMonthDay" ? `生日前一個月 ${a.day} 日前` : `${a.days} 天前`);
-const PRICE_CAPS = [0, 40, 50, 60, 80];
+// 預算拉桿：$25～$100，拉到最右邊＝不限
+const PRICE_MIN = 25;
+const PRICE_MAX = 100;
 const WEEK = "日一二三四五六";
 const PAGE = 40;
 
@@ -370,12 +372,30 @@ export default function DrinkFinder({ data, offers }: { data: DrinkData; offers:
       <section className="space-y-1.5">
         <p className="text-xs font-semibold text-mute">想喝哪一杯・預算（官網菜單大杯價）</p>
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜尋品項或品牌，例如 鮮奶茶、冬瓜、可不可" className="w-full rounded-2xl border border-oat-300 bg-card px-4 py-2.5 text-sm" />
-        <div className="flex flex-wrap gap-2">
-          {PRICE_CAPS.map((c) => (
-            <button key={c} type="button" className={chip(cap === c)} onClick={() => setCap(c)}>
-              {c ? `$${c} 以下` : "價錢不限"}
-            </button>
-          ))}
+        <div className="rounded-2xl border border-oat-300 bg-card px-4 py-3">
+          <div className="mb-1 flex items-baseline justify-between text-sm">
+            <span className="text-mute">大杯預算</span>
+            <b className={cap ? "text-accent" : "text-mute"}>{cap ? `$${cap} 以下` : "不限"}</b>
+          </div>
+          <input
+            type="range"
+            min={PRICE_MIN}
+            max={PRICE_MAX}
+            step={5}
+            value={cap || PRICE_MAX}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              setCap(v >= PRICE_MAX ? 0 : v);
+            }}
+            aria-label="大杯預算上限"
+            className="h-2 w-full cursor-pointer accent-[var(--c-accent)]"
+          />
+          <div className="flex justify-between text-[11px] text-mute">
+            <span>${PRICE_MIN}</span>
+            <span>$50</span>
+            <span>$75</span>
+            <span>不限</span>
+          </div>
         </div>
         {(cap > 0 || query) && <p className="text-[11px] text-mute">價錢和品項只比對官網有公布價目的品牌{menus ? "" : "（菜單載入中…）"}。</p>}
       </section>
