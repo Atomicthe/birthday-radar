@@ -1,3 +1,4 @@
+import { applyStyles, DEAL_KEYWORDS, drinkBranches, emptyDrinks, expireDeals, extractDeals, judgeDrinkChains, mergeDeals, refreshDrinkBrands, stylesTodo, type DrinkState } from "./drinks";
 import "server-only";
 import { CATEGORIES, isFood, STYLES, styleVersion, type Branch, type Offer, type Source } from "../offers";
 import { SEED_OFFERS } from "../seed";
@@ -28,7 +29,7 @@ import { allowedByRobots, getText, htmlToText, linksOf, parseFeed } from "./web"
  * 每 5 分鐘存一次進度，中途當掉也不會白做。
  */
 
-export type QueueItem = { url: string; title: string; source: string; sid?: string; date?: string; addedAt: string; via?: string; /** room＝包廂、聚餐文章（只補包廂資訊） */ kind?: "room" };
+export type QueueItem = { url: string; title: string; source: string; sid?: string; date?: string; addedAt: string; via?: string; /** room＝包廂、聚餐文章（只補包廂資訊）；deal＝手搖飲優惠文章（不限壽星） */ kind?: "room" | "deal" };
 export type SeenEntry = { at: string; result: string; offers?: number };
 export type RunLog = {
   at: string;
@@ -51,9 +52,10 @@ export type RunLog = {
 };
 export type Signal = { site: string; count: number; inSources: boolean };
 
-export const K = { offers: "offers", queue: "queue", seen: "seen", runs: "runs", history: "history", signals: "signals", meta: "meta", official: "official", branches: "branches", discovery: "discovery", chains: "chains" } as const;
+export const K = { offers: "offers", queue: "queue", seen: "seen", runs: "runs", history: "history", signals: "signals", meta: "meta", official: "official", branches: "branches", discovery: "discovery", chains: "chains", drinks: "drinks", drinkBranches: "drink-branches" } as const;
 
 const MAX_AGE_DAYS = 400; // 太舊的文章不讀
+const DEAL_MAX_AGE_DAYS = 30; // 手搖優惠很快就結束，只讀 30 天內的
 const READ_WORKERS = Number(process.env.READ_WORKERS || 4); // 同時讀幾篇文章
 const VERIFY_WORKERS = Number(process.env.VERIFY_WORKERS || 3); // 同時讀幾個官網
 const CHAIN_MAX = Number(process.env.CHAIN_MAX || 4); // 每輪最多讀幾個連鎖品牌的官網
@@ -95,12 +97,15 @@ async function discover(seen: Record<string, SeenEntry>, queue: QueueItem[], log
       }
       f.items = parsed.items.length;
       for (const it of parsed.items) {
-        if (!it.title || !TITLE_KEYWORDS.test(it.title) || FOREIGN.test(it.url)) continue;
+        if (!it.title || FOREIGN.test(it.url)) continue;
+        // 壽星文章；不是的話，看是不是手搖飲優惠文章（手搖分頁用，只收 30 天內的）
+        const deal = !TITLE_KEYWORDS.test(it.title) && DEAL_KEYWORDS.test(it.title);
+        if (!deal && !TITLE_KEYWORDS.test(it.title)) continue;
         f.hits++;
         if (seen[it.url] || inQueue.has(it.url)) continue;
         const d = dayOf(it.date);
-        if (d && ageDays(d) > MAX_AGE_DAYS) continue;
-        queue.push({ url: it.url, title: it.title, source: src.name, sid: src.id, date: d, addedAt: today });
+        if (d && ageDays(d) > (deal ? DEAL_MAX_AGE_DAYS : MAX_AGE_DAYS)) continue;
+        queue.push({ url: it.url, title: it.title, source: src.name, sid: src.id, date: d, addedAt: today, ...(deal && { kind: "deal" as const }) });
         inQueue.add(it.url);
         log.discovered++;
       }
@@ -158,7 +163,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
   }
   try {
     if (!locked) throw new Error("資料庫連不上，今天不執行");
-    const [offersRaw, queueRaw, seenRaw, meta0, official0, branches0, history0, disc0, chains0] = await Promise.all([
+    const [offersRaw, queueRaw, seenRaw, meta0, official0, branches0, history0, disc0, chains0, drinks0, drinkBr0] = await Promise.all([
       readJson<Offer[]>(K.offers),
       readJson<QueueItem[]>(K.queue),
       readJson<Record<string, SeenEntry>>(K.seen),
@@ -168,7 +173,11 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
       readJson<Change[]>(K.history),
       readJson<DiscoveryState>(K.discovery),
       readJson<ChainState>(K.chains),
+      readJson<DrinkState>(K.drinks),
+      readJson<Record<string, Branch[]>>(K.drinkBranches),
     ]);
+    const drinks = { ...emptyDrinks(), ...(drinks0 ?? {}) };
+    const drinkBr = drinkBr0 ?? {};
     const chains = { ...emptyChains(), ...(chains0 ?? {}) };
     const disc = { ...emptyDiscovery(), ...(disc0 ?? {}) };
     const offers = offersRaw?.length ? offersRaw : structuredClone(SEED_OFFERS);
@@ -183,7 +192,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     const changes: Change[] = [];
     // 產出追蹤：次要步驟連續 6 次執行都沒有新東西，就改成每 4 輪才跑 1 次；一有產出就恢復每輪跑（時間留給有產出的步驟）
     const yields = ((meta as { stepYield?: Record<string, { zeros: number; skipped: number }> }).stepYield ??= {});
-    const STEP_NAME: Record<string, string> = { backfill: "回補舊文章", aiSites: "AI 推測官網", chains: "連鎖品牌", room: "包廂", osm: "OpenStreetMap 補分店" };
+    const STEP_NAME: Record<string, string> = { backfill: "回補舊文章", aiSites: "AI 推測官網", chains: "連鎖品牌", room: "包廂", osm: "OpenStreetMap 補分店", drinkOsm: "手搖品牌分店" };
     const shouldRun = (id: string) => {
       const y = (yields[id] ??= { zeros: 0, skipped: 0 });
       if (y.zeros < 6 || y.skipped >= 3) {
@@ -217,6 +226,8 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
           [K.history, history0],
           [K.discovery, disc0],
           [K.chains, chains0],
+          [K.drinks, drinks0],
+          [K.drinkBranches, drinkBr0],
         ] as [string, unknown][]
       )
         .filter(([, v]) => v != null)
@@ -243,6 +254,8 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         writeIfChanged(K.history, history),
         writeIfChanged(K.discovery, disc),
         writeIfChanged(K.chains, chains),
+        writeIfChanged(K.drinks, drinks),
+        writeIfChanged(K.drinkBranches, drinkBr),
         ai.save(),
       ]);
       lastSave = Date.now();
@@ -309,7 +322,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         disc,
         (u) => Boolean(seen[u]) || known.has(u),
         (it) => {
-          queue.push({ ...it, addedAt: today, via: it.kind === "room" ? "包廂標籤頁" : "標籤頁" });
+          queue.push({ ...it, addedAt: today, via: it.kind === "room" ? "包廂標籤頁" : it.kind === "deal" ? "手搖優惠標籤頁" : "標籤頁" });
           known.add(it.url);
         },
         today,
@@ -335,6 +348,26 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         const day = item.date ?? dayOf(date) ?? today;
         if (ageDays(day) > MAX_AGE_DAYS) throw new Error("文章太舊");
         if (text.length < 300) throw new Error("內文太短（可能需要 JavaScript 才看得到）");
+
+        // 手搖飲優惠文章（不限壽星）：整理成手搖分頁的「所有優惠」
+        if (item.kind === "deal") {
+          if (ageDays(day) > DEAL_MAX_AGE_DAYS) throw new Error("優惠文章太舊");
+          const r = await extractDeals(ai, { title: title || item.title, text, date: day });
+          if (!r.data) {
+            aiFails++;
+            retryLater.push(item);
+            return;
+          }
+          aiFails = 0;
+          const n = mergeDeals(drinks, r.data.items, { title: title || item.title, url: page.finalUrl, date: day, site: hostOf(page.finalUrl) }, text, today);
+          seen[item.url] = { at: today, result: `手搖優惠文章：${n} 則`, offers: 0 };
+          if (n) {
+            dirty = true;
+            log.notes.push(`${item.source}：手搖優惠 ${n} 則`);
+          }
+          log.read++;
+          return;
+        }
 
         // 包廂、聚餐文章：只替已收錄的品牌補包廂資訊（品牌名稱和「包廂」要在原文裡靠得很近）
         if (item.kind === "room") {
@@ -719,6 +752,40 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
       }
       if (osmTried) report("osm", osmFound);
     }
+
+    // ⑦ 手搖分頁（不限壽星）：品牌清單、哪些連鎖是飲料、口味、分店；過期優惠移除
+    try {
+      const gone = expireDeals(drinks, today);
+      if (gone) dirty = true;
+      while (timeLeft() > 90_000 && aiPaced() && !aiBroken()) {
+        const r = await judgeDrinkChains(ai, drinks, chains);
+        if (r.failed) aiFails++;
+        if (r.done || r.failed) break;
+      }
+      refreshDrinkBrands(drinks, chains, offers, today);
+      while (timeLeft() > 90_000 && aiPaced() && !aiBroken()) {
+        const todo = stylesTodo(drinks);
+        if (!todo.length) break;
+        const r = await classifyStyles(ai, todo);
+        if (!r.data) {
+          aiFails++;
+          break;
+        }
+        applyStyles(drinks, r.data.items, todo.map((t) => t.slug));
+        dirty = true;
+      }
+      if (timeLeft() > 150_000 && shouldRun("drinkOsm")) {
+        const n = await drinkBranches(drinks, drinkBr, today, timeLeft, 3);
+        report("drinkOsm", n);
+        if (n) {
+          dirty = true;
+          log.notes.push(`手搖品牌：從 OpenStreetMap 補了 ${n} 間分店`);
+        }
+      }
+    } catch (e) {
+      log.errors.push(`手搖：${(e as Error).message.slice(0, 80)}`);
+    }
+    await maybeSave();
 
     log.queueLeft = queue.length;
     log.aiCalls = ai.calls;

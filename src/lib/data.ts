@@ -81,3 +81,36 @@ async function loadLastRun(): Promise<string | null> {
   }
 }
 export const getLastRun = unstable_cache(loadLastRun, ["last-run-v1"], { revalidate: 86400, tags: [OFFERS_TAG] });
+
+/** 手搖分頁（不限壽星）：品牌＋目前的優惠 */
+export type DrinkData = { brands: { key: string; name: string; slug?: string; styles?: string[]; count?: number }[]; deals: import("./agents/drinks").DrinkDeal[] };
+async function loadDrinks(): Promise<DrinkData> {
+  try {
+    const s = await readJson<import("./agents/drinks").DrinkState>("drinks");
+    if (!s) return { brands: [], deals: [] };
+    const brands = Object.entries(s.brands).map(([key, b]) => ({ key, name: b.name, ...(b.slug && { slug: b.slug }), ...(b.styles?.length && { styles: b.styles }), ...(b.count && { count: b.count }) }));
+    return { brands, deals: s.deals ?? [] };
+  } catch (e) {
+    if (e instanceof StorageError && process.env.NEXT_PHASE === "phase-production-build") return { brands: [], deals: [] };
+    throw e;
+  }
+}
+export const getDrinks = unstable_cache(loadDrinks, ["drinks-v1"], { revalidate: 86400, tags: [OFFERS_TAG] });
+
+/** 手搖品牌的分店：沒有壽星優惠的（OpenStreetMap）＋有壽星優惠的（沿用分店資料） */
+async function loadDrinkRows(): Promise<[string, string, string, string, number, number][]> {
+  try {
+    const [s, extra, main] = await Promise.all([readJson<import("./agents/drinks").DrinkState>("drinks"), readJson<Record<string, Branch[]>>("drink-branches"), loadBranches()]);
+    const rows: [string, string, string, string, number, number][] = [];
+    const push = (key: string, list: Branch[] = []) => {
+      for (const b of list) if (b.lat != null && b.lon != null) rows.push([key, b.name, b.city, b.district, b.lat, b.lon]);
+    };
+    for (const [key, list] of Object.entries(extra ?? {})) push(key, list);
+    for (const [key, b] of Object.entries(s?.brands ?? {})) if (b.slug) push(key, main[b.slug]);
+    return rows;
+  } catch (e) {
+    if (e instanceof StorageError && process.env.NEXT_PHASE === "phase-production-build") return [];
+    throw e;
+  }
+}
+export const getDrinkRows = unstable_cache(loadDrinkRows, ["drink-rows-v1"], { revalidate: 86400, tags: [OFFERS_TAG] });

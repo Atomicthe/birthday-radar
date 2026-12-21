@@ -29,6 +29,7 @@ const NAV = [
   { href: "/offers", label: "找優惠" },
   { href: "/near", label: "附近" },
   { href: "/area", label: "依地區" },
+  { href: "/drinks", label: "手搖" },
   { href: "/party", label: "聚餐" },
   { href: "/me", label: "我的生日" },
 ];

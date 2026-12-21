@@ -1,0 +1,234 @@
+import "server-only";
+import { createHash } from "node:crypto";
+import type { Branch, Offer } from "../offers";
+import { STYLES } from "../offers";
+import type { ChainState } from "./chains";
+import type { GeminiSession } from "./gemini";
+import { normalize } from "./guard";
+import { osmBranches } from "./osm";
+
+/**
+ * 手搖 agent：手搖分頁的「所有優惠」和「附近手搖」（不限壽星）。
+ * ① 品牌清單：連鎖品牌清單（OpenStreetMap／維基數據）裡的飲料品牌＋已收錄的手搖壽星優惠＋優惠文章提到的品牌
+ * ② 優惠：讀「手搖飲優惠」文章（買一送一、第二杯半價……），每則記下期間；過期自動移除
+ * ③ 分店：沒有壽星優惠的品牌，用 OpenStreetMap 補分店（每 30 天一次）
+ * ④ 口味：依品牌主要賣的飲品標 0～5 種口味
+ * 資料：kv "drinks"（品牌＋優惠）、kv "drink-branches"（沒有壽星優惠的品牌分店）
+ */
+
+export type DealKind = "bogo" | "second" | "off" | "free" | "points" | "other";
+export type Channel = "store" | "delivery" | "app" | "any";
+export type DrinkDeal = {
+  id: string;
+  brand: string;
+  key: string; // 品牌（對應 brands 的 key）
+  text: string; // 優惠內容（一句話）
+  kind: DealKind;
+  from?: string; // YYYY-MM-DD
+  until?: string; // YYYY-MM-DD；沒寫就用文章日期 + 10 天
+  days?: number[]; // 只限星期幾（0＝日）
+  channel: Channel;
+  conditions?: string;
+  src: { title: string; url: string; date: string; site: string };
+  at: string; // 收錄日期
+};
+export type DrinkBrand = {
+  name: string;
+  aliases?: string[];
+  count?: number; // OpenStreetMap 分店數
+  slug?: string; // 有壽星優惠的話，對應的品牌頁
+  styles?: string[];
+  styleV?: number;
+  osmAt?: string;
+};
+export type DrinkState = {
+  brands: Record<string, DrinkBrand>;
+  deals: DrinkDeal[];
+  listAt?: string;
+  judged?: Record<string, boolean>; // 連鎖品牌名 → 是不是手搖飲品牌（AI 判斷過）
+};
+export const emptyDrinks = (): DrinkState => ({ brands: {}, deals: [], judged: {} });
+
+/** 手搖優惠文章：標題有飲料字樣＋優惠字樣 */
+export const DEAL_KEYWORDS = /(手搖|飲料|飲品|茶飲|珍奶|奶茶|咖啡|50嵐|可不可|迷客夏|清心|CoCo|五桐號|得正|麻古|大苑子|茶湯會|鶴茶樓|萬波|龜記|再睡5分鐘|UG|COMEBUY|一沐日|珍煮丹|老賴|八曜|丸作|先喝道|日出茶太|星巴克|路易莎|cama).{0,30}(買一送一|買1送1|第二杯|第2杯|半價|優惠|折|特價|免費|送)|(買一送一|第二杯半價|第2杯半價).{0,20}(手搖|飲料|飲品|茶|咖啡)/i;
+
+export const keyOf = (s: string) => normalize(s).toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+const daysSince = (d?: string) => (d ? (Date.now() - Date.parse(d)) / 86400_000 : Infinity);
+const addDays = (day: string, n: number) => new Date(Date.parse(day) + n * 86400_000).toISOString().slice(0, 10);
+
+/** ① 品牌清單：連鎖清單裡判斷過是飲料的＋手搖壽星優惠品牌（每天整理一次，不花 AI） */
+export function refreshDrinkBrands(state: DrinkState, chains: ChainState, offers: Offer[], today: string) {
+  if (state.listAt === today) return;
+  state.listAt = today;
+  state.judged ??= {};
+  for (const c of Object.values(chains.items)) {
+    if (!state.judged[c.name]) continue;
+    const k = keyOf(c.name);
+    const b = (state.brands[k] ??= { name: c.name });
+    b.count = Math.max(b.count ?? 0, c.count);
+    if (c.aliases?.length) b.aliases = [...new Set([...(b.aliases ?? []), ...c.aliases])];
+  }
+  for (const o of offers) {
+    if (o.category !== "drinks") continue;
+    const hit = findBrand(state, o.brand, o.aliases) ?? keyOf(o.brand);
+    const b = (state.brands[hit] ??= { name: o.brand });
+    b.slug = o.slug;
+    if (o.styles?.length && !b.styles?.length) b.styles = o.styles;
+  }
+}
+
+/** 名稱或別名相同；或一個是另一個的開頭（例：CoCo ↔ CoCo都可） */
+export function findBrand(state: DrinkState, name: string, aliases: string[] = []): string | undefined {
+  const keys = [name, ...aliases].map(keyOf).filter((k) => k.length >= 2);
+  for (const [k, b] of Object.entries(state.brands)) {
+    const theirs = [k, ...(b.aliases ?? []).map(keyOf)];
+    if (keys.some((x) => theirs.includes(x))) return k;
+  }
+  for (const [k] of Object.entries(state.brands)) if (keys.some((x) => (x.length >= 3 && k.startsWith(x)) || (k.length >= 3 && x.startsWith(k)))) return k;
+  return undefined;
+}
+
+/** 連鎖品牌裡哪些是手搖飲（Flash Lite 一次 150 個名字；只判斷一次） */
+export async function judgeDrinkChains(ai: GeminiSession, state: DrinkState, chains: ChainState): Promise<{ done: boolean; failed: boolean }> {
+  state.judged ??= {};
+  const todo = Object.values(chains.items)
+    .filter((c) => c.food && state.judged![c.name] === undefined)
+    .slice(0, 150);
+  if (!todo.length) return { done: true, failed: false };
+  const schema = { type: "OBJECT", properties: { drinks: { type: "ARRAY", items: { type: "STRING" } } }, required: ["drinks"] };
+  const r = await ai.json<{ drinks: string[] }>(
+    `下面是台灣的連鎖餐飲品牌名稱。列出其中「手搖飲、茶飲、果汁、外帶咖啡」品牌（主要賣外帶飲料的店，例如 50嵐、可不可熟成紅茶、路易莎）。餐廳、麵包店、甜點店不算。原樣抄名稱，不確定就不要列。\n${todo.map((c) => c.name).join("\n")}`,
+    schema,
+  );
+  if (!r.data) return { done: false, failed: true };
+  const yes = new Set(r.data.drinks.map(keyOf));
+  for (const c of todo) state.judged[c.name] = yes.has(keyOf(c.name));
+  return { done: todo.length < 150, failed: false };
+}
+
+export type DealItem = { brand: string; text: string; kind: DealKind; from: string; until: string; days: number[]; channel: Channel; conditions: string };
+
+/** ② 從文章整理手搖優惠 */
+export async function extractDeals(ai: GeminiSession, a: { title: string; text: string; date: string }) {
+  const S = (d: string) => ({ type: "STRING", description: d });
+  const schema = {
+    type: "OBJECT",
+    properties: {
+      items: {
+        type: "ARRAY",
+        items: {
+          type: "OBJECT",
+          properties: {
+            brand: S("飲料品牌名稱（連鎖品牌名，不要寫分店）"),
+            text: S("優惠內容一句話，例如「大杯珍珠奶茶買一送一」"),
+            kind: { type: "STRING", enum: ["bogo", "second", "off", "free", "points", "other"] },
+            from: S("開始日 YYYY-MM-DD，原文沒寫就空字串"),
+            until: S("結束日 YYYY-MM-DD，原文沒寫就空字串"),
+            days: { type: "ARRAY", items: { type: "INTEGER" }, description: "只限星期幾（0＝星期日…6＝星期六），沒限制就空陣列" },
+            channel: { type: "STRING", enum: ["store", "delivery", "app", "any"] },
+            conditions: S("條件，例如「限門市」「需出示會員」，沒有就空字串"),
+          },
+          required: ["brand", "text", "kind", "from", "until", "days", "channel", "conditions"],
+        },
+      },
+    },
+    required: ["items"],
+  };
+  const prompt = `下面是一篇台灣的飲料優惠文章（文章日期 ${a.date}）。列出文中每個「手搖飲、茶飲、咖啡」品牌的優惠活動（不限壽星）：
+- kind：買一送一＝bogo；第二杯半價／折扣＝second；打折、特價、折價券＝off；免費招待＝free；集點、加購＝points；其他＝other
+- channel：只限門市＝store；只限外送平台（Uber Eats、foodpanda）＝delivery；只限品牌 App／會員＝app；沒限制或沒寫＝any
+- 日期要換成 YYYY-MM-DD（年份依文章日期推算）；原文沒寫就空字串，不要猜。
+- 只抄原文有寫的優惠；已經結束的活動、只是介紹新品沒有優惠的，不要列。
+標題：${a.title}
+${a.text.slice(0, 12000)}`;
+  return ai.json<{ items: DealItem[] }>(prompt, schema);
+}
+
+const isDay = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
+
+/** 合併優惠：品牌名稱要真的出現在原文；同品牌、同內容的只留最新一則 */
+export function mergeDeals(
+  state: DrinkState,
+  items: DealItem[],
+  src: DrinkDeal["src"],
+  text: string,
+  today: string,
+): number {
+  let n = 0;
+  const flat = text.replace(/\s+/g, "");
+  for (const e of items) {
+    const brand = normalize(e.brand).slice(0, 30);
+    if (brand.length < 2 || !flat.toLowerCase().includes(brand.replace(/\s+/g, "").toLowerCase().slice(0, 4))) continue;
+    const until = isDay(e.until) ? e.until : addDays(src.date, 10);
+    if (until < today) continue;
+    const key = findBrand(state, brand) ?? keyOf(brand);
+    state.brands[key] ??= { name: brand };
+    const deal: DrinkDeal = {
+      id: createHash("sha1").update(`${key}|${e.text}|${until}`).digest("hex").slice(0, 12),
+      brand: state.brands[key].name,
+      key,
+      text: e.text.slice(0, 80),
+      kind: e.kind,
+      ...(isDay(e.from) && { from: e.from }),
+      until,
+      ...(e.days?.length && e.days.length < 7 && { days: [...new Set(e.days.filter((d) => d >= 0 && d <= 6))] }),
+      channel: e.channel,
+      ...(e.conditions && { conditions: e.conditions.slice(0, 60) }),
+      src,
+      at: today,
+    };
+    const same = state.deals.findIndex((d) => d.id === deal.id || (d.key === key && d.kind === deal.kind && d.until === deal.until));
+    if (same >= 0) state.deals[same] = { ...deal, at: state.deals[same].at };
+    else state.deals.push(deal);
+    n++;
+  }
+  return n;
+}
+
+/** 過期的優惠移除；最多留 400 則 */
+export function expireDeals(state: DrinkState, today: string): number {
+  const before = state.deals.length;
+  state.deals = state.deals
+    .filter((d) => (d.until ?? addDays(d.src.date, 10)) >= today)
+    .sort((a, b) => b.at.localeCompare(a.at))
+    .slice(0, 400);
+  return before - state.deals.length;
+}
+
+/** ③ 沒有壽星優惠的品牌：用 OpenStreetMap 補分店（分店多的先；每個品牌 30 天一次） */
+export async function drinkBranches(state: DrinkState, branches: Record<string, Branch[]>, today: string, timeLeft: () => number, max: number): Promise<number> {
+  const due = Object.entries(state.brands)
+    .filter(([, b]) => !b.slug && daysSince(b.osmAt) >= 30)
+    .sort((a, b) => (b[1].count ?? 0) - (a[1].count ?? 0) || Number(state.deals.some((d) => d.key === b[0])) - Number(state.deals.some((d) => d.key === a[0])))
+    .slice(0, max);
+  let n = 0;
+  for (const [k, b] of due) {
+    if (timeLeft() < 120_000) break;
+    b.osmAt = today;
+    const stub = { slug: k, brand: b.name, aliases: b.aliases } as Offer;
+    const found = await osmBranches(stub, branches[k] ?? [], today, timeLeft).catch(() => []);
+    if (found.length) {
+      branches[k] = [...(branches[k] ?? []), ...found];
+      n += found.length;
+    }
+  }
+  return n;
+}
+
+/** ④ 口味：沒有壽星優惠的手搖品牌也要有（有壽星優惠的沿用壽星資料的口味） */
+export function stylesTodo(state: DrinkState) {
+  return Object.entries(state.brands)
+    .filter(([, b]) => !b.slug && (b.styleV ?? 0) < 2)
+    .slice(0, 25)
+    .map(([k, b]) => ({ slug: k, brand: b.name, category: "drinks" as const, text: b.name }));
+}
+export function applyStyles(state: DrinkState, items: { slug: string; styles: string[] }[], asked: string[]) {
+  const allowed = STYLES.drinks ?? [];
+  for (const it of items) {
+    const b = state.brands[it.slug];
+    if (!b) continue;
+    const s = [...new Set(it.styles.filter((x) => allowed.includes(x)))].slice(0, 5);
+    if (s.length) b.styles = s;
+  }
+  for (const k of asked) if (state.brands[k]) state.brands[k].styleV = 2;
+}
