@@ -147,7 +147,7 @@ function PriceTable({ p, meta }: { p?: { rows: MenuRow[]; region: Region }; meta
   return (
     <div className="space-y-1">
       <p className="text-xs font-semibold text-mute">💲 價目（{p.rows.length} 項）</p>
-      <ul className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-0.5 rounded-2xl bg-oat-200/50 p-2.5 text-[12px]">
+      <ul className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-0.5 rounded-2xl bg-oat-200/50 p-2.5 text-[12px]">
         {p.rows.map((r) => (
           <li key={r[2]} className="contents">
             <span className="truncate">
@@ -177,7 +177,7 @@ function PriceTable({ p, meta }: { p?: { rows: MenuRow[]; region: Region }; meta
 function DealLine({ d, day, dow }: { d: Deal; day: string; dow: number }) {
   const ok = (!d.from || d.from <= day) && (!d.until || d.until >= day) && (!d.days?.length || d.days.includes(dow));
   return (
-    <li className={`rounded-2xl px-3 py-2 ${ok ? "bg-accent-50" : "bg-oat-200/60 opacity-80"}`}>
+    <li className={`min-w-0 break-words rounded-2xl px-3 py-2 [overflow-wrap:anywhere] ${ok ? "bg-accent-50" : "bg-oat-200/60 opacity-80"}`}>
       <p className="text-sm">
         {KIND[d.kind].emoji} <b>{d.text}</b>
       </p>
@@ -335,7 +335,7 @@ export default function DrinkFinder({ data, offers }: { data: DrinkData; offers:
   };
 
   return (
-    <div className="space-y-4">
+    <div className="min-w-0 space-y-4 overflow-x-clip">
       <WhereBar hint="設定地點，只看附近喝得到的" />
 
       <Row label="優惠">
@@ -399,7 +399,7 @@ export default function DrinkFinder({ data, offers }: { data: DrinkData; offers:
 
       <section className="space-y-1.5">
         <p className="text-xs font-semibold text-mute">想喝哪一杯・預算（官網菜單大杯價）</p>
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜尋品項或品牌，例如 鮮奶茶、冬瓜、可不可" className="w-full rounded-2xl border border-oat-300 bg-card px-4 py-2.5 text-sm" />
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜尋品項或品牌，例如 鮮奶茶、冬瓜、可不可" className="w-full min-w-0 rounded-2xl border border-oat-300 bg-card px-4 py-2.5 text-base sm:text-sm" />
         <div className="rounded-2xl border border-oat-300 bg-card px-4 py-3">
           <div className="mb-1 flex items-baseline justify-between text-sm">
             <span className="text-mute">大杯預算</span>
@@ -444,12 +444,12 @@ export default function DrinkFinder({ data, offers }: { data: DrinkData; offers:
           <span className="text-accent">{list.length}</span> 個手搖品牌{hasWhere && !rows ? "（載入分店中…）" : ""}
         </h2>
         {!data.brands.length && <p className="rounded-2xl bg-oat-200/60 p-4 text-sm text-mute">手搖品牌與優惠整理中：agent 每小時更新，第一批大約一天內出現。</p>}
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 [&>*]:min-w-0">
           {list.slice(0, shown).map(({ b, deals, offer, n }) => {
             const perk = offer?.perks[0];
             return (
-              <details key={b.key} className="expand reveal group rounded-3xl border border-oat-300/70 bg-card transition open:border-accent/40 open:shadow-md hover:border-accent/40">
-                <summary className="space-y-2 p-4">
+              <details key={b.key} className="expand reveal group w-full min-w-0 overflow-hidden rounded-3xl border border-oat-300/70 bg-card transition open:border-accent/40 open:shadow-md hover:border-accent/40">
+                <summary className="min-w-0 space-y-2 p-4">
                   <div className="flex items-start gap-3">
                     <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-accent-50 text-2xl">{FLAVOR_EMOJI[b.styles?.[0] ?? ""] ?? "🧋"}</span>
                     <div className="min-w-0 flex-1">
@@ -465,19 +465,19 @@ export default function DrinkFinder({ data, offers }: { data: DrinkData; offers:
                     <span className="chev mt-1 text-mute transition">▾</span>
                   </div>
                   {deals[0] && deal !== "birthday" && (
-                    <p className="truncate rounded-2xl bg-accent-50 px-3 py-1.5 text-sm">
+                    <p className="max-w-full truncate rounded-2xl bg-accent-50 px-3 py-1.5 text-sm">
                       {KIND[deals[0].kind].emoji} {deals[0].text}
                       {deals.length > 1 && <span className="text-xs text-mute">（共 {deals.length} 則）</span>}
                     </p>
                   )}
                   {offer && perk && deal !== "deals" && (
-                    <p className="truncate rounded-2xl bg-leaf/10 px-3 py-1.5 text-sm">
+                    <p className="max-w-full truncate rounded-2xl bg-leaf/10 px-3 py-1.5 text-sm">
                       🎂 {periodLabel(perk)}・{perk.text}
                       {earlySteps(offer).length ? <span className="text-xs text-warn">・⏰ 要先準備</span> : null}
                     </p>
                   )}
                   {priceHighlights(priced.get(b.key), query, cap).length > 0 && (
-                    <p className="truncate text-[12px]">
+                    <p className="max-w-full truncate text-[12px]">
                       💲{" "}
                       {priceHighlights(priced.get(b.key), query, cap).map((r) => (
                         <span key={r[2]} className="mr-2">
@@ -488,7 +488,7 @@ export default function DrinkFinder({ data, offers }: { data: DrinkData; offers:
                   )}
                 </summary>
 
-                <div className="space-y-3 border-t border-oat-300/60 px-4 pb-4 pt-3">
+                <div className="min-w-0 space-y-3 break-words border-t border-oat-300/60 px-4 pb-4 pt-3 [overflow-wrap:anywhere]">
                   {deals.length > 0 && (
                     <div className="space-y-1.5">
                       <p className="text-xs font-semibold text-mute">🔥 本週優惠</p>
