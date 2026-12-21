@@ -131,6 +131,7 @@ async function collectSignals(): Promise<Signal[]> {
         if (!FOREIGN.test(site)) count.set(site, (count.get(site) ?? 0) + 1);
       }
     } catch {}
+    await sleep(1_000); // 一天一次、每秒最多 1 次，不要對 Google 新聞連續狂打
   }
   const known = new Set(SOURCES.map((s) => new URL(s.url).hostname));
   return [...count].map(([site, n]) => ({ site, count: n, inSources: known.has(site) })).sort((a, b) => b.count - a.count).slice(0, 60);
