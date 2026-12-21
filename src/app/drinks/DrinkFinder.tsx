@@ -47,6 +47,12 @@ const BDAY_WHEN: { key: string; label: string; periods: Period[] }[] = [
   { key: "month", label: "整個生日月", periods: ["month"] },
 ];
 const RADII = [1, 3, 5, 10, 0];
+/** 本週優惠要不要會員／App：限 App 通路，或條件寫到會員、註冊、綁定 */
+const MEMBER = /會員|註冊|加入|綁定|App|APP|app|集點卡|LINE/;
+const needsMember = (d: Deal) => d.channel === "app" || MEMBER.test(d.conditions ?? "") || MEMBER.test(d.text);
+/** 壽星優惠要「提前」做的事（訂位幾天前不算） */
+const earlySteps = (o: Offer) => (o.advance ?? []).filter((a) => a.kind !== "daysBefore");
+const ADV = (a: NonNullable<Offer["advance"]>[number]) => (a.kind === "beforeMonth" ? "生日月開始前" : a.kind === "prevMonthDay" ? `生日前一個月 ${a.day} 日前` : `${a.days} 天前`);
 const PRICE_CAPS = [0, 40, 50, 60, 80];
 const WEEK = "日一二三四五六";
 const PAGE = 40;
@@ -183,7 +189,8 @@ function DealLine({ d, day, dow }: { d: Deal; day: string; dow: number }) {
         {d.from && d.from > day ? `${md(d.from)} 開始` : ok ? "今天能用" : "今天不適用"}
         {d.until ? `・到 ${md(d.until)}` : ""}
         {d.days?.length ? `・限星期${d.days.map((x) => WEEK[x]).join("、")}` : ""}
-        {CHANNEL[d.channel] ? `・${CHANNEL[d.channel]}` : ""}
+        {needsMember(d) ? "・📱 要會員／App" : ""}
+        {CHANNEL[d.channel] && d.channel !== "app" ? `・${CHANNEL[d.channel]}` : ""}
         {d.conditions ? `・${d.conditions}` : ""}・
         <a href={d.src.url} target="_blank" rel="noopener noreferrer" className="underline">
           {d.src.site.replace(/^www\./, "")}
@@ -205,6 +212,7 @@ export default function DrinkFinder({ data, offers }: { data: DrinkData; offers:
   const [kind, setKind] = useState<Deal["kind"] | "">("");
   const [channel, setChannel] = useState<Deal["channel"] | "">("");
   const [bdayWhen, setBdayWhen] = useState("");
+  const [noMember, setNoMember] = useState(false);
   const [flavors, setFlavors] = useState<string[]>([]);
   const [q, setQ] = useState("");
   const [cap, setCap] = useState(0);
@@ -257,9 +265,13 @@ export default function DrinkFinder({ data, offers }: { data: DrinkData; offers:
     for (const b of data.brands) {
       const offer = b.slug ? offerBySlug.get(b.slug) : undefined;
       // 本週優惠：套用今天能用、優惠方式、通路
-      const deals = (dealsByKey.get(b.key) ?? []).filter((d) => (deal !== "deals" || ((!todayOnly || usable(d)) && (!kind || d.kind === kind) && (!channel || d.channel === channel || d.channel === "any"))));
+      const deals = (dealsByKey.get(b.key) ?? []).filter(
+        (d) => (!noMember || !needsMember(d)) && (deal !== "deals" || ((!todayOnly || usable(d)) && (!kind || d.kind === kind) && (!channel || d.channel === channel || d.channel === "any"))),
+      );
       if (deal === "deals" && !deals.length) continue;
-      if (deal === "birthday" && (!offer || (want && !offer.perks.some((p) => want.periods.includes(p.period))))) continue;
+      // 「不用提前加入會員」：要提前註冊的壽星優惠不算
+      const bday = offer && (!noMember || !earlySteps(offer).length) ? offer : undefined;
+      if (deal === "birthday" && (!bday || (want && !bday.perks.some((p) => want.periods.includes(p.period))))) continue;
       if (flavors.length && !flavors.some((f) => b.styles?.includes(f))) continue;
       const rowsP = priced.get(b.key)?.rows ?? [];
       if (cap && !rowsP.some((r) => priceOf(r) <= cap)) continue;
@@ -270,13 +282,13 @@ export default function DrinkFinder({ data, offers }: { data: DrinkData; offers:
         if (n && w.pos && radius && n.m > radius * 1000) continue;
         if (!n && !deal) continue;
       }
-      out.push({ b, deals: deals.sort((a, c) => Number(usable(c)) - Number(usable(a))), offer, n });
+      out.push({ b, deals: deals.sort((a, c) => Number(usable(c)) - Number(usable(a))), offer: bday, n });
     }
     const dist = (x: (typeof out)[number]) => (x.n ? (x.n.m >= 0 ? x.n.m : 0) : Infinity);
     return out.sort((a, c) => dist(a) - dist(c) || c.deals.length - a.deals.length || Number(Boolean(c.offer)) - Number(Boolean(a.offer)) || (c.b.count ?? 0) - (a.b.count ?? 0));
     // usable 只依賴 day、dow
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data.brands, offerBySlug, dealsByKey, deal, todayOnly, kind, channel, bdayWhen, flavors, priced, cap, query, nearest, hasWhere, rows, w.pos, radius, day, dow]);
+  }, [data.brands, offerBySlug, dealsByKey, deal, todayOnly, kind, channel, bdayWhen, noMember, flavors, priced, cap, query, nearest, hasWhere, rows, w.pos, radius, day, dow]);
 
   const kinds = (Object.keys(KIND) as Deal["kind"][]).filter((k) => data.deals.some((d) => d.kind === k));
   const dealTotal = [...dealsByKey.values()].reduce((n, l) => n + l.length, 0);
@@ -284,6 +296,7 @@ export default function DrinkFinder({ data, offers }: { data: DrinkData; offers:
     setKind("");
     setChannel("");
     setBdayWhen("");
+    setNoMember(false);
     setFlavors([]);
     setQ("");
     setCap(0);
@@ -304,6 +317,10 @@ export default function DrinkFinder({ data, offers }: { data: DrinkData; offers:
           🎂 壽星優惠{offers.length ? ` ${offers.length}` : ""}
         </button>
       </Row>
+
+      <button type="button" className={chip(noMember)} onClick={() => setNoMember(!noMember)}>
+        🙆 不用先加入會員、不用 App
+      </button>
 
       {deal === "deals" && (
         <div className="space-y-3 rounded-3xl border border-oat-300/70 bg-card/60 p-3">
@@ -424,7 +441,17 @@ export default function DrinkFinder({ data, offers }: { data: DrinkData; offers:
                     🎂 <b>壽星：</b>
                     {periodLabel(perk)}・{perk.text}
                     {offer.perks.length > 1 ? `（還有 ${offer.perks.length - 1} 項）` : ""}
-                    <span className="ml-1 text-xs text-mute">看條件 →</span>
+                    <span className="block text-[11px] text-mute">
+                      {earlySteps(offer).length
+                        ? `⏰ 要先準備：${earlySteps(offer)
+                            .map((a) => `${a.what}（${ADV(a)}）`)
+                            .join("、")}`
+                        : offer.conditions.some((c) => MEMBER.test(c))
+                          ? "📱 要是會員（不用提前）"
+                          : "🙆 沒寫要先加入會員"}
+                      {(offer.advance ?? []).some((a) => a.kind === "daysBefore") ? `・訂位：${(offer.advance ?? []).filter((a) => a.kind === "daysBefore").map(ADV).join("、")}` : ""}
+                      ・看條件 →
+                    </span>
                   </Link>
                 )}
 

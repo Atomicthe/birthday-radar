@@ -141,6 +141,7 @@ export async function extractDeals(ai: GeminiSession, a: { title: string; text: 
 - kind：買一送一＝bogo；第二杯半價／折扣＝second；打折、特價、折價券＝off；免費招待＝free；集點、加購＝points；其他＝other
 - channel：只限門市＝store；只限外送平台（Uber Eats、foodpanda）＝delivery；只限品牌 App／會員＝app；沒限制或沒寫＝any
 - 日期要換成 YYYY-MM-DD（年份依文章日期推算）；原文沒寫就空字串，不要猜。
+- conditions：要是會員、要下載 App、要綁定 LINE、要先註冊的，一定要寫進去（例如「限會員」「需下載 App 領券」）。
 - 只抄原文有寫的優惠；已經結束的活動、只是介紹新品沒有優惠的，不要列。
 標題：${a.title}
 ${a.text.slice(0, 12000)}`;
