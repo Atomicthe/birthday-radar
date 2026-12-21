@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { getDrinks, getOffers, sortOffers } from "@/lib/data";
 import DrinkFinder from "./DrinkFinder";
+import { crumbsLd, itemListLd, JsonLd } from "@/lib/seo";
 
 // 平常每天最多重新產生一次（資料有變動時 agent 會另外通知，最多每 6 小時）；資料庫連不上時保留上一版
 export const revalidate = 86400;
@@ -20,6 +21,7 @@ export default async function DrinksPage() {
   return (
     <div className="space-y-5">
       <header className="space-y-1">
+        <JsonLd data={[crumbsLd([["手搖雷達", "/drinks"]]), itemListLd("手搖飲壽星優惠", offers)]} />
         <h1 className="text-2xl font-bold">🧋 手搖雷達</h1>
         <p className="text-sm text-mute">今天哪家買一送一、附近有什麼手搖、生日能免費喝哪杯，一頁看完。</p>
       </header>

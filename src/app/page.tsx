@@ -5,9 +5,12 @@ import { cityStats } from "@/lib/places";
 import HomeStart from "./HomeStart";
 import MyBirthday from "./MyBirthday";
 import OfferCard from "./OfferCard";
+import { JsonLd, websiteLd } from "@/lib/seo";
 
 // 平常每天最多重新產生一次（資料有變動時 agent 會另外通知，最多每 6 小時）；資料庫連不上時保留上一版
 export const revalidate = 86400;
+
+export const metadata = { alternates: { canonical: "/" } };
 
 /** 頁面產生當下往回算 7 天（ISR 頁面，不在瀏覽器重算） */
 const withinWeek = (iso: string) => Date.now() - Date.parse(iso) < 7 * 86400_000;
@@ -36,6 +39,7 @@ export default async function Home() {
 
   return (
     <div className="space-y-10">
+      <JsonLd data={websiteLd()} />
       <section className="relative space-y-3 pt-1">
         {/* 視差：捲動時食物以不同速度飄動（瀏覽器不支援就靜止；減少動態時關閉） */}
         <div aria-hidden className="pointer-events-none absolute inset-x-0 -top-6 -z-10 h-[340px] overflow-hidden">

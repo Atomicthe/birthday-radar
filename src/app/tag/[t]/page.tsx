@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { TAGS, usedTags, type Tag } from "@/lib/offers";
 import { getOffers, sortOffers } from "@/lib/data";
 import OfferBrowser from "../../OfferBrowser";
+import { crumbsLd, itemListLd, JsonLd } from "@/lib/seo";
 
 export const dynamicParams = false;
 // 每 6 小時最多重新產生一次；資料庫連不上時保留上一版
@@ -29,6 +30,7 @@ export default async function TagPage({ params }: { params: Promise<{ t: string 
   const list = sortOffers((await getOffers()).filter((o) => o.tags.includes(t)));
   return (
     <div className="space-y-4">
+      <JsonLd data={[itemListLd(`${tag.label}的壽星優惠`, list), crumbsLd([[tag.label, `/tag/${t}`]])]} />
       <h1 className="text-xl font-bold">{tag.emoji} {tag.label}的壽星優惠（{list.length}）</h1>
       <OfferBrowser offers={list} />
     </div>

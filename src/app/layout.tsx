@@ -14,9 +14,10 @@ export const metadata: Metadata = {
   title: { default: `${SITE_NAME}｜全台壽星優惠查詢・附近餐廳・提前註冊提醒`, template: `%s｜${SITE_NAME}` },
   description: DESC,
   openGraph: { title: `${SITE_NAME}｜壽星優惠查詢`, description: DESC, type: "website", locale: "zh_TW", siteName: SITE_NAME },
-  twitter: { card: "summary", title: SITE_NAME, description: DESC },
+  twitter: { card: "summary_large_image", title: SITE_NAME, description: DESC },
   appleWebApp: { capable: true, title: SITE_NAME, statusBarStyle: "default" },
   formatDetection: { telephone: false },
+  keywords: ["壽星優惠", "生日優惠", "生日當月優惠", "壽星免費", "生日餐廳", "手搖飲優惠", "買一送一", "慶生餐廳", "會員生日禮"],
 };
 
 export const viewport: Viewport = {
@@ -37,7 +38,7 @@ const NAV = [
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="zh-Hant" className="h-full antialiased" suppressHydrationWarning>
+    <html lang="zh-Hant-TW" className="h-full antialiased" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>

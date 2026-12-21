@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { CATEGORIES, usedCategories, type Category } from "@/lib/offers";
 import { getOffers, sortOffers } from "@/lib/data";
 import OfferBrowser from "../../OfferBrowser";
+import { crumbsLd, itemListLd, JsonLd } from "@/lib/seo";
 
 // 新類別有資料時才會出現，所以允許之後再產生
 export const dynamicParams = true;
@@ -35,6 +36,7 @@ export default async function CategoryPage({ params }: { params: Promise<{ c: st
   const list = sortOffers((await getOffers()).filter((o) => o.category === c));
   return (
     <div className="space-y-4">
+      <JsonLd data={[itemListLd(cat.seo, list), crumbsLd([[cat.label, `/category/${c}`]])]} />
       <h1 className="text-xl font-bold">{cat.emoji} {cat.seo}（{list.length}）</h1>
       {c === "drinks" && (
         <Link href="/drinks" className="flex items-center gap-2 rounded-2xl border border-accent/40 bg-accent-50 px-4 py-3 text-sm">

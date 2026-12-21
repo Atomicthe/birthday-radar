@@ -5,6 +5,7 @@ import { getBranches, getOffers, sortOffers } from "@/lib/data";
 import { CITIES, cityById } from "@/lib/geo";
 import { cityStats } from "@/lib/places";
 import OfferCard from "../../OfferCard";
+import { crumbsLd, itemListLd, JsonLd } from "@/lib/seo";
 
 export const revalidate = 86400; // 1 天（資料更新時 agent 會另外通知重新產生；省 ISR 寫入額度）
 export const dynamicParams = false;
@@ -40,6 +41,7 @@ export default async function CityPage({ params }: { params: Promise<{ city: str
         <Link href="/area" className="underline">地區</Link> › {c.name}
       </nav>
       <header className="space-y-1">
+        <JsonLd data={[itemListLd(`${c.name}壽星優惠`, list), crumbsLd([["地區", "/area"], [c.name, `/area/${city}`]])]} />
         <h1 className="text-2xl font-bold">📍 {c.name}壽星優惠</h1>
         <p className="text-sm text-mute">
           {list.length} 個品牌{stat.branches ? `、${stat.branches} 間分店` : ""}有資料。

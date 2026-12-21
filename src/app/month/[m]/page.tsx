@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { getOffers, sortOffers } from "@/lib/data";
 import type { Offer } from "@/lib/offers";
 import OfferCard from "../../OfferCard";
+import { crumbsLd, itemListLd, JsonLd } from "@/lib/seo";
 
 export const dynamicParams = false;
 // 每 6 小時最多重新產生一次；資料庫連不上時保留上一版
@@ -51,6 +52,7 @@ export default async function MonthPage({ params }: { params: Promise<{ m: strin
 
   return (
     <div className="space-y-6">
+      <JsonLd data={[itemListLd(`${m} 月壽星優惠`, OFFERS), crumbsLd([[`${m} 月壽星`, `/month/${m}`]])]} />
       <h1 className="text-xl font-bold">{m} 月壽星優惠</h1>
       <section className="space-y-2 rounded-2xl border border-accent/30 bg-accent-50 p-5">
         <h2 className="font-semibold">⏰ {m} 月壽星，{prev} 月就要先做的事</h2>

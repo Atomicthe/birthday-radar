@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { getOffers, sortOffers } from "@/lib/data";
 import OfferBrowser from "../OfferBrowser";
+import { crumbsLd, itemListLd, JsonLd } from "@/lib/seo";
 
 export const revalidate = 86400;
 
@@ -16,6 +17,7 @@ export default async function VegPage() {
   return (
     <div className="space-y-5">
       <header className="space-y-1">
+        <JsonLd data={[itemListLd("素食壽星優惠", offers), crumbsLd([["素食", "/veg"]])]} />
         <h1 className="text-2xl font-bold">🥬 素食壽星優惠</h1>
         <p className="text-sm text-mute">純素／蔬食品牌，以及官網或報導寫到有素食餐點的餐廳。素食種類（全素、蛋奶素、五辛）各店不同，請出發前向店家確認。</p>
       </header>
