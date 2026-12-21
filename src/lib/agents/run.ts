@@ -194,7 +194,8 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         ai.save(),
       ]);
       lastSave = Date.now();
-      if (dirty) {
+      // 頁面只在整輪結束時更新一次（ISR 寫入額度有限）
+      if (dirty && final) {
         dirty = false;
         await refreshPages(log, onSaved);
       }
@@ -546,6 +547,11 @@ async function refreshPages(log: RunLog, onSaved?: () => Promise<void>) {
   }
   try {
     const { revalidateTag } = await import("next/cache");
+    const { mayRevalidate } = await import("../revalidate-gate");
+    if (!(await mayRevalidate())) {
+      log.notes.push("頁面 6 小時內更新過，這次不更新（省 ISR 額度）");
+      return;
+    }
     revalidateTag("offers", "max");
   } catch {
     log.notes.push("不在 Next 環境，略過頁面更新");

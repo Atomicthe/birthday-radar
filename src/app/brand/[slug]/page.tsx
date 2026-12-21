@@ -12,8 +12,9 @@ export const dynamicParams = true;
 // 每 6 小時最多重新產生一次；資料庫連不上時保留上一版
 export const revalidate = 21600;
 
+// 建置時不預先產生品牌頁（有人看才產生並快取），每次部署少寫幾百個 ISR 檔
 export async function generateStaticParams() {
-  return (await getOffers()).map((o) => ({ slug: o.slug }));
+  return [];
 }
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
