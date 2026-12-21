@@ -12,8 +12,11 @@ export const metadata: Metadata = {
 };
 
 export default async function DrinksPage() {
-  const [all, data] = await Promise.all([getOffers(), getDrinks()]);
+  const [all, raw] = await Promise.all([getOffers(), getDrinks()]);
   const offers = sortOffers(all).filter((o) => o.category === "drinks");
+  // 手搖 agent 還沒整理到的壽星優惠品牌也列進來（key 用品牌頁的 slug，分店資料同一個 key）
+  const linked = new Set(raw.brands.map((b) => b.slug).filter(Boolean));
+  const data = { ...raw, brands: [...raw.brands, ...offers.filter((o) => !linked.has(o.slug)).map((o) => ({ key: o.slug, name: o.brand, slug: o.slug, ...(o.styles?.length && { styles: o.styles }) }))] };
   return (
     <div className="space-y-5">
       <header className="space-y-1">

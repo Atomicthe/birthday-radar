@@ -1,3 +1,4 @@
+import { checkMenus, type MenuState } from "./menus";
 import { applyStyles, DEAL_KEYWORDS, drinkBranches, emptyDrinks, expireDeals, extractDeals, judgeDrinkChains, mergeDeals, refreshDrinkBrands, stylesTodo, type DrinkState } from "./drinks";
 import "server-only";
 import { CATEGORIES, isFood, STYLES, styleVersion, type Branch, type Offer, type Source } from "../offers";
@@ -52,12 +53,13 @@ export type RunLog = {
 };
 export type Signal = { site: string; count: number; inSources: boolean };
 
-export const K = { offers: "offers", queue: "queue", seen: "seen", runs: "runs", history: "history", signals: "signals", meta: "meta", official: "official", branches: "branches", discovery: "discovery", chains: "chains", drinks: "drinks", drinkBranches: "drink-branches" } as const;
+export const K = { offers: "offers", queue: "queue", seen: "seen", runs: "runs", history: "history", signals: "signals", meta: "meta", official: "official", branches: "branches", discovery: "discovery", chains: "chains", drinks: "drinks", drinkBranches: "drink-branches", menus: "menus" } as const;
 
 const MAX_AGE_DAYS = 400; // 太舊的文章不讀
 const DEAL_MAX_AGE_DAYS = 30; // 手搖優惠很快就結束，只讀 30 天內的
 const READ_WORKERS = Number(process.env.READ_WORKERS || 4); // 同時讀幾篇文章
 const VERIFY_WORKERS = Number(process.env.VERIFY_WORKERS || 3); // 同時讀幾個官網
+const MENU_MAX = Number(process.env.MENU_MAX || 10); // 每輪最多檢查幾個手搖品牌的菜單
 const CHAIN_MAX = Number(process.env.CHAIN_MAX || 4); // 每輪最多讀幾個連鎖品牌的官網
 const hostOf = (u: string) => {
   try {
@@ -163,7 +165,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
   }
   try {
     if (!locked) throw new Error("資料庫連不上，今天不執行");
-    const [offersRaw, queueRaw, seenRaw, meta0, official0, branches0, history0, disc0, chains0, drinks0, drinkBr0] = await Promise.all([
+    const [offersRaw, queueRaw, seenRaw, meta0, official0, branches0, history0, disc0, chains0, drinks0, drinkBr0, menus0] = await Promise.all([
       readJson<Offer[]>(K.offers),
       readJson<QueueItem[]>(K.queue),
       readJson<Record<string, SeenEntry>>(K.seen),
@@ -175,7 +177,9 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
       readJson<ChainState>(K.chains),
       readJson<DrinkState>(K.drinks),
       readJson<Record<string, Branch[]>>(K.drinkBranches),
+      readJson<MenuState>(K.menus),
     ]);
+    const menus = menus0 ?? {};
     const drinks = { ...emptyDrinks(), ...(drinks0 ?? {}) };
     const drinkBr = drinkBr0 ?? {};
     const chains = { ...emptyChains(), ...(chains0 ?? {}) };
@@ -228,6 +232,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
           [K.chains, chains0],
           [K.drinks, drinks0],
           [K.drinkBranches, drinkBr0],
+          [K.menus, menus0],
         ] as [string, unknown][]
       )
         .filter(([, v]) => v != null)
@@ -256,6 +261,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         writeIfChanged(K.chains, chains),
         writeIfChanged(K.drinks, drinks),
         writeIfChanged(K.drinkBranches, drinkBr),
+        writeIfChanged(K.menus, menus),
         ai.save(),
       ]);
       lastSave = Date.now();
@@ -780,6 +786,15 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         if (n) {
           dirty = true;
           log.notes.push(`手搖品牌：從 OpenStreetMap 補了 ${n} 間分店`);
+        }
+      }
+      // ⑦-2 菜單價錢：每個手搖品牌每天輕量檢查一次（菜單沒換就不下載、不花 AI），分北中南
+      if (timeLeft() > 180_000) {
+        const r = await checkMenus(ai, drinks, menus, today, timeLeft, MENU_MAX, () => aiPaced() && !aiBroken());
+        aiFails += r.failed;
+        if (r.changed) {
+          dirty = true;
+          log.notes.push(`菜單價錢：檢查 ${r.checked} 個品牌，${r.changed} 個菜單有更新（讀了 ${r.read} 份）`);
         }
       }
     } catch (e) {

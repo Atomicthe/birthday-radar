@@ -106,7 +106,14 @@ async function loadDrinkRows(): Promise<[string, string, string, string, number,
       for (const b of list) if (b.lat != null && b.lon != null) rows.push([key, b.name, b.city, b.district, b.lat, b.lon]);
     };
     for (const [key, list] of Object.entries(extra ?? {})) push(key, list);
-    for (const [key, b] of Object.entries(s?.brands ?? {})) if (b.slug) push(key, main[b.slug]);
+    const linked = new Set<string>();
+    for (const [key, b] of Object.entries(s?.brands ?? {}))
+      if (b.slug) {
+        push(key, main[b.slug]);
+        linked.add(b.slug);
+      }
+    // 手搖 agent 還沒整理到的手搖壽星優惠品牌：用品牌頁的 slug 當 key（跟手搖頁一致）
+    for (const o of await loadOffers()) if (o.category === "drinks" && !linked.has(o.slug)) push(o.slug, main[o.slug]);
     return rows;
   } catch (e) {
     if (e instanceof StorageError && process.env.NEXT_PHASE === "phase-production-build") return [];
@@ -114,3 +121,28 @@ async function loadDrinkRows(): Promise<[string, string, string, string, number,
   }
 }
 export const getDrinkRows = unstable_cache(loadDrinkRows, ["drink-rows-v1"], { revalidate: 86400, tags: [OFFERS_TAG] });
+
+/** 手搖菜單價錢（分地區）：/api/drink-menus 用 */
+async function loadMenuRows(): Promise<import("./menu").MenuRow[]> {
+  try {
+    const { menuItems } = await import("./agents/menus");
+    const menus = (await readJson<import("./agents/menus").MenuState>("menus")) ?? {};
+    const rows: import("./menu").MenuRow[] = [];
+    for (const [key, m] of Object.entries(menus)) for (const i of menuItems(m)) rows.push([key, i.region, i.name, i.m ?? 0, i.l ?? 0, i.one ?? 0, i.hot ? 1 : 0]);
+    return rows;
+  } catch (e) {
+    if (e instanceof StorageError && process.env.NEXT_PHASE === "phase-production-build") return [];
+    throw e;
+  }
+}
+export const getMenuRows = unstable_cache(loadMenuRows, ["menu-rows-v1"], { revalidate: 86400, tags: [OFFERS_TAG] });
+/** 各品牌菜單的更新日期與網頁（顯示「官網菜單 12/21」） */
+async function loadMenuMeta(): Promise<Record<string, { page?: string; at?: string }>> {
+  try {
+    const menus = (await readJson<import("./agents/menus").MenuState>("menus")) ?? {};
+    return Object.fromEntries(Object.entries(menus).filter(([, m]) => m.page).map(([k, m]) => [k, { page: m.page, at: m.changedAt }]));
+  } catch {
+    return {};
+  }
+}
+export const getMenuMeta = unstable_cache(loadMenuMeta, ["menu-meta-v1"], { revalidate: 86400, tags: [OFFERS_TAG] });

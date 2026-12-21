@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { Analytics } from "@vercel/analytics/next";
 import Link from "next/link";
 import "./globals.css";
 import { SITE_NAME, SITE_TAGLINE, SITE_URL } from "@/lib/site";
@@ -68,7 +69,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             <div className="space-y-1.5">
               <p className="text-sm font-semibold text-ink">🎂 {SITE_NAME}</p>
               <p>優惠內容、期間與門市規定以各品牌官方公告為準，出發前請先向店家確認。本站為個人整理的非官方網站，與所列品牌無合作關係，品牌名稱屬各權利人所有。</p>
-              <p>你的生日與位置只在你的手機上使用，不會上傳。</p>
+              <p>你的生日與位置只在你的手機上使用，不會上傳。網站只用 Vercel Web Analytics 統計匿名的瀏覽次數（不用 cookie）。</p>
             </div>
             <div className="space-y-1.5">
               <p className="font-semibold text-ink">資料與圖資</p>
@@ -80,6 +81,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           </div>
         </footer>
         <BottomTabs />
+        {/* 流量統計（Vercel Web Analytics）：只記匿名的瀏覽次數，不用 cookie、不記生日和位置 */}
+        <Analytics />
       </body>
     </html>
   );

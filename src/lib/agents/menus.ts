@@ -1,0 +1,252 @@
+import "server-only";
+import { createHash } from "node:crypto";
+import type { DrinkState } from "./drinks";
+import { regionOfCity, type Region } from "../menu";
+export { regionOfCity };
+import type { GeminiSession } from "./gemini";
+import { UA } from "./sources";
+import { allowedByRobots, getText, htmlToText, linksOf } from "./web";
+
+/**
+ * 菜單價錢 agent（手搖品牌官網）：
+ * - 每天一次「輕量檢查」：只讀菜單網頁（文字），看菜單圖片網址有沒有變；網址沒變就問伺服器有沒有更新（ETag／修改時間），
+ *   沒更新就不下載。確定換了新菜單才下載、算指紋，跟上次不同才請 Gemini 讀。
+ * - 分區價格：很多品牌北、中、南價格不同。地區從「圖片上印的字」「圖片檔名／說明／所在的分頁標題」判斷；看不出來就記「未標示」。
+ * - 價錢不在 15～250 元的不收（AI 讀錯數字的保險）。
+ * 資料：kv "menus"（品牌 key → 菜單）。只記品名和價錢，不轉貼菜單圖片。
+ */
+
+export type MenuItem = { name: string; m?: number; l?: number; one?: number; hot?: boolean };
+export type MenuImage = { url: string; etag?: string; lastModified?: string; hash?: string; region?: Region; readAt?: string; items?: MenuItem[]; note?: string };
+export type BrandMenu = {
+  page?: string; // 菜單網頁
+  checkAt?: string; // 上次輕量檢查（日期）
+  changedAt?: string; // 上次菜單有變（日期）
+  textItems?: { region: Region; items: MenuItem[] }[]; // 網頁本身就有文字價錢時
+  textSig?: string; // 文字價目的指紋（沒變就不重讀）
+  images: MenuImage[];
+  note?: string;
+};
+export type MenuState = Record<string, BrandMenu>;
+
+const MENU_LINK = /menu|drink|product|beverage|飲品|菜單|商品|產品|價目|飲料/i;
+const MENU_IMG = /menu|price|carte|價|菜單|飲品|drink|dm/i;
+const REGION_HINT: [Region, RegExp][] = [
+  ["north", /北部|北區|北北基|台北|臺北|north|_n\b|-n\b|menu_?n\b/i],
+  ["central", /中部|中區|台中|臺中|central|_c\b|-c\b|menu_?c\b/i],
+  ["south", /南部|南區|高雄|台南|臺南|south|_s\b|-s\b|menu_?s\b/i],
+  ["east", /東部|東區|花蓮|台東|臺東|east|_e\b|-e\b/i],
+];
+const MAX_IMAGES = 6;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** 檔名、說明文字、所在分頁標題裡的地區線索 */
+export function regionHint(...texts: (string | undefined)[]): Region | undefined {
+  const t = texts.filter(Boolean).join(" ");
+  const hits = REGION_HINT.filter(([, re]) => re.test(t)).map(([r]) => r);
+  return hits.length === 1 ? hits[0] : undefined;
+}
+
+/** 從網頁找菜單圖片（含 lazy-load 的 data-src），附上前後文字當地區線索 */
+function menuImages(html: string, base: string): { url: string; hint: string }[] {
+  const out: { url: string; hint: string }[] = [];
+  for (const m of html.matchAll(/<img\b[^>]*>/gi)) {
+    const tag = m[0];
+    const src = tag.match(/\b(?:data-src|data-lazy-src|src)=["']([^"']+\.(?:jpe?g|png|webp)(?:\?[^"']*)?)["']/i)?.[1];
+    if (!src) continue;
+    const alt = tag.match(/\balt=["']([^"']*)["']/i)?.[1] ?? "";
+    const before = html.slice(Math.max(0, (m.index ?? 0) - 300), m.index).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(-80);
+    if (!MENU_IMG.test(`${src} ${alt}`)) continue;
+    try {
+      out.push({ url: new URL(src, base).href, hint: `${src} ${alt} ${before}` });
+    } catch {}
+  }
+  // 直接連到圖片檔的連結（「下載菜單」「北區價目表」）
+  for (const l of linksOf(html, base)) if (/\.(jpe?g|png|webp)(\?|$)/i.test(l.href) && MENU_IMG.test(`${l.href} ${l.text}`)) out.push({ url: l.href, hint: `${l.href} ${l.text}` });
+  const seen = new Set<string>();
+  return out.filter((x) => !seen.has(x.url) && seen.add(x.url)).slice(0, MAX_IMAGES);
+}
+
+/** 文字價錢夠多（例如 10 個以上「$55」「55元」）就直接讀網頁文字，不用讀圖 */
+const priceCount = (text: string) => (text.match(/(?:\$|NT\$?)\s?\d{2,3}\b|\b\d{2,3}\s?元|\b[MLＭＬ中大]\s?[:：]?\s?\d{2,3}\b/g) ?? []).length;
+
+const ITEM_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    region: { type: "STRING", enum: ["north", "central", "south", "east", "all", "unknown"], description: "菜單上有寫適用地區就填；寫全台／全門市＝all；沒寫＝unknown" },
+    isMenu: { type: "BOOLEAN", description: "這是有價錢的飲料菜單嗎" },
+    items: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: {
+          name: { type: "STRING" },
+          m: { type: "INTEGER", description: "中杯價錢，沒有就 0" },
+          l: { type: "INTEGER", description: "大杯價錢，沒有就 0" },
+          one: { type: "INTEGER", description: "只有一種杯型時的價錢，沒有就 0" },
+          hot: { type: "BOOLEAN", description: "可做熱飲（菜單有標）" },
+        },
+        required: ["name", "m", "l", "one", "hot"],
+      },
+    },
+  },
+  required: ["region", "isMenu", "items"],
+};
+type Read = { region: Region; isMenu: boolean; items: { name: string; m: number; l: number; one: number; hot: boolean }[] };
+
+const ok = (n: number) => Number.isFinite(n) && n >= 15 && n <= 250;
+function clean(items: Read["items"]): MenuItem[] {
+  const out: MenuItem[] = [];
+  const seen = new Set<string>();
+  for (const i of items) {
+    const name = i.name.replace(/\s+/g, " ").trim().slice(0, 30);
+    if (name.length < 2 || seen.has(name)) continue;
+    const it: MenuItem = { name, ...(ok(i.m) && { m: i.m }), ...(ok(i.l) && { l: i.l }), ...(ok(i.one) && { one: i.one }), ...(i.hot && { hot: true }) };
+    if (!it.m && !it.l && !it.one) continue;
+    if (it.m && it.l && it.l < it.m) continue; // 大杯比中杯便宜：多半讀錯
+    seen.add(name);
+    out.push(it);
+  }
+  return out.slice(0, 120);
+}
+
+const PROMPT = (brand: string, hint: string) => `這是台灣手搖飲品牌「${brand}」官網上的菜單。把每個飲料品項和價錢抄下來（只抄看得到的數字，不要猜）：
+- 中杯填 m、大杯填 l；只有一種杯型填 one；沒有的填 0。
+- 加料（珍珠、椰果…）、甜度冰塊說明不是品項，不要列。
+- region：菜單上有寫適用地區（例如「北區價格」「中南部門市」「全台門市」）才填；沒寫就 unknown。
+- 這不是有價錢的飲料菜單（例如只是活動海報、門市照片）就 isMenu=false、items 空陣列。
+線索（檔名、說明、所在分頁）：${hint.slice(0, 200)}`;
+
+/** 圖片 → 有變才讀；回傳 true＝讀了（花了 AI） */
+async function checkImage(ai: GeminiSession, brand: string, img: MenuImage, hint: string, today: string): Promise<{ read: boolean; failed: boolean; changed: boolean }> {
+  if (!(await allowedByRobots(img.url))) return { read: false, failed: false, changed: false };
+  const headers: Record<string, string> = { "user-agent": UA };
+  if (img.etag) headers["if-none-match"] = img.etag;
+  if (img.lastModified) headers["if-modified-since"] = img.lastModified;
+  const res = await fetch(img.url, { headers, signal: AbortSignal.timeout(30_000), cache: "no-store" });
+  if (res.status === 304) return { read: false, failed: false, changed: false };
+  if (res.status !== 200) {
+    img.note = `HTTP ${res.status}`;
+    return { read: false, failed: false, changed: false };
+  }
+  const buf = Buffer.from(await res.arrayBuffer());
+  img.etag = res.headers.get("etag") ?? undefined;
+  img.lastModified = res.headers.get("last-modified") ?? undefined;
+  if (buf.length > 6_000_000 || buf.length < 8_000) {
+    img.note = buf.length < 8_000 ? "圖片太小（不是菜單）" : "圖片太大";
+    return { read: false, failed: false, changed: false };
+  }
+  const hash = createHash("sha1").update(buf).digest("hex");
+  if (hash === img.hash) return { read: false, failed: false, changed: false };
+  const mimeType = (res.headers.get("content-type") ?? "").split(";")[0] || (/\.png/i.test(img.url) ? "image/png" : /\.webp/i.test(img.url) ? "image/webp" : "image/jpeg");
+  const r = await ai.json<Read>(PROMPT(brand, hint), ITEM_SCHEMA, { preferFlash: true, images: [{ mimeType, data: buf.toString("base64") }] });
+  if (!r.data) return { read: true, failed: true, changed: false };
+  img.hash = hash;
+  img.readAt = today;
+  const items = r.data.isMenu ? clean(r.data.items) : [];
+  img.items = items.length ? items : undefined;
+  img.region = items.length ? (r.data.region !== "unknown" ? r.data.region : (regionHint(hint) ?? "unknown")) : undefined;
+  img.note = items.length ? undefined : "不是價目表";
+  return { read: true, failed: false, changed: true };
+}
+
+/** 找菜單網頁：首頁上「菜單／飲品／商品」的連結（同網站），最多 3 頁；再加上菜單頁裡的分區頁（北／中／南） */
+async function findMenuPages(site: string): Promise<{ url: string; html: string; title: string }[]> {
+  const out: { url: string; html: string; title: string }[] = [];
+  if (!(await allowedByRobots(site))) return out;
+  const home = await getText(site).catch(() => null);
+  if (!home || home.status !== 200) return out;
+  const host = new URL(home.finalUrl).hostname;
+  const cands = linksOf(home.text, home.finalUrl).filter((l) => new URL(l.href).hostname === host && MENU_LINK.test(`${l.href} ${l.text}`) && !/news|最新消息|門市|store|join|加盟/i.test(`${l.href} ${l.text}`));
+  const queue = [...new Set(cands.map((l) => l.href))].slice(0, 3);
+  for (let i = 0; i < queue.length && out.length < 6; i++) {
+    const u = queue[i];
+    if (!(await allowedByRobots(u))) continue;
+    const p = await getText(u).catch(() => null);
+    await sleep(800);
+    if (!p || p.status !== 200) continue;
+    out.push({ url: p.finalUrl, html: p.text, title: htmlToText(p.text).title });
+    // 分區頁：連結文字有「北部／中部／南部」
+    for (const l of linksOf(p.text, p.finalUrl)) if (new URL(l.href).hostname === host && regionHint(l.text) && queue.length < 8 && !queue.includes(l.href)) queue.push(l.href);
+  }
+  // 首頁本身有菜單圖時也算
+  if (!out.length && menuImages(home.text, home.finalUrl).length) out.push({ url: home.finalUrl, html: home.text, title: htmlToText(home.text).title });
+  return out;
+}
+
+/**
+ * 每天輕量檢查幾個品牌（今天還沒檢查過的、有官網的；有優惠或分店多的先）。
+ * 回傳讀了幾張菜單（花 AI 的次數）、幾個品牌菜單有變。
+ */
+export async function checkMenus(ai: GeminiSession, drinks: DrinkState, menus: MenuState, today: string, timeLeft: () => number, max: number, aiOk: () => boolean) {
+  let read = 0;
+  let changed = 0;
+  let failed = 0;
+  const due = Object.entries(drinks.brands)
+    .filter(([k, b]) => b.site && menus[k]?.checkAt !== today)
+    .sort((a, b) => Number(Boolean(b[1].slug)) - Number(Boolean(a[1].slug)) || (b[1].count ?? 0) - (a[1].count ?? 0))
+    .slice(0, max);
+  for (const [k, b] of due) {
+    if (timeLeft() < 150_000) break;
+    const m = (menus[k] ??= { images: [] });
+    m.checkAt = today;
+    try {
+      const pages = await findMenuPages(b.site!);
+      if (!pages.length) {
+        m.note = "找不到菜單頁";
+        continue;
+      }
+      m.page = pages[0].url;
+      let brandChanged = false;
+      // ① 文字價錢（網頁本身就寫了價錢）
+      const textPages = pages.filter((p) => priceCount(htmlToText(p.html).text) >= 10);
+      if (textPages.length && aiOk()) {
+        const sig = createHash("sha1").update(textPages.map((p) => htmlToText(p.html).text).join("\n")).digest("hex");
+        if (sig !== m.textSig) {
+          const groups: BrandMenu["textItems"] = [];
+          for (const p of textPages) {
+            const r = await ai.json<Read>(PROMPT(b.name, `${p.title} ${p.url}`) + `\n\n網頁文字：\n${htmlToText(p.html).text.slice(0, 15000)}`, ITEM_SCHEMA, { preferFlash: true });
+            read++;
+            if (!r.data) {
+              failed++;
+              continue;
+            }
+            const items = r.data.isMenu ? clean(r.data.items) : [];
+            if (items.length) groups.push({ region: r.data.region !== "unknown" ? r.data.region : (regionHint(p.title, p.url) ?? "unknown"), items });
+          }
+          if (groups.length) {
+            m.textItems = groups;
+            m.textSig = sig;
+            brandChanged = true;
+          }
+        }
+      }
+      // ② 菜單圖片：網址清單有變就更新；同網址用 ETag／修改時間問有沒有更新
+      const found = pages.flatMap((p) => menuImages(p.html, p.url).map((x) => ({ ...x, hint: `${x.hint} ${p.title} ${p.url}` }))).slice(0, MAX_IMAGES);
+      const keep = new Map(m.images.map((i) => [i.url, i]));
+      m.images = found.map((f) => keep.get(f.url) ?? { url: f.url });
+      for (const f of found) {
+        if (timeLeft() < 120_000 || !aiOk()) break;
+        const img = m.images.find((i) => i.url === f.url)!;
+        const r = await checkImage(ai, b.name, img, f.hint, today).catch(() => ({ read: false, failed: false, changed: false }));
+        if (r.read) read++;
+        if (r.failed) failed++;
+        if (r.changed) brandChanged = true;
+        await sleep(800);
+      }
+      if (brandChanged) {
+        m.changedAt = today;
+        changed++;
+      }
+      m.note = menuItems(m).length ? undefined : "官網沒有可讀的價目表";
+    } catch (e) {
+      m.note = `錯誤：${(e as Error).message.slice(0, 60)}`;
+    }
+  }
+  return { read, changed, failed, checked: due.length };
+}
+
+/** 一個品牌所有的品項（文字＋圖片），每項帶地區 */
+export function menuItems(m: BrandMenu): (MenuItem & { region: Region })[] {
+  return [...(m.textItems ?? []).flatMap((g) => g.items.map((i) => ({ ...i, region: g.region }))), ...m.images.flatMap((img) => (img.items ?? []).map((i) => ({ ...i, region: img.region ?? "unknown" })))];
+}

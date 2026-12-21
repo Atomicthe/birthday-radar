@@ -37,6 +37,7 @@ export type DrinkBrand = {
   aliases?: string[];
   count?: number; // OpenStreetMap 分店數
   slug?: string; // 有壽星優惠的話，對應的品牌頁
+  site?: string; // 官網（讀菜單價錢用）
   styles?: string[];
   styleV?: number;
   osmAt?: string;
@@ -66,6 +67,7 @@ export function refreshDrinkBrands(state: DrinkState, chains: ChainState, offers
     const k = keyOf(c.name);
     const b = (state.brands[k] ??= { name: c.name });
     b.count = Math.max(b.count ?? 0, c.count);
+    if (c.site) b.site = c.site;
     if (c.aliases?.length) b.aliases = [...new Set([...(b.aliases ?? []), ...c.aliases])];
   }
   for (const o of offers) {
@@ -73,6 +75,7 @@ export function refreshDrinkBrands(state: DrinkState, chains: ChainState, offers
     const hit = findBrand(state, o.brand, o.aliases) ?? keyOf(o.brand);
     const b = (state.brands[hit] ??= { name: o.brand });
     b.slug = o.slug;
+    if (o.website) b.site = o.website;
     if (o.styles?.length && !b.styles?.length) b.styles = o.styles;
   }
 }

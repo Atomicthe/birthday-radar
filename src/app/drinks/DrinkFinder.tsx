@@ -4,21 +4,34 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import type { DrinkData } from "@/lib/data";
 import { distance } from "@/lib/geo";
-import { STYLES, type Offer } from "@/lib/offers";
+import { pickRegion, priceOf, REGION_LABEL, regionOfCity, type MenuRow, type Region } from "@/lib/menu";
+import { periodLabel, STYLES, type Offer, type Period } from "@/lib/offers";
 import { useWhere } from "@/lib/prefs";
 import { fmtDist } from "@/lib/where";
 import WhereBar from "../WhereSheet";
-import { BirthdayDrinks, chip, FLAVOR_EMOJI, RADII } from "./BirthdayDrinks";
 
-type Mode = "deals" | "near" | "birthday";
+/**
+ * 手搖雷達：一份品牌清單，「優惠」是篩選條件（全部／本週優惠／壽星優惠）。
+ * 每個品牌一張卡：最近分店、本週優惠、壽星優惠、菜單價錢（依最近分店所在地區）都在同一張。
+ */
+
 type Deal = DrinkData["deals"][number];
 type DrinkRow = [string, string, string, string, number, number];
+type Brand = DrinkData["brands"][number];
+type DealFilter = "" | "deals" | "birthday";
 
-const MODES: { key: Mode; label: string; emoji: string }[] = [
-  { key: "deals", label: "本週優惠", emoji: "🔥" },
-  { key: "near", label: "附近手搖", emoji: "📍" },
-  { key: "birthday", label: "壽星優惠", emoji: "🎂" },
-];
+const FLAVOR_EMOJI: Record<string, string> = {
+  純茶: "🍵",
+  奶茶: "🧋",
+  鮮奶茶: "🥛",
+  水果茶: "🍑",
+  "果汁・冰沙": "🍹",
+  咖啡: "☕",
+  "黑糖・珍珠": "⚫",
+  "多多・檸檬": "🍋",
+  "芋頭・穀物": "🍠",
+  "氣泡・特調": "🫧",
+};
 const KIND: Record<Deal["kind"], { label: string; emoji: string }> = {
   bogo: { label: "買一送一", emoji: "2️⃣" },
   second: { label: "第二杯優惠", emoji: "🥤" },
@@ -28,14 +41,24 @@ const KIND: Record<Deal["kind"], { label: string; emoji: string }> = {
   other: { label: "其他", emoji: "✨" },
 };
 const CHANNEL: Record<Deal["channel"], string> = { store: "限門市", delivery: "限外送平台", app: "限 App／會員", any: "" };
+const BDAY_WHEN: { key: string; label: string; periods: Period[] }[] = [
+  { key: "day", label: "只限生日當天", periods: ["day"] },
+  { key: "window", label: "生日前後幾天", periods: ["window", "week"] },
+  { key: "month", label: "整個生日月", periods: ["month"] },
+];
+const RADII = [1, 3, 5, 10, 0];
+const PRICE_CAPS = [0, 40, 50, 60, 80];
 const WEEK = "日一二三四五六";
+const PAGE = 40;
 
-/** 台灣今天的日期與星期 */
+const chip = (on: boolean) => `rounded-full border px-3 py-1.5 text-sm transition ${on ? "border-accent bg-accent text-white" : "border-oat-300 bg-card hover:bg-oat-200"}`;
+const md = (day: string) => `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}`;
 function taipeiToday() {
   const d = new Date(Date.now() + 8 * 3600_000);
   return { day: d.toISOString().slice(0, 10), dow: d.getUTCDay() };
 }
-const md = (day: string) => `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}`;
+
+/* ───────── 資料：分店、菜單（打開頁面時各載入一次） ───────── */
 
 let rowsPromise: Promise<DrinkRow[]> | null = null;
 function loadDrinkRows() {
@@ -48,6 +71,16 @@ function loadDrinkRows() {
     });
   return rowsPromise;
 }
+let menusPromise: Promise<{ rows: MenuRow[]; meta: Record<string, { page?: string; at?: string }> }> | null = null;
+function loadMenus() {
+  menusPromise ??= fetch("/api/drink-menus")
+    .then((r) => (r.ok ? r.json() : Promise.reject(new Error("菜單載入失敗"))))
+    .catch((e) => {
+      menusPromise = null;
+      throw e;
+    });
+  return menusPromise;
+}
 
 /** 每個品牌離你最近的分店（有定位用距離；只選縣市就看那個縣市有沒有） */
 function useNearest() {
@@ -57,275 +90,394 @@ function useNearest() {
     loadDrinkRows().then(setRows).catch(() => setRows([]));
   }, []);
   const nearest = useMemo(() => {
-    const out = new Map<string, { name: string; m: number; lat: number; lon: number }>();
+    const out = new Map<string, { name: string; m: number; lat: number; lon: number; city: string }>();
     if (!rows) return out;
     for (const r of rows) {
       if (w.pos) {
         const m = distance(w.pos, { lat: r[4], lon: r[5] });
-        if (m < (out.get(r[0])?.m ?? Infinity)) out.set(r[0], { name: r[1], m, lat: r[4], lon: r[5] });
-      } else if (w.area && r[2] === w.area.city && (!w.area.district || r[3] === w.area.district) && !out.has(r[0])) out.set(r[0], { name: r[1], m: -1, lat: r[4], lon: r[5] });
+        if (m < (out.get(r[0])?.m ?? Infinity)) out.set(r[0], { name: r[1], m, lat: r[4], lon: r[5], city: r[2] });
+      } else if (w.area && r[2] === w.area.city && (!w.area.district || r[3] === w.area.district) && !out.has(r[0])) out.set(r[0], { name: r[1], m: -1, lat: r[4], lon: r[5], city: r[2] });
     }
     return out;
   }, [rows, w.pos, w.area]);
   return { w, rows, nearest, hasWhere: Boolean(w.pos || w.area) };
 }
 
-function Flavors({ brands, value, onChange }: { brands: DrinkData["brands"]; value: string[]; onChange: (v: string[]) => void }) {
-  const count = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const b of brands) for (const s of b.styles ?? []) m.set(s, (m.get(s) ?? 0) + 1);
-    return m;
-  }, [brands]);
-  const list = (STYLES.drinks ?? []).filter((s) => count.get(s));
-  if (!list.length) return null;
+function useMenus() {
+  const [data, setData] = useState<{ byKey: Map<string, MenuRow[]>; meta: Record<string, { page?: string; at?: string }> } | null>(null);
+  useEffect(() => {
+    loadMenus()
+      .then((j) => {
+        const byKey = new Map<string, MenuRow[]>();
+        for (const r of j.rows) (byKey.get(r[0]) ?? byKey.set(r[0], []).get(r[0])!).push(r);
+        setData({ byKey, meta: j.meta });
+      })
+      .catch(() => setData({ byKey: new Map(), meta: {} }));
+  }, []);
+  return data;
+}
+
+/* ───────── 小元件 ───────── */
+
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <section className="space-y-2">
-      <p className="text-xs font-semibold text-mute">口味（可以複選）</p>
-      <div className="flex flex-wrap gap-2">
-        {list.map((f) => (
-          <button key={f} type="button" onClick={() => onChange(value.includes(f) ? value.filter((x) => x !== f) : [...value, f])} className={chip(value.includes(f))}>
-            {FLAVOR_EMOJI[f] ?? "🥤"} {f}
-          </button>
-        ))}
-      </div>
+    <section className="space-y-1.5">
+      <p className="text-xs font-semibold text-mute">{label}</p>
+      <div className="flex flex-wrap gap-2">{children}</div>
     </section>
   );
 }
 
-function Radius({ value, onChange }: { value: number; onChange: (r: number) => void }) {
+/** 價目：符合搜尋／預算的品項先列；點開看全部（標明是哪一區的價錢） */
+function Prices({ p, meta, query, cap }: { p?: { rows: MenuRow[]; region: Region }; meta?: { page?: string; at?: string }; query: string; cap: number }) {
+  if (!p?.rows.length) return null;
+  const hit = p.rows.filter((r) => (!query || r[2].includes(query)) && (!cap || priceOf(r) <= cap));
+  const show = query || cap ? hit : [...p.rows].sort((a, b) => priceOf(a) - priceOf(b)).slice(0, 3);
+  const fmt = (r: MenuRow) => (r[3] && r[4] ? `中 $${r[3]}・大 $${r[4]}` : `$${priceOf(r)}`);
   return (
-    <section className="space-y-2">
-      <p className="text-xs font-semibold text-mute">距離</p>
-      <div className="flex flex-wrap gap-2">
-        {RADII.map((r) => (
-          <button key={r} type="button" className={chip(value === r)} onClick={() => onChange(r)}>
-            {r ? `${r} 公里` : "不限"}
-          </button>
+    <details className="text-[12px]">
+      <summary className="cursor-pointer list-none">
+        <span className="mr-1">💲</span>
+        {show.slice(0, 3).map((r) => (
+          <span key={r[2]} className="mr-2 inline-block">
+            {r[2]} <b className="text-accent">{fmt(r)}</b>
+          </span>
         ))}
-      </div>
-    </section>
+        <span className="text-mute underline">看全部 {p.rows.length} 項</span>
+      </summary>
+      <ul className="mt-1.5 grid grid-cols-[1fr_auto] gap-x-3 gap-y-0.5 rounded-2xl bg-oat-200/50 p-2.5">
+        {p.rows.map((r) => (
+          <li key={r[2]} className="contents">
+            <span className="truncate">
+              {r[2]}
+              {r[6] ? " ♨️" : ""}
+            </span>
+            <span className="text-right tabular-nums">{fmt(r)}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-1 text-[11px] text-mute">
+        {REGION_LABEL[p.region]}價目・官網菜單{meta?.at ? ` ${md(meta.at)} 更新` : ""}
+        {meta?.page && (
+          <>
+            ・
+            <a href={meta.page} target="_blank" rel="noopener noreferrer" className="underline">
+              看官網
+            </a>
+          </>
+        )}
+        ・實際價錢以門市為準
+      </p>
+    </details>
   );
 }
 
-/** 🔥 本週優惠：所有手搖優惠（不限壽星） */
-function DealsView({ data }: { data: DrinkData }) {
+function DealLine({ d, day, dow }: { d: Deal; day: string; dow: number }) {
+  const ok = (!d.from || d.from <= day) && (!d.until || d.until >= day) && (!d.days?.length || d.days.includes(dow));
+  return (
+    <li className={`rounded-2xl px-3 py-2 ${ok ? "bg-accent-50" : "bg-oat-200/60 opacity-80"}`}>
+      <p className="text-sm">
+        {KIND[d.kind].emoji} <b>{d.text}</b>
+      </p>
+      <p className="text-[11px] text-mute">
+        {d.from && d.from > day ? `${md(d.from)} 開始` : ok ? "今天能用" : "今天不適用"}
+        {d.until ? `・到 ${md(d.until)}` : ""}
+        {d.days?.length ? `・限星期${d.days.map((x) => WEEK[x]).join("、")}` : ""}
+        {CHANNEL[d.channel] ? `・${CHANNEL[d.channel]}` : ""}
+        {d.conditions ? `・${d.conditions}` : ""}・
+        <a href={d.src.url} target="_blank" rel="noopener noreferrer" className="underline">
+          {d.src.site.replace(/^www\./, "")}
+        </a>
+      </p>
+    </li>
+  );
+}
+
+/* ───────── 主畫面 ───────── */
+
+export default function DrinkFinder({ data, offers }: { data: DrinkData; offers: Offer[] }) {
   const { w, rows, nearest, hasWhere } = useNearest();
-  const [kind, setKind] = useState<Deal["kind"] | "">("");
-  const [todayOnly, setTodayOnly] = useState(true);
-  const [channel, setChannel] = useState<Deal["channel"] | "">("");
-  const [flavors, setFlavors] = useState<string[]>([]);
-  const [radius, setRadius] = useState(0);
+  const menus = useMenus();
   const [{ day, dow }] = useState(taipeiToday);
-  const brand = useMemo(() => new Map(data.brands.map((b) => [b.key, b])), [data.brands]);
 
+  const [deal, setDeal] = useState<DealFilter>("");
+  const [todayOnly, setTodayOnly] = useState(true);
+  const [kind, setKind] = useState<Deal["kind"] | "">("");
+  const [channel, setChannel] = useState<Deal["channel"] | "">("");
+  const [bdayWhen, setBdayWhen] = useState("");
+  const [flavors, setFlavors] = useState<string[]>([]);
+  const [q, setQ] = useState("");
+  const [cap, setCap] = useState(0);
+  const [radius, setRadius] = useState(3);
+  const [shown, setShown] = useState(PAGE);
+
+  // 網址 ?deal=deals|birthday（舊的 ?mode= 也接受）
+  useEffect(() => {
+    const u = new URLSearchParams(window.location.search);
+    const v = u.get("deal") ?? u.get("mode");
+    // 網址參數只在打開頁面時讀一次
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (v === "deals" || v === "birthday") setDeal(v);
+  }, []);
+  const pickDeal = (v: DealFilter) => {
+    setDeal(v);
+    setShown(PAGE);
+    const u = new URL(window.location.href);
+    if (v) u.searchParams.set("deal", v);
+    else u.searchParams.delete("deal");
+    u.searchParams.delete("mode");
+    window.history.replaceState(null, "", u);
+  };
+
+  const offerBySlug = useMemo(() => new Map(offers.map((o) => [o.slug, o])), [offers]);
   const usable = (d: Deal) => (!d.from || d.from <= day) && (!d.until || d.until >= day) && (!d.days?.length || d.days.includes(dow));
+  const dealsByKey = useMemo(() => {
+    const m = new Map<string, Deal[]>();
+    for (const d of data.deals) if (!d.until || d.until >= day) (m.get(d.key) ?? m.set(d.key, []).get(d.key)!).push(d);
+    return m;
+  }, [data.deals, day]);
+  const priced = useMemo(() => {
+    const out = new Map<string, { rows: MenuRow[]; region: Region }>();
+    if (!menus) return out;
+    for (const [key, list] of menus.byKey) out.set(key, pickRegion(list, regionOfCity(nearest.get(key)?.city ?? w.area?.city ?? "")));
+    return out;
+  }, [menus, nearest, w.area]);
+
+  const flavorCount = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const b of data.brands) for (const s of b.styles ?? []) m.set(s, (m.get(s) ?? 0) + 1);
+    return m;
+  }, [data.brands]);
+  const flavorList = (STYLES.drinks ?? []).filter((s) => flavorCount.get(s));
+  const query = q.trim();
+
   const list = useMemo(() => {
-    const out = data.deals.filter((d) => {
-      if (kind && d.kind !== kind) return false;
-      if (todayOnly && !usable(d)) return false;
-      if (channel && d.channel !== channel && d.channel !== "any") return false;
-      if (flavors.length && !flavors.some((f) => brand.get(d.key)?.styles?.includes(f))) return false;
-      if (hasWhere && rows && w.pos && radius) {
-        const n = nearest.get(d.key);
-        if (!n || n.m > radius * 1000) return false;
+    const want = BDAY_WHEN.find((x) => x.key === bdayWhen);
+    const out: { b: Brand; deals: Deal[]; offer?: Offer; n?: ReturnType<typeof nearest.get> }[] = [];
+    for (const b of data.brands) {
+      const offer = b.slug ? offerBySlug.get(b.slug) : undefined;
+      // 本週優惠：套用今天能用、優惠方式、通路
+      const deals = (dealsByKey.get(b.key) ?? []).filter((d) => (deal !== "deals" || ((!todayOnly || usable(d)) && (!kind || d.kind === kind) && (!channel || d.channel === channel || d.channel === "any"))));
+      if (deal === "deals" && !deals.length) continue;
+      if (deal === "birthday" && (!offer || (want && !offer.perks.some((p) => want.periods.includes(p.period))))) continue;
+      if (flavors.length && !flavors.some((f) => b.styles?.includes(f))) continue;
+      const rowsP = priced.get(b.key)?.rows ?? [];
+      if (cap && !rowsP.some((r) => priceOf(r) <= cap)) continue;
+      if (query && !rowsP.some((r) => r[2].includes(query)) && !b.name.includes(query)) continue;
+      const n = nearest.get(b.key);
+      if (hasWhere && rows) {
+        // 有地點：只列附近的；但篩「優惠」時，位置還沒收錄的品牌也列在最後（不漏掉優惠）
+        if (n && w.pos && radius && n.m > radius * 1000) continue;
+        if (!n && !deal) continue;
       }
-      if (hasWhere && rows && !w.pos && !nearest.has(d.key)) return false;
-      return true;
-    });
-    const dist = (d: Deal) => nearest.get(d.key)?.m ?? Infinity;
-    return out.sort((a, b) => Number(usable(b)) - Number(usable(a)) || dist(a) - dist(b) || (a.until ?? "9").localeCompare(b.until ?? "9"));
+      out.push({ b, deals: deals.sort((a, c) => Number(usable(c)) - Number(usable(a))), offer, n });
+    }
+    const dist = (x: (typeof out)[number]) => (x.n ? (x.n.m >= 0 ? x.n.m : 0) : Infinity);
+    return out.sort((a, c) => dist(a) - dist(c) || c.deals.length - a.deals.length || Number(Boolean(c.offer)) - Number(Boolean(a.offer)) || (c.b.count ?? 0) - (a.b.count ?? 0));
     // usable 只依賴 day、dow
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data.deals, kind, todayOnly, channel, flavors, brand, hasWhere, rows, w.pos, radius, nearest, day, dow]);
+  }, [data.brands, offerBySlug, dealsByKey, deal, todayOnly, kind, channel, bdayWhen, flavors, priced, cap, query, nearest, hasWhere, rows, w.pos, radius, day, dow]);
 
   const kinds = (Object.keys(KIND) as Deal["kind"][]).filter((k) => data.deals.some((d) => d.kind === k));
-
-  if (!data.deals.length) return <p className="rounded-2xl bg-oat-200/60 p-4 text-sm text-mute">手搖優惠整理中：agent 每小時會讀新的「手搖飲優惠」文章，第一批大約一天內出現。</p>;
+  const dealTotal = [...dealsByKey.values()].reduce((n, l) => n + l.length, 0);
+  const clear = () => {
+    setKind("");
+    setChannel("");
+    setBdayWhen("");
+    setFlavors([]);
+    setQ("");
+    setCap(0);
+    setRadius(0);
+    setTodayOnly(false);
+  };
 
   return (
-    <div className="space-y-5">
-      <section className="space-y-2">
-        <p className="text-xs font-semibold text-mute">優惠方式</p>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className={chip(!kind)} onClick={() => setKind("")}>不限</button>
-          {kinds.map((k) => (
-            <button key={k} type="button" className={chip(kind === k)} onClick={() => setKind(kind === k ? "" : k)}>
-              {KIND[k].emoji} {KIND[k].label}
-            </button>
-          ))}
-        </div>
-      </section>
-      <section className="space-y-2">
-        <p className="text-xs font-semibold text-mute">什麼時候・在哪裡用</p>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className={chip(todayOnly)} onClick={() => setTodayOnly(!todayOnly)}>
-            ✅ 今天（星期{WEEK[dow]}）能用
-          </button>
-          {(["store", "delivery", "app"] as const).map((c) => (
-            <button key={c} type="button" className={chip(channel === c)} onClick={() => setChannel(channel === c ? "" : c)}>
-              {c === "store" ? "🏪 門市" : c === "delivery" ? "🛵 外送" : "📱 App"}
-            </button>
-          ))}
-        </div>
-      </section>
-      <Flavors brands={data.brands} value={flavors} onChange={setFlavors} />
-      {w.pos && <Radius value={radius} onChange={setRadius} />}
+    <div className="space-y-4">
+      <WhereBar hint="設定地點，只看附近喝得到的" />
 
-      <section id="results" className="space-y-3">
+      <Row label="優惠">
+        <button type="button" className={chip(deal === "")} onClick={() => pickDeal("")}>全部</button>
+        <button type="button" className={chip(deal === "deals")} onClick={() => pickDeal("deals")}>
+          🔥 本週優惠{dealTotal ? ` ${dealTotal}` : ""}
+        </button>
+        <button type="button" className={chip(deal === "birthday")} onClick={() => pickDeal("birthday")}>
+          🎂 壽星優惠{offers.length ? ` ${offers.length}` : ""}
+        </button>
+      </Row>
+
+      {deal === "deals" && (
+        <div className="space-y-3 rounded-3xl border border-oat-300/70 bg-card/60 p-3">
+          <Row label="什麼時候・在哪裡用">
+            <button type="button" className={chip(todayOnly)} onClick={() => setTodayOnly(!todayOnly)}>
+              ✅ 今天（星期{WEEK[dow]}）能用
+            </button>
+            {(["store", "delivery", "app"] as const).map((c) => (
+              <button key={c} type="button" className={chip(channel === c)} onClick={() => setChannel(channel === c ? "" : c)}>
+                {c === "store" ? "🏪 門市" : c === "delivery" ? "🛵 外送" : "📱 App"}
+              </button>
+            ))}
+          </Row>
+          {kinds.length > 1 && (
+            <Row label="優惠方式">
+              {kinds.map((k) => (
+                <button key={k} type="button" className={chip(kind === k)} onClick={() => setKind(kind === k ? "" : k)}>
+                  {KIND[k].emoji} {KIND[k].label}
+                </button>
+              ))}
+            </Row>
+          )}
+        </div>
+      )}
+      {deal === "birthday" && (
+        <div className="rounded-3xl border border-oat-300/70 bg-card/60 p-3">
+          <Row label="什麼時候能用">
+            {BDAY_WHEN.map((x) => (
+              <button key={x.key} type="button" className={chip(bdayWhen === x.key)} onClick={() => setBdayWhen(bdayWhen === x.key ? "" : x.key)}>
+                {x.label}
+              </button>
+            ))}
+          </Row>
+        </div>
+      )}
+
+      {flavorList.length > 0 && (
+        <Row label="口味（可以複選）">
+          {flavorList.map((f) => (
+            <button key={f} type="button" onClick={() => setFlavors(flavors.includes(f) ? flavors.filter((x) => x !== f) : [...flavors, f])} className={chip(flavors.includes(f))}>
+              {FLAVOR_EMOJI[f] ?? "🥤"} {f}
+            </button>
+          ))}
+        </Row>
+      )}
+
+      <section className="space-y-1.5">
+        <p className="text-xs font-semibold text-mute">想喝哪一杯・預算（官網菜單大杯價）</p>
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜尋品項或品牌，例如 鮮奶茶、冬瓜、可不可" className="w-full rounded-2xl border border-oat-300 bg-card px-4 py-2.5 text-sm" />
+        <div className="flex flex-wrap gap-2">
+          {PRICE_CAPS.map((c) => (
+            <button key={c} type="button" className={chip(cap === c)} onClick={() => setCap(c)}>
+              {c ? `$${c} 以下` : "價錢不限"}
+            </button>
+          ))}
+        </div>
+        {(cap > 0 || query) && <p className="text-[11px] text-mute">價錢和品項只比對官網有公布價目的品牌{menus ? "" : "（菜單載入中…）"}。</p>}
+      </section>
+
+      {w.pos && (
+        <Row label="距離">
+          {RADII.map((r) => (
+            <button key={r} type="button" className={chip(radius === r)} onClick={() => setRadius(r)}>
+              {r ? `${r} 公里` : "不限"}
+            </button>
+          ))}
+        </Row>
+      )}
+
+      <section id="results" className="space-y-3 pt-1">
         <h2 className="font-bold">
-          <span className="text-accent">{list.length}</span> 則優惠{hasWhere && !rows ? "（載入分店中…）" : ""}
+          {hasWhere ? "附近 " : ""}
+          <span className="text-accent">{list.length}</span> 個手搖品牌{hasWhere && !rows ? "（載入分店中…）" : ""}
         </h2>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {list.map((d) => {
-            const n = nearest.get(d.key);
-            const b = brand.get(d.key);
-            const ok = usable(d);
+        {!data.brands.length && <p className="rounded-2xl bg-oat-200/60 p-4 text-sm text-mute">手搖品牌與優惠整理中：agent 每小時更新，第一批大約一天內出現。</p>}
+        <div className="grid gap-3 sm:grid-cols-2">
+          {list.slice(0, shown).map(({ b, deals, offer, n }) => {
+            const extra = deals.length - 2;
+            const perk = offer?.perks[0];
             return (
-              <article key={d.id} className={`reveal space-y-2 rounded-3xl border bg-card p-4 ${ok ? "border-oat-300/70" : "border-dashed border-oat-300 opacity-70"}`}>
+              <article key={b.key} className="reveal space-y-2 rounded-3xl border border-oat-300/70 bg-card p-4">
                 <div className="flex items-start gap-3">
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-accent-50 text-2xl">{KIND[d.kind].emoji}</span>
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-accent-50 text-2xl">{FLAVOR_EMOJI[b.styles?.[0] ?? ""] ?? "🧋"}</span>
                   <div className="min-w-0 flex-1">
-                    <p className="font-bold">{d.brand}</p>
-                    <p className="text-sm leading-snug">{d.text}</p>
+                    <p className="font-bold">
+                      {b.name}
+                      {n && n.m >= 0 && <span className="ml-1.5 text-sm text-accent">{fmtDist(n.m)}</span>}
+                    </p>
+                    <p className="truncate text-[11px] text-mute">
+                      {n ? n.name : hasWhere ? "位置未收錄" : b.count ? `約 ${b.count} 間分店` : ""}
+                      {b.styles?.length ? `・${b.styles.join("、")}` : ""}
+                    </p>
                   </div>
                 </div>
+
+                {deals.length > 0 && deal !== "birthday" && (
+                  <ul className="space-y-1.5">
+                    {deals.slice(0, 2).map((d) => (
+                      <DealLine key={d.id} d={d} day={day} dow={dow} />
+                    ))}
+                    {extra > 0 && (
+                      <li>
+                        <details>
+                          <summary className="cursor-pointer text-xs text-mute underline">還有 {extra} 則優惠</summary>
+                          <ul className="mt-1.5 space-y-1.5">
+                            {deals.slice(2).map((d) => (
+                              <DealLine key={d.id} d={d} day={day} dow={dow} />
+                            ))}
+                          </ul>
+                        </details>
+                      </li>
+                    )}
+                  </ul>
+                )}
+
+                {offer && perk && deal !== "deals" && (
+                  <Link href={`/brand/${offer.slug}`} className="block rounded-2xl bg-leaf/10 px-3 py-2 text-sm transition hover:bg-leaf/15">
+                    🎂 <b>壽星：</b>
+                    {periodLabel(perk)}・{perk.text}
+                    {offer.perks.length > 1 ? `（還有 ${offer.perks.length - 1} 項）` : ""}
+                    <span className="ml-1 text-xs text-mute">看條件 →</span>
+                  </Link>
+                )}
+
+                <Prices p={priced.get(b.key)} meta={menus?.meta[b.key]} query={query} cap={cap} />
+
                 <div className="flex flex-wrap gap-1.5 text-[11px]">
-                  <span className={`rounded-lg px-2 py-0.5 font-medium ${ok ? "bg-leaf/12 text-leaf" : "bg-oat-200 text-mute"}`}>
-                    {d.from && d.from > day ? `${md(d.from)} 開始` : ok ? "今天能用" : "今天不適用"}
-                    {d.until ? `・到 ${md(d.until)}` : ""}
-                  </span>
-                  {d.days?.length ? <span className="rounded-lg bg-oat-200 px-2 py-0.5 text-mute">限星期{d.days.map((x) => WEEK[x]).join("、")}</span> : null}
-                  {CHANNEL[d.channel] && <span className="rounded-lg bg-oat-200 px-2 py-0.5 text-mute">{CHANNEL[d.channel]}</span>}
-                  {n && <span className="rounded-lg bg-accent-50 px-2 py-0.5 font-medium text-accent">📍 {n.m >= 0 ? `${n.name}・${fmtDist(n.m)}` : n.name}</span>}
-                  {b?.slug && (
-                    <Link href={`/brand/${b.slug}`} className="rounded-lg bg-accent-50 px-2 py-0.5 text-accent">
+                  <a
+                    href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(n ? `${b.name} ${n.name} ${n.lat},${n.lon}` : b.name)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="rounded-full bg-oat-200 px-2 py-0.5 text-mute hover:text-accent"
+                  >
+                    🗺️ 地圖・營業時間
+                  </a>
+                  {deal === "deals" && offer && (
+                    <Link href={`/brand/${offer.slug}`} className="rounded-full bg-leaf/10 px-2 py-0.5 text-leaf">
                       🎂 也有壽星優惠
                     </Link>
                   )}
                 </div>
-                {d.conditions && <p className="text-xs text-mute">條件：{d.conditions}</p>}
-                <p className="text-[11px] text-mute">
-                  來源：
-                  <a href={d.src.url} target="_blank" rel="noopener noreferrer" className="underline">
-                    {d.src.site.replace(/^www\./, "")}
-                  </a>
-                  （{d.src.date}）
-                </p>
               </article>
             );
           })}
         </div>
-        {!list.length && (
+        {list.length > shown && (
+          <button type="button" onClick={() => setShown(shown + PAGE)} className="w-full rounded-2xl border border-oat-300 py-3 text-sm">
+            再看 {Math.min(PAGE, list.length - shown)} 個
+          </button>
+        )}
+        {data.brands.length > 0 && !list.length && (
           <div className="space-y-2 py-6 text-center text-sm text-mute">
-            <p>沒有符合的優惠。</p>
-            <button type="button" onClick={() => (setKind(""), setChannel(""), setFlavors([]), setTodayOnly(false), setRadius(0))} className="rounded-full bg-accent px-4 py-2 font-medium text-white">
+            <p>沒有符合的手搖品牌。</p>
+            <button type="button" onClick={clear} className="rounded-full bg-accent px-4 py-2 font-medium text-white">
               清除條件
             </button>
           </div>
         )}
       </section>
-      <p className="text-[11px] text-mute">優惠整理自媒體報導，活動常提早結束或部分門市不參加，出發前請以品牌公告為準。</p>
-    </div>
-  );
-}
 
-/** 📍 附近手搖：附近有哪些手搖品牌（不管有沒有優惠） */
-function NearView({ data }: { data: DrinkData }) {
-  const { w, rows, nearest, hasWhere } = useNearest();
-  const [flavors, setFlavors] = useState<string[]>([]);
-  const [radius, setRadius] = useState(1);
-  const [onlyDeal, setOnlyDeal] = useState(false);
-  const [{ day }] = useState(taipeiToday);
-  const dealCount = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const d of data.deals) if (!d.until || d.until >= day) m.set(d.key, (m.get(d.key) ?? 0) + 1);
-    return m;
-  }, [data.deals, day]);
-
-  const list = useMemo(
-    () =>
-      data.brands
-        .map((b) => ({ b, n: nearest.get(b.key) }))
-        .filter(({ b, n }) => n && (!w.pos || !radius || n.m <= radius * 1000) && (!flavors.length || flavors.some((f) => b.styles?.includes(f))) && (!onlyDeal || dealCount.get(b.key) || b.slug))
-        .sort((a, b) => (a.n!.m ?? 0) - (b.n!.m ?? 0) || (b.b.count ?? 0) - (a.b.count ?? 0)),
-    [data.brands, nearest, w.pos, radius, flavors, onlyDeal, dealCount],
-  );
-
-  if (!hasWhere) return <p className="rounded-2xl bg-oat-200/60 p-4 text-sm text-mute">先在上面設定地點（打開定位或選縣市），就會列出附近的手搖品牌。</p>;
-
-  return (
-    <div className="space-y-5">
-      <Flavors brands={data.brands} value={flavors} onChange={setFlavors} />
-      {w.pos && <Radius value={radius} onChange={setRadius} />}
-      <button type="button" className={chip(onlyDeal)} onClick={() => setOnlyDeal(!onlyDeal)}>
-        🔥 只看有優惠的（本週優惠或壽星優惠）
-      </button>
-      <section className="space-y-3">
-        <h2 className="font-bold">
-          附近 <span className="text-accent">{list.length}</span> 個手搖品牌{!rows ? "（載入中…）" : ""}
-        </h2>
-        <ul className="grid gap-2.5 sm:grid-cols-2">
-          {list.map(({ b, n }) => (
-            <li key={b.key} className="reveal flex items-center gap-3 rounded-3xl border border-oat-300/70 bg-card p-3">
-              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-accent-50 text-2xl">{FLAVOR_EMOJI[b.styles?.[0] ?? ""] ?? "🧋"}</span>
-              <div className="min-w-0 flex-1">
-                <p className="truncate font-semibold">
-                  {b.name}
-                  {n!.m >= 0 && <span className="ml-1.5 text-sm font-bold text-accent">{fmtDist(n!.m)}</span>}
-                </p>
-                <p className="truncate text-[11px] text-mute">
-                  {n!.name}
-                  {b.styles?.length ? `・${b.styles.join("、")}` : ""}
-                </p>
-                <div className="mt-1 flex flex-wrap gap-1.5 text-[11px]">
-                  {dealCount.get(b.key) ? <span className="rounded-full bg-accent-50 px-2 py-0.5 text-accent">🔥 {dealCount.get(b.key)} 則優惠</span> : null}
-                  {b.slug && (
-                    <Link href={`/brand/${b.slug}`} className="rounded-full bg-accent-50 px-2 py-0.5 text-accent">
-                      🎂 壽星優惠
-                    </Link>
-                  )}
-                  <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${b.name} ${n!.name} ${n!.lat},${n!.lon}`)}`} target="_blank" rel="noopener noreferrer" className="rounded-full bg-oat-200 px-2 py-0.5 text-mute hover:text-accent">
-                    🗺️ 地圖・營業時間
-                  </a>
-                </div>
-              </div>
-            </li>
-          ))}
-        </ul>
-        {rows && !list.length && <p className="text-sm text-mute">這附近還沒有收錄到手搖品牌的分店，試試放大範圍。</p>}
-      </section>
-      <p className="text-[11px] text-mute">分店位置：品牌官網與 © OpenStreetMap 貢獻者，可能不完整或已歇業。</p>
-    </div>
-  );
-}
-
-export default function DrinkFinder({ offers, data }: { offers: Offer[]; data: DrinkData }) {
-  const [mode, setMode] = useState<Mode>("deals");
-  useEffect(() => {
-    const m = new URLSearchParams(window.location.search).get("mode");
-    // 網址參數只在打開頁面時讀一次
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (m === "near" || m === "birthday" || m === "deals") setMode(m);
-  }, []);
-  const pick = (m: Mode) => {
-    setMode(m);
-    const u = new URL(window.location.href);
-    u.searchParams.set("mode", m);
-    window.history.replaceState(null, "", u);
-  };
-  return (
-    <div className="space-y-5">
-      <div className="grid grid-cols-3 gap-1 rounded-2xl bg-oat-200/70 p-1" role="tablist">
-        {MODES.map((m) => (
-          <button key={m.key} type="button" role="tab" aria-selected={mode === m.key} onClick={() => pick(m.key)} className={`rounded-xl py-2 text-sm font-semibold transition ${mode === m.key ? "bg-card text-accent shadow-sm" : "text-mute"}`}>
-            {m.emoji} {m.label}
-          </button>
-        ))}
-      </div>
-      <WhereBar hint="設定地點，只看附近喝得到的" />
-      {mode === "deals" && <DealsView data={data} />}
-      {mode === "near" && <NearView data={data} />}
-      {mode === "birthday" && <BirthdayDrinks offers={offers} />}
+      <a
+        href={w.pos ? `https://www.google.com/maps/search/${encodeURIComponent("手搖飲")}/@${w.pos.lat},${w.pos.lon},16z` : `https://www.google.com/maps/search/${encodeURIComponent("手搖飲")}`}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="flex items-center gap-3 rounded-3xl border border-dashed border-oat-300 p-4 text-sm transition hover:border-accent"
+      >
+        <span className="text-2xl">🗺️</span>
+        <span className="flex-1">
+          <b>附近其他飲料店</b>
+          <span className="block text-xs text-mute">個人小店不一定有收錄，在 Google 地圖看{w.pos ? "你附近" : ""}所有手搖飲</span>
+        </span>
+        <span className="text-mute">↗</span>
+      </a>
+      <p className="text-[11px] text-mute">優惠整理自媒體報導與品牌官網，常提早結束或部分門市不參加；口味依品牌主要賣的飲品整理；分店位置：品牌官網與 © OpenStreetMap 貢獻者。出發前請以店家公告為準。</p>
     </div>
   );
 }

@@ -126,7 +126,15 @@ export class GeminiSession {
     return a?.q?.noul ?? null;
   }
 
-  async json<T>(prompt: string, schema: object, { useFlash = true, preferFlash = false }: { useFlash?: boolean; /** 需要品質的工作（官網查證）先用 Flash */ preferFlash?: boolean } = {}): Promise<{ data?: T; model?: string; error?: string }> {
+  async json<T>(
+    prompt: string,
+    schema: object,
+    {
+      useFlash = true,
+      preferFlash = false,
+      images = [],
+    }: { useFlash?: boolean; /** 需要品質的工作（官網查證、讀菜單圖）先用 Flash */ preferFlash?: boolean; /** 一起送給 AI 看的圖片（base64） */ images?: { mimeType: string; data: string }[] } = {},
+  ): Promise<{ data?: T; model?: string; error?: string }> {
     const key = process.env.GEMINI_API_KEY;
     if (!key) return { error: "缺少 GEMINI_API_KEY" };
     if (this.remaining() <= 0) return { error: `今天的自家上限 ${dailyCap()} 次已用完` };
@@ -144,7 +152,7 @@ export class GeminiSession {
         await sleep(round * 20_000);
       }
       const busy = errors.length;
-      const r = await this.tryModels<T>(key, prompt, schema, order, errors);
+      const r = await this.tryModels<T>(key, prompt, schema, order, errors, images);
       if (r) return r;
       const onlyBusy = errors.slice(busy).every((e) => / (503|429|500|502|504) /.test(e) || /aborted|timeout|fetch failed/i.test(e));
       if (!onlyBusy || order.every((m) => this.today.exhausted.includes(m))) break;
@@ -152,7 +160,7 @@ export class GeminiSession {
     return { error: errors.join("；") || "沒有可用的模型（今天的免費額度可能用完了）" };
   }
 
-  private async tryModels<T>(key: string, prompt: string, schema: object, order: string[], errors: string[]): Promise<{ data: T; model: string } | null> {
+  private async tryModels<T>(key: string, prompt: string, schema: object, order: string[], errors: string[], images: { mimeType: string; data: string }[] = []): Promise<{ data: T; model: string } | null> {
     for (const model of order) {
       if (this.today.exhausted.includes(model)) continue;
       for (const thinking of [true, false]) {
@@ -166,7 +174,7 @@ export class GeminiSession {
             method: "POST",
             headers: { "Content-Type": "application/json", "x-goog-api-key": key },
             body: JSON.stringify({
-              contents: [{ parts: [{ text: prompt }] }],
+              contents: [{ parts: [...images.map((i) => ({ inlineData: i })), { text: prompt }] }],
               generationConfig: { responseMimeType: "application/json", responseSchema: schema, temperature: 0.1, ...(thinking && { thinkingConfig: { thinkingLevel: "low" } }) },
             }),
             signal: AbortSignal.timeout(Math.max(5_000, Math.min(90_000, this.left() - 10_000))),
