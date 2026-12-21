@@ -3,7 +3,7 @@ import Link from "next/link";
 import { getOffers, sortOffers } from "@/lib/data";
 import OfferBrowser from "../OfferBrowser";
 
-export const revalidate = 21600;
+export const revalidate = 86400;
 
 export const metadata: Metadata = {
   title: "素食壽星優惠：蔬食餐廳、有素食選項的生日優惠整理",

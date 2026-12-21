@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getBranches, getOffer, getOffers } from "@/lib/data";
+import { getBrand } from "@/lib/data";
 import { CITIES } from "@/lib/geo";
 import { CATEGORIES, DIET_LABEL, periodLabel, TAGS } from "@/lib/offers";
 import { REPORT_URL, SITE_URL } from "@/lib/site";
@@ -9,8 +9,8 @@ import OfferCard, { mapsUrl, PartyChips, VerifyBadge } from "../../OfferCard";
 
 // 新收錄的品牌不用重新部署，第一次有人看時產生
 export const dynamicParams = true;
-// 每 6 小時最多重新產生一次；資料庫連不上時保留上一版
-export const revalidate = 86400; // 1 天（資料更新時 agent 會另外通知重新產生；省 ISR 寫入額度）
+// 平常不自動重做：品牌資料有變動時，agent 只通知這一頁重新產生（省 ISR 寫入額度）；最多 7 天保底更新一次
+export const revalidate = 604800;
 
 // 建置時不預先產生品牌頁（有人看才產生並快取），每次部署少寫幾百個 ISR 檔
 export async function generateStaticParams() {
@@ -18,7 +18,7 @@ export async function generateStaticParams() {
 }
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
-  const o = await getOffer((await params).slug);
+  const o = (await getBrand((await params).slug))?.o;
   if (!o) return {};
   const first = o.perks.map((p) => `${periodLabel(p)}${p.text}`).join("；");
   return {
@@ -29,14 +29,12 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 }
 
 export default async function BrandPage({ params }: { params: Promise<{ slug: string }> }) {
-  const o = await getOffer((await params).slug);
-  if (!o) notFound();
-  const branches = (await getBranches())[o.slug] ?? [];
+  const data = await getBrand((await params).slug);
+  if (!data) notFound();
+  const { o, branches, related } = data;
   const order = new Map(CITIES.map((c, i) => [c.name, i]));
   const branchesByCity = Object.entries(Object.groupBy(branches, (b) => b.city)).sort((a, b) => (order.get(a[0]) ?? 99) - (order.get(b[0]) ?? 99)) as [string, typeof branches][];
-  const OFFERS = await getOffers();
   const cat = CATEGORIES[o.category];
-  const related = OFFERS.filter((x) => x.slug !== o.slug && (x.group ? x.group === o.group : x.category === o.category)).slice(0, 4);
 
   const faq = {
     "@context": "https://schema.org",
@@ -109,12 +107,14 @@ export default async function BrandPage({ params }: { params: Promise<{ slug: st
         ) : null}
       </section>
 
-      <section className="space-y-2 rounded-2xl border border-oat-300/70 bg-card p-5">
-        <h2 className="font-semibold">🍻 聚餐資訊</h2>
-        {o.diet && o.diet !== "normal" && <p className="text-sm text-leaf">{DIET_LABEL[o.diet]}（素食種類請向店家確認）</p>}
-        <PartyChips o={o} />
-        <p className="text-xs text-mute">包廂與包廂低消依分店不同，訂位時請向分店確認。</p>
-      </section>
+      {(o.diet && o.diet !== "normal") || Object.keys(o.party ?? {}).some((k) => k !== "roomSrc") ? (
+        <section className="space-y-2 rounded-2xl border border-oat-300/70 bg-card p-5">
+          <h2 className="font-semibold">🍻 聚餐資訊</h2>
+          {o.diet && o.diet !== "normal" && <p className="text-sm text-leaf">{DIET_LABEL[o.diet]}（素食種類請向店家確認）</p>}
+          <PartyChips o={o} />
+          {o.party?.room && <p className="text-xs text-mute">包廂與包廂低消依分店不同，訂位時請向分店確認。</p>}
+        </section>
+      ) : null}
 
       {o.details?.length ? (
         <section className="space-y-2 rounded-2xl border border-oat-300/70 bg-card p-5">

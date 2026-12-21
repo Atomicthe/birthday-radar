@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { getOffers, sortOffers } from "@/lib/data";
 import NearFinder from "./NearFinder";
 
-export const revalidate = 21600;
+export const revalidate = 86400;
 
 export const metadata: Metadata = {
   title: "我附近的壽星優惠：方圓 1 公里內的餐廳生日優惠",

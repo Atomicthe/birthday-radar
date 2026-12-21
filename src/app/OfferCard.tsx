@@ -8,15 +8,15 @@ export function mapsUrl(o: Offer, where = "") {
 
 const ROOM_LABEL = { yes: "有包廂", some: "部分分店有包廂", no: "無包廂" } as const;
 
-export function PartyChips({ o, compact = false }: { o: Offer; compact?: boolean }) {
+export function PartyChips({ o }: { o: Offer; compact?: boolean }) {
   const p = o.party ?? {};
   const chips: { t: string; known: boolean }[] = [];
   if (p.minSpend) chips.push({ t: `低消 $${p.minSpend.toLocaleString()}`, known: true });
   if (p.minPeople) chips.push({ t: `${p.minPeople} 人以上`, known: true });
   if (p.maxPeople) chips.push({ t: `上限 ${p.maxPeople} 人`, known: true });
   if (p.serviceFee) chips.push({ t: `服務費 ${p.serviceFee}%`, known: true });
+  // 包廂沒查到就不顯示（目前多數品牌查不到，顯示「未確認」只是雜訊）
   if (p.room) chips.push({ t: ROOM_LABEL[p.room], known: true });
-  else if (!compact) chips.push({ t: "包廂未確認", known: false });
   if (p.roomPeople) chips.push({ t: `包廂 ${p.roomPeople}`, known: true });
   if (p.roomMinSpend) chips.push({ t: `包廂低消 ${p.roomMinSpend}`, known: true });
   if (!chips.length) return null;

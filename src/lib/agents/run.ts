@@ -1,5 +1,5 @@
 import "server-only";
-import { CATEGORIES, isFood, STYLES, type Branch, type Offer, type Source } from "../offers";
+import { CATEGORIES, isFood, STYLES, styleVersion, type Branch, type Offer, type Source } from "../offers";
 import { SEED_OFFERS } from "../seed";
 import { readJson, tryLock, unlock, writeJson } from "../store";
 import { sendAlert } from "./alert";
@@ -56,7 +56,7 @@ export const K = { offers: "offers", queue: "queue", seen: "seen", runs: "runs",
 const MAX_AGE_DAYS = 400; // 太舊的文章不讀
 const READ_WORKERS = Number(process.env.READ_WORKERS || 4); // 同時讀幾篇文章
 const VERIFY_WORKERS = Number(process.env.VERIFY_WORKERS || 3); // 同時讀幾個官網
-const CHAIN_MAX = Number(process.env.CHAIN_MAX || 8); // 每輪最多讀幾個連鎖品牌的官網
+const CHAIN_MAX = Number(process.env.CHAIN_MAX || 4); // 每輪最多讀幾個連鎖品牌的官網
 const hostOf = (u: string) => {
   try {
     return new URL(u).hostname;
@@ -133,10 +133,12 @@ async function collectSignals(): Promise<Signal[]> {
     } catch {}
   }
   const known = new Set(SOURCES.map((s) => new URL(s.url).hostname));
-  return [...count].map(([site, n]) => ({ site, count: n, inSources: known.has(site) })).sort((a, b) => b.count - a.count).slice(0, 30);
+  return [...count].map(([site, n]) => ({ site, count: n, inSources: known.has(site) })).sort((a, b) => b.count - a.count).slice(0, 60);
 }
 
-export type RunOptions = { force?: boolean; timeBudgetMs?: number; runner?: string; onSaved?: () => Promise<void>; plan?: Partial<Plan> };
+/** 頁面更新：slugs＝有變動的品牌頁；lists＝列表頁（首頁、類別、地區…）要不要更新 */
+export type PageRefresh = { slugs: string[]; lists: boolean };
+export type RunOptions = { force?: boolean; timeBudgetMs?: number; runner?: string; onSaved?: (r: PageRefresh) => Promise<void>; plan?: Partial<Plan> };
 
 export async function runDaily({ force = false, timeBudgetMs = Number(process.env.RUN_TIME_BUDGET_MS || 210_000), runner = "vercel", onSaved, plan = {} }: RunOptions = {}): Promise<RunLog> {
   const started = Date.now();
@@ -178,32 +180,75 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     let history = history0 ?? [];
     const today = taipeiDay();
     const changes: Change[] = [];
+    // 產出追蹤：次要步驟連續 6 次執行都沒有新東西，就改成每 4 輪才跑 1 次；一有產出就恢復每輪跑（時間留給有產出的步驟）
+    const yields = ((meta as { stepYield?: Record<string, { zeros: number; skipped: number }> }).stepYield ??= {});
+    const STEP_NAME: Record<string, string> = { backfill: "回補舊文章", aiSites: "AI 推測官網", chains: "連鎖品牌", room: "包廂", osm: "OpenStreetMap 補分店" };
+    const shouldRun = (id: string) => {
+      const y = (yields[id] ??= { zeros: 0, skipped: 0 });
+      if (y.zeros < 6 || y.skipped >= 3) {
+        y.skipped = 0;
+        return true;
+      }
+      y.skipped++;
+      log.notes.push(`${STEP_NAME[id] ?? id}：最近 ${y.zeros} 次都沒有新東西，這輪先跳過（每 4 輪試 1 次）`);
+      return false;
+    };
+    const report = (id: string, n: number) => {
+      const y = (yields[id] ??= { zeros: 0, skipped: 0 });
+      y.zeros = n > 0 ? 0 : y.zeros + 1;
+    };
+    let roomFound = 0;
+    let osmFound = 0;
     let dirty = !offersRaw?.length; // 資料有變動、需要更新頁面
     let lastSave = Date.now();
 
-    const touched = new Set<string>(); // 有變動的品牌頁，最後通知搜尋引擎
+    const touched = new Set<string>(); // 有變動的品牌頁：最後只讓這幾頁重新產生，並通知搜尋引擎
+    // 存檔時跳過沒變的資料（省 Neon 寫入）：記住每一份上次寫進去的內容
+    const written = new Map<string, string>(
+      (
+        [
+          [K.queue, queueRaw],
+          [K.seen, seenRaw],
+          [K.meta, meta0],
+          [K.official, official0],
+          [K.branches, branches0],
+          [K.offers, offersRaw],
+          [K.history, history0],
+          [K.discovery, disc0],
+          [K.chains, chains0],
+        ] as [string, unknown][]
+      )
+        .filter(([, v]) => v != null)
+        .map(([k, v]) => [k, JSON.stringify(v)]),
+    );
+    const writeIfChanged = async (key: string, value: unknown) => {
+      const text = JSON.stringify(value);
+      if (written.get(key) === text) return;
+      await writeJson(key, value);
+      written.set(key, text);
+    };
     const save = async (final = false) => {
-      for (const c of changes) if (c.type !== "source") touched.add(c.slug);
+      for (const c of changes) if (c.type === "new" || (c.type === "update" && c.note !== "內容相同")) touched.add(c.slug);
       const seenTrimmed = Object.fromEntries(Object.entries(seen).sort((a, b) => b[1].at.localeCompare(a[1].at)).slice(0, 8000));
       log.changes += changes.filter((c) => c.type !== "update" || c.note !== "內容相同").length;
-      history = [...changes.splice(0).reverse(), ...history].slice(0, 2000);
+      if (changes.length) history = [...changes.splice(0).reverse(), ...history].slice(0, 2000);
       await Promise.all([
-        writeJson(K.queue, queue.slice(0, 1500)),
-        writeJson(K.seen, seenTrimmed),
-        writeJson(K.meta, meta),
-        writeJson(K.official, official),
-        writeJson(K.branches, branches),
-        writeJson(K.offers, offers),
-        writeJson(K.history, history),
-        writeJson(K.discovery, disc),
-        writeJson(K.chains, chains),
+        writeIfChanged(K.queue, queue.slice(0, 1500)),
+        writeIfChanged(K.seen, seenTrimmed),
+        writeIfChanged(K.meta, meta),
+        writeIfChanged(K.official, official),
+        writeIfChanged(K.branches, branches),
+        writeIfChanged(K.offers, offers),
+        writeIfChanged(K.history, history),
+        writeIfChanged(K.discovery, disc),
+        writeIfChanged(K.chains, chains),
         ai.save(),
       ]);
       lastSave = Date.now();
-      // 頁面只在整輪結束時更新一次（ISR 寫入額度有限）
-      if (dirty && final) {
+      // 頁面只在整輪結束時更新一次（ISR 寫入額度有限）：品牌頁只更新有變動的；列表頁最多每 6 小時
+      if (final && (dirty || touched.size)) {
+        await refreshPages(log, { slugs: [...touched], lists: dirty }, onSaved);
         dirty = false;
-        await refreshPages(log, onSaved);
       }
       if (!final) console.log(`[run] 已存檔：讀 ${log.read} 篇、AI ${ai.calls} 次、分店 ${log.branches}、座標 ${log.geocoded}`);
     };
@@ -257,7 +302,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
       const seeded = await seedTagPages(disc, today, timeLeft);
       if (seeded) log.notes.push(`找到 ${seeded} 個站內搜尋／標籤頁`);
     }
-    if (timeLeft() > 180_000) {
+    if (timeLeft() > 180_000 && shouldRun("backfill")) {
       const known = new Set(queue.map((q) => q.url));
       const bf = await backfillFromTags(
         disc,
@@ -271,6 +316,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         plan.backfillPages ?? 60,
       );
       if (bf.added) log.notes.push(`回補：翻了 ${bf.pages} 頁標籤頁，找到 ${bf.added} 篇舊文章`);
+      if (bf.pages) report("backfill", bf.added);
       log.discovered += bf.added;
     }
 
@@ -451,7 +497,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
 
     // ③-4 類型（火鍋的個人鍋／共鍋等，給「幫我選」用）：Flash Lite 一次 25 個品牌
     while (timeLeft() > 60_000 && aiPaced() && !aiBroken()) {
-      const batch = offers.filter((o) => (o.styleV ?? 0) < 1 && STYLES[o.category]).slice(0, 25);
+      const batch = offers.filter((o) => (o.styleV ?? 0) < styleVersion(o.category) && STYLES[o.category]).slice(0, 25);
       if (!batch.length) break;
       const r = await classifyStyles(ai, batch.map((o) => ({ slug: o.slug, brand: o.brand, category: o.category, text: [o.group, ...o.perks.map((p) => p.text), ...(o.details ?? []).map((d) => d.v)].filter(Boolean).join("／").slice(0, 120) })));
       if (!r.data) {
@@ -462,10 +508,11 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         const o = batch.find((x) => x.slug === it.slug);
         const allowed = o && STYLES[o.category];
         if (!o || !allowed) continue;
-        const styles = [...new Set(it.styles.filter((s) => allowed.includes(s)))].slice(0, 3);
+        const styles = [...new Set(it.styles.filter((s) => allowed.includes(s)))].slice(0, o.category === "drinks" ? 5 : 3);
         if (styles.length) o.styles = styles;
+        else if (o.category === "drinks") delete o.styles; // 舊的分類（手搖茶飲／果汁）不再適用
       }
-      for (const o of batch) o.styleV = 1;
+      for (const o of batch) o.styleV = styleVersion(o.category);
       dirty = true;
       await maybeSave();
     }
@@ -485,14 +532,18 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         [
           "AI 推測",
           async () => {
+            if (!shouldRun("aiSites")) return 0;
             let n = 0;
+            let asked = false;
             while (timeLeft() > 90_000 && aiPaced() && !aiBroken()) {
               const r = await sitesFromAi(ai, offers, official, today, timeLeft);
               if (r.failed) aiFails++;
               else aiFails = 0;
               n += r.found;
               if (!r.tried) break; // 全部問過了（60 天內不再問）
+              asked = true;
             }
+            if (asked) report("aiSites", n);
             return n;
           },
         ],
@@ -514,7 +565,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     }
 
     // ④-2 連鎖品牌清單 → 官網壽星頁：補沒有媒體寫過的品牌（清單每週更新；每輪最多讀 CHAIN_MAX 個官網）
-    if (timeLeft() > 150_000) {
+    if (timeLeft() > 150_000 && shouldRun("chains")) {
       try {
         const note = await refreshChainList(chains, offers, today);
         if (note) log.notes.push(note);
@@ -535,6 +586,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
           for (const c of r.changes) touched.add(c.slug);
         }
         if (r.checked) log.notes.push(`連鎖品牌：讀了 ${r.checked} 個官網${r.added.length ? `，新增 ${r.added.join("、")}` : "，這輪沒有新的壽星優惠"}`);
+        if (r.checked) report("chains", r.added.length);
       } catch (e) {
         log.errors.push(`連鎖品牌：${(e as Error).message.slice(0, 80)}`);
       }
@@ -559,6 +611,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         const r = await crawlOfficial(ai, o, offers, official, branches, today, timeLeft);
         changes.push(...r.changes);
         if (r.changes.length || r.branches) dirty = true;
+        if (r.branches) touched.add(o.slug);
         log.branches += r.branches;
         log.officialCrawled++;
         if (r.aiFailed) {
@@ -572,13 +625,15 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     }
     });
 
-    // ⑤-2 包廂：官網首頁和「包廂／訂位／宴會」頁有寫到包廂，才請 Decision 2 判斷（每 60 天查一次）
+    // ⑤-2 包廂：官網首頁和「包廂／訂位／宴會」頁有寫到包廂，才請 Decision 2 判斷（每 180 天查一次，每輪最多 5 個；一直查不到就降頻）
+    const roomRun = shouldRun("room");
+    let roomTried = 0;
     for (const o of offers) {
-      if (timeLeft() < 90_000) break;
+      if (!roomRun || timeLeft() < 90_000 || roomTried >= 5) break;
       if (!o.website || !isFood(o) || o.party?.room) continue;
-      if (o.roomAt && Date.parse(today) - Date.parse(o.roomAt) < 60 * 86400_000) continue;
-      o.roomAt = today;
-      dirty = true;
+      if (o.roomAt && Date.parse(today) - Date.parse(o.roomAt) < 180 * 86400_000) continue;
+      roomTried++;
+      o.roomAt = today; // 只是查過的日期，不用更新頁面
       try {
         if (!(await allowedByRobots(o.website))) continue;
         const home = await getText(o.website);
@@ -611,10 +666,14 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
           o.party = { ...o.party, room, roomSrc: o.website };
           log.notes.push(`${o.brand}：官網寫到包廂 → ${label[room]}`);
           touched.add(o.slug);
+          dirty = true;
+          roomFound++;
         }
       } catch {}
       await maybeSave();
     }
+
+    if (roomTried) report("room", roomFound);
 
     // ⑥ 分店地址 → 約略座標（每秒 1 次，不花 AI）
     for (const list of Object.values(branches)) {
@@ -640,19 +699,24 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
       const due = offers
         .filter((o) => (isFood(o) || ["cafe", "dessert", "drinks", "bakery"].includes(o.category)) && (!o.osmAt || Date.parse(today) - Date.parse(o.osmAt) >= 30 * 86400_000))
         .sort((a, b) => (branches[a.slug]?.length ?? 0) - (branches[b.slug]?.length ?? 0));
-      for (const o of due) {
+      const osmRun = due.length > 0 && shouldRun("osm");
+      let osmTried = 0;
+      for (const o of osmRun ? due : []) {
         if (timeLeft() < 120_000) break;
-        o.osmAt = today;
-        dirty = true;
+        osmTried++;
+        o.osmAt = today; // 只是查過的日期，不用更新頁面
         const found = await osmBranches(o, branches[o.slug] ?? [], today, timeLeft).catch(() => []);
         if (found.length) {
           branches[o.slug] = [...(branches[o.slug] ?? []), ...found];
           log.branches += found.length;
           log.notes.push(`${o.brand}：從 OpenStreetMap 補了 ${found.length} 間分店（${[...new Set(found.map((b) => b.city.slice(0, 2)))].join("、")}）`);
           touched.add(o.slug);
+          dirty = true;
+          osmFound += found.length;
         }
         await maybeSave();
       }
+      if (osmTried) report("osm", osmFound);
     }
 
     log.queueLeft = queue.length;
@@ -688,16 +752,21 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
 }
 
 /** 讓網站頁面在背景更新：在 Next 裡直接 revalidateTag；在 GitHub Actions 裡呼叫網站的 /api/revalidate */
-async function refreshPages(log: RunLog, onSaved?: () => Promise<void>) {
+async function refreshPages(log: RunLog, r: PageRefresh, onSaved?: (r: PageRefresh) => Promise<void>) {
   if (onSaved) {
-    await onSaved().catch((e) => log.notes.push(`頁面更新失敗：${(e as Error).message}`));
+    await onSaved(r).catch((e) => log.notes.push(`頁面更新失敗：${(e as Error).message}`));
+    if (r.slugs.length) log.notes.push(`通知 ${r.slugs.length} 個品牌頁重新產生`);
     return;
   }
   try {
     const { revalidateTag } = await import("next/cache");
     const { mayRevalidate } = await import("../revalidate-gate");
+    const { brandTag } = await import("../data");
+    for (const s of r.slugs.slice(0, 200)) revalidateTag(brandTag(s), "max");
+    if (r.slugs.length) log.notes.push(`通知 ${r.slugs.length} 個品牌頁重新產生`);
+    if (!r.lists) return;
     if (!(await mayRevalidate())) {
-      log.notes.push("頁面 6 小時內更新過，這次不更新（省 ISR 額度）");
+      log.notes.push("列表頁 6 小時內更新過，這次不更新（省 ISR 額度）");
       return;
     }
     revalidateTag("offers", "max");

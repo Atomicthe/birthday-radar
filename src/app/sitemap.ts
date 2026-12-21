@@ -3,12 +3,12 @@ import { getOffers } from "@/lib/data";
 import { usedCategories, usedTags } from "@/lib/offers";
 import { SITE_URL } from "@/lib/site";
 
-export const revalidate = 21600;
+export const revalidate = 86400;
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const OFFERS = await getOffers();
   const paths = [
-    "/", "/offers", "/party", "/me", "/about", "/near", "/area", "/veg", "/cake",
+    "/", "/offers", "/party", "/me", "/about", "/near", "/area", "/veg", "/cake", "/drinks",
     ...OFFERS.map((o) => `/brand/${o.slug}`),
     ...usedCategories(OFFERS).map((c) => `/category/${c}`),
     ...usedTags(OFFERS).map((t) => `/tag/${t}`),

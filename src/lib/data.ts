@@ -26,8 +26,9 @@ async function loadOffers(): Promise<Offer[]> {
   }
 }
 
-// 所有頁面共用同一份快取（每 6 小時最多讀一次資料庫）；每日流程有新資料時用 revalidateTag(…, "max") 讓它在背景更新
-export const getOffers = unstable_cache(loadOffers, ["offers-v1"], { revalidate: 21600, tags: [OFFERS_TAG] });
+// 所有頁面共用同一份快取（平常每天最多讀一次資料庫）；每日流程有新資料時用 revalidateTag(…, "max") 讓它在背景更新（最多每 6 小時）
+// 時間到自動重做也算 ISR 寫入，所以保底更新拉長到 1 天，有變動時靠 agent 通知
+export const getOffers = unstable_cache(loadOffers, ["offers-v1"], { revalidate: 86400, tags: [OFFERS_TAG] });
 
 export async function getOffer(slug: string) {
   return (await getOffers()).find((o) => o.slug === slug);
@@ -48,4 +49,35 @@ async function loadBranches(): Promise<Record<string, Branch[]>> {
     throw e;
   }
 }
-export const getBranches = unstable_cache(loadBranches, ["branches-v1"], { revalidate: 21600, tags: [OFFERS_TAG] });
+export const getBranches = unstable_cache(loadBranches, ["branches-v1"], { revalidate: 86400, tags: [OFFERS_TAG] });
+
+/**
+ * 品牌頁專用：每個品牌一份快取、各自一個標記（brand:<slug>）。
+ * 每日流程只讓「這次有變動」的品牌頁重新產生，不會因為一個品牌更新就讓全部品牌頁重做（省 ISR 寫入額度）。
+ */
+export const brandTag = (slug: string) => `brand:${slug}`;
+export function getBrand(slug: string) {
+  return unstable_cache(
+    async () => {
+      const [offers, branches] = await Promise.all([loadOffers(), loadBranches()]);
+      const o = offers.find((x) => x.slug === slug);
+      if (!o) return null;
+      const related = offers.filter((x) => x.slug !== o.slug && (x.group ? x.group === o.group : x.category === o.category)).slice(0, 4);
+      return { o, branches: branches[slug] ?? [], related };
+    },
+    ["brand-v1", slug],
+    { revalidate: 7 * 86400, tags: [brandTag(slug)] },
+  )();
+}
+
+/** 首頁用的統計：最後一次成功執行的時間 */
+async function loadLastRun(): Promise<string | null> {
+  try {
+    const runs = (await readJson<{ at: string; ms: number; errors: string[] }[]>("runs")) ?? [];
+    const ok = runs.find((r) => !r.errors?.some((e) => e.startsWith("流程中斷")));
+    return ok ? new Date(Date.parse(ok.at) + (ok.ms ?? 0)).toISOString() : null;
+  } catch {
+    return null;
+  }
+}
+export const getLastRun = unstable_cache(loadLastRun, ["last-run-v1"], { revalidate: 86400, tags: [OFFERS_TAG] });

@@ -193,6 +193,8 @@ export function trustOf(o: Offer, today = new Date()): Trust {
 export const needsAdvance = (o: Offer) => (o.advance ?? []).some((a) => a.kind !== "daysBefore");
 
 /** 各類別的「類型」選項（給幫我選與篩選用；AI 只能從這裡挑） */
+/** 類型選項改版時，那個類別的品牌要重新標一次（手搖飲 2026-12-21 改成口味分類） */
+export const styleVersion = (c: Category) => (c === "drinks" ? 2 : 1);
 export const STYLES: Partial<Record<Category, string[]>> = {
   hotpot: ["個人鍋", "共鍋", "麻辣鍋", "壽喜燒", "涮涮鍋", "吃到飽", "海鮮鍋", "養生鍋"],
   bbq: ["吃到飽", "單點", "日式燒肉", "韓式烤肉", "桌邊代烤"],
@@ -206,7 +208,7 @@ export const STYLES: Partial<Record<Category, string[]>> = {
   bar: ["居酒屋", "酒吧", "啤酒餐廳", "熱炒"],
   cafe: ["咖啡廳", "早午餐", "下午茶"],
   dessert: ["生日蛋糕", "冰品", "甜點店", "巧克力"],
-  drinks: ["手搖茶飲", "果汁", "咖啡外帶"],
+  drinks: ["純茶", "奶茶", "鮮奶茶", "水果茶", "果汁・冰沙", "咖啡", "黑糖・珍珠", "多多・檸檬", "芋頭・穀物", "氣泡・特調"],
   fun: ["樂園", "電影", "KTV", "密室・桌遊", "運動"],
 };
 

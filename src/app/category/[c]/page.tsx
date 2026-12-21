@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { CATEGORIES, usedCategories, type Category } from "@/lib/offers";
@@ -35,6 +36,16 @@ export default async function CategoryPage({ params }: { params: Promise<{ c: st
   return (
     <div className="space-y-4">
       <h1 className="text-xl font-bold">{cat.emoji} {cat.seo}（{list.length}）</h1>
+      {c === "drinks" && (
+        <Link href="/drinks" className="flex items-center gap-2 rounded-2xl border border-accent/40 bg-accent-50 px-4 py-3 text-sm">
+          🧋 <b>依口味找</b>：奶茶、鮮奶茶、水果茶、咖啡… <span className="ml-auto text-accent">→</span>
+        </Link>
+      )}
+      {(c === "dessert" || c === "bakery") && (
+        <Link href="/cake" className="flex items-center gap-2 rounded-2xl border border-accent/40 bg-accent-50 px-4 py-3 text-sm">
+          🎂 <b>找附近的蛋糕店</b>（含沒有壽星優惠的） <span className="ml-auto text-accent">→</span>
+        </Link>
+      )}
       {!list.length && <p className="text-sm text-mute">這個類別還在整理中，每天自動更新。</p>}
       {list.length > 0 && <OfferBrowser offers={list} lockCat />}
     </div>

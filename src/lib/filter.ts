@@ -39,6 +39,8 @@ export function matchesParty(o: Offer, people: number, budget: number) {
 }
 
 const hasRoom = (o: Offer) => o.party?.room === "yes" || o.party?.room === "some";
+/** 有沒有任何品牌查到包廂資料；一個都沒有就不顯示包廂篩選 */
+export const hasRoomData = (offers: Offer[]) => offers.some((o) => o.party?.room);
 
 /** 除了「包廂」以外的條件都符合 */
 export function baseMatch(o: Offer, f: F, c: Ctx): boolean {

@@ -23,15 +23,33 @@ export const SOURCES: FeedSource[] = [
   { id: "yam", name: "蕃薯藤", url: "https://n.yam.com/NewsSitemap.xml", index: 2 },
   { id: "storm", name: "風傳媒", url: "https://www.storm.mg/sitemaps/1/sitemap.xml", index: 2 },
   { id: "moonvoke", name: "Moonvoke", url: "https://moonvoke.com/rss.xml" },
+  // 2026-12-21 加入（實測 200 可讀；robots.txt 每次執行時仍會檢查）
+  { id: "ettoday", name: "ETtoday", url: "https://www.ettoday.net/news-sitemap.xml" },
+  { id: "ettoday-travel", name: "ETtoday 旅遊雲", url: "https://travel.ettoday.net/news-sitemap.xml" },
+  { id: "ettoday-life", name: "ETtoday 生活", url: "https://feeds.feedburner.com/ettoday/lifestyle" },
+  { id: "cna", name: "中央社", url: "https://www.cna.com.tw/googlenewssitemap_fromremote_cfp.xml" },
+  { id: "ltn-life", name: "自由時報生活", url: "https://news.ltn.com.tw/rss/life.xml" },
+  { id: "udn-life", name: "聯合新聞網生活", url: "https://udn.com/rssfeed/news/2/6649" },
+  { id: "mirrormedia", name: "鏡週刊", url: "https://www.mirrormedia.mg/rss/rss.xml" },
+  { id: "yahoo-life", name: "Yahoo 生活", url: "https://tw.news.yahoo.com/rss/lifestyle" },
+  { id: "yahoo-money", name: "Yahoo 消費", url: "https://tw.news.yahoo.com/rss/consumption" },
+  { id: "ctee-life", name: "工商時報生活", url: "https://www.ctee.com.tw/rss_web/livenews/life" },
+  { id: "elle", name: "ELLE 台灣", url: "https://www.elle.com/tw/sitemap_google_news.xml" },
+  { id: "cosmo", name: "Cosmopolitan 台灣", url: "https://www.cosmopolitan.com/tw/sitemap_google_news.xml" },
+  { id: "bazaar", name: "Harper's BAZAAR 台灣", url: "https://www.harpersbazaar.com/tw/sitemap_google_news.xml" },
+  { id: "foodnext", name: "食力", url: "https://www.foodnext.net/rss" },
 ];
 
 /** 標題要有這些字才讀內文（省 Gemini 額度） */
-export const TITLE_KEYWORDS = /壽星|生日優惠|生日月|生日禮|生日當天|生日當月|生日當週|慶生優惠|慶生餐廳|生日券|生日免費|會員生日|生日餐/;
+export const TITLE_KEYWORDS = /壽星|生日優惠|生日月|生日禮|生日當天|生日當月|生日當週|慶生|生日券|生日免費|會員生日|生日餐|生日送|生日獨享|生日折扣|生日蛋糕/;
 /** 包廂、聚餐類文章（只用來補已收錄品牌的包廂資訊） */
 export const ROOM_KEYWORDS = /包廂|聚餐餐廳|尾牙|春酒|宴客|家庭聚會|聚餐推薦/;
 
 /** Google 新聞只當「雷達」：統計哪些網站常寫壽星優惠，提示可以加進來源（連結本身無法直接讀） */
-export const SIGNAL_QUERIES = ["壽星優惠", "生日優惠", "壽星 免費", "生日 吃到飽"];
+export const SIGNAL_QUERIES = [
+  "壽星優惠", "生日優惠", "壽星 免費", "生日 吃到飽", "壽星 火鍋", "壽星 燒肉", "壽星 甜點", "生日 手搖飲",
+  "生日 蛋糕 優惠", "壽星 住宿", "壽星 樂園", "會員 生日禮", "慶生 餐廳", "生日當月 優惠", "生日 買一送一",
+];
 
 /** 不收的網域（香港、中國等非台灣媒體） */
 export const FOREIGN = /\.hk$|\.hk\/|hk01|ulifestyle|am730|stheadline|hket|mingpao|on\.cc|\.cn$|\.cn\/|\.sg$|\.my$/;

@@ -10,6 +10,19 @@ import { WherePicker, Sheet } from "./WhereSheet";
 type Opt = { key: string; emoji: string; label: string; apply?: (f: F) => F; href?: string; note?: string };
 type Step = { id: string; q: string; sub?: string; skip: (f: F) => boolean; options: (f: F) => Opt[] };
 
+/** 魔法棒＋星星：「幫我選」的固定圖示（不用表情符號，各平台長得一樣） */
+function WandIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M4 20 14.5 9.5" />
+      <path d="m13 8 3 3" />
+      <path d="M18 2.5v3M16.5 4h3" />
+      <path d="M20 9.5v2M19 10.5h2" />
+      <path d="M9.5 3v2M8.5 4h2" />
+    </svg>
+  );
+}
+
 const GROUP_EMOJI = { food: "🍽️", sweet: "🍰", life: "🎡" } as const;
 
 /**
@@ -17,7 +30,7 @@ const GROUP_EMOJI = { food: "🍽️", sweet: "🍰", life: "🎡" } as const;
  * 會先套用頁面上已經選好的條件（例如已經選了火鍋，就直接問個人鍋還是共鍋），已經決定的題目跳過；
  * 每個選項都顯示選了之後剩幾家，0 家的選項不顯示；剩 6 家以下就直接看結果。
  */
-export default function Wizard({ offers, f, setF, ctx, party }: { offers: Offer[]; f: F; setF: (f: F) => void; ctx: Ctx; party: boolean }) {
+export default function Wizard({ offers, f, setF, ctx, party, roomData = false }: { offers: Offer[]; f: F; setF: (f: F) => void; ctx: Ctx; party: boolean; roomData?: boolean }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<F>(f);
   const [done, setDone] = useState<string[]>([]);
@@ -67,8 +80,8 @@ export default function Wizard({ offers, f, setF, ctx, party }: { offers: Offer[
       {
         id: "room",
         q: "需要包廂嗎？",
-        sub: "包廂資料還在蒐集，選「要」會先列確認有包廂的，再列可以打電話問的",
-        skip: () => !party,
+        sub: "選「要」會先列確認有包廂的，再列可以打電話問的",
+        skip: () => !party || !roomData,
         options: () => [
           { key: "need", emoji: "🚪", label: "要包廂", apply: (x) => ({ ...x, room: "need" }) },
           { key: "any", emoji: "🪑", label: "不需要", apply: (x) => ({ ...x, room: "any" }) },
@@ -154,7 +167,7 @@ export default function Wizard({ offers, f, setF, ctx, party }: { offers: Offer[
         ],
       },
     ],
-    [party, w.pos, w.area, groupPick],
+    [party, roomData, w.pos, w.area, groupPick],
   );
 
   const results = filterOffers(offers, draft, ctx);
@@ -210,12 +223,15 @@ export default function Wizard({ offers, f, setF, ctx, party }: { offers: Offer[
       <button
         type="button"
         onClick={start}
-        className="wiz-fab fixed bottom-[calc(env(safe-area-inset-bottom)+92px)] right-4 z-40 flex items-center gap-1.5 rounded-full bg-ink px-4 py-3 text-sm font-semibold text-oat shadow-xl shadow-black/20 transition hover:scale-105 md:bottom-8"
+        className="wiz-fab fixed bottom-[calc(env(safe-area-inset-bottom)+92px)] right-4 z-40 flex items-center gap-2 rounded-full bg-gradient-to-br from-accent to-[color-mix(in_srgb,var(--c-accent)_70%,#000)] py-2 pl-2 pr-4 text-sm font-semibold text-white shadow-lg shadow-accent/30 ring-1 ring-white/20 transition hover:scale-105 active:scale-95 md:bottom-8"
         aria-label="幫我選"
       >
-        <span className="text-lg leading-none">🎯</span> 幫我選
+        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-white/20">
+          <WandIcon />
+        </span>
+        幫我選
       </button>
-      <Sheet open={open} onClose={() => setOpen(false)} title="🎯 幫我選">
+      <Sheet open={open} onClose={() => setOpen(false)} title="✨ 幫我選">
         <div className="mb-3 flex items-center justify-between text-xs text-mute">
           <span>
             符合 <b className="text-base text-accent">{results.length}</b> 家

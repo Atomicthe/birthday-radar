@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { CATEGORIES, CATEGORY_GROUPS, GIFTS, STYLES, TAGS, giftKinds, type Category, type GiftKind, type Offer, type Tag } from "@/lib/offers";
-import { EMPTY, filterOffers, roomUnknown, type F, type When } from "@/lib/filter";
+import { EMPTY, filterOffers, hasRoomData, roomUnknown, type F, type When } from "@/lib/filter";
 import { useCtx } from "@/lib/use-ctx";
 import { fmtDist } from "@/lib/where";
 import OfferCard from "./OfferCard";
@@ -55,6 +55,7 @@ export default function OfferBrowser({ offers, party = false, initial = {}, lock
   }, []);
 
   const list = useMemo(() => filterOffers(offers, f, ctx), [offers, f, ctx]);
+  const roomData = useMemo(() => hasRoomData(offers), [offers]);
   const maybeRoom = useMemo(() => (f.room === "need" ? roomUnknown(offers, f, ctx) : []), [offers, f, ctx]);
   const cats = useMemo(() => [...new Set(offers.map((o) => o.category))], [offers]);
   const styles = useMemo(() => {
@@ -120,13 +121,15 @@ export default function OfferBrowser({ offers, party = false, initial = {}, lock
                   <option value={3000}>$3,000</option>
                 </select>
               </label>
-              <div className="text-sm">
-                <span className="mb-1 block text-xs text-mute">包廂</span>
-                <div className="flex gap-2">
-                  <button type="button" className={chip(f.room === "any")} onClick={() => set({ room: "any" })}>不需要</button>
-                  <button type="button" className={chip(f.room === "need")} onClick={() => set({ room: "need" })}>要包廂</button>
+              {roomData && (
+                <div className="text-sm">
+                  <span className="mb-1 block text-xs text-mute">包廂</span>
+                  <div className="flex gap-2">
+                    <button type="button" className={chip(f.room === "any")} onClick={() => set({ room: "any" })}>不需要</button>
+                    <button type="button" className={chip(f.room === "need")} onClick={() => set({ room: "need" })}>要包廂</button>
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           </>
         )}
@@ -230,7 +233,7 @@ export default function OfferBrowser({ offers, party = false, initial = {}, lock
         </details>
       )}
 
-      <Wizard offers={offers} f={f} setF={setF} ctx={ctx} party={party} />
+      <Wizard offers={offers} f={f} setF={setF} ctx={ctx} party={party} roomData={roomData} />
     </div>
   );
 }

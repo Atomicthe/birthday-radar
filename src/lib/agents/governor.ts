@@ -69,17 +69,19 @@ export async function makePlan(): Promise<Plan> {
   }
 
   // ④ 新增優先：待讀太多就先消化、少翻頁、少驗證
-  let backfillPages = 60;
+  // 連鎖品牌實測約 27 家才 1 家在官網寫壽星優惠 → 平常少讀，時間留給讀文章和回補
+  let backfillPages = 120;
   let verifyMax = 20;
-  let chainMax = 8;
+  let chainMax = 4;
   if (idle && backlog === 0) {
-    chainMax = 12;
-    reasons.push("沒有新文章 → 多讀幾個連鎖品牌官網（12 個）找新品牌");
+    chainMax = 6;
+    backfillPages = 200;
+    reasons.push("沒有新文章 → 多翻標籤頁（200 頁）、多讀幾個連鎖品牌官網（6 個）");
   }
   if (backlog > 100) {
-    backfillPages = 10;
+    backfillPages = 20;
     verifyMax = 3;
-    chainMax = 3;
+    chainMax = 1;
     reasons.push(`待讀堆了 ${backlog} 篇 → 先讀文章，少翻標籤頁、少驗證`);
   } else if (backlog > 20) {
     verifyMax = 8;

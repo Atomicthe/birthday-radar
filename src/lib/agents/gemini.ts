@@ -62,8 +62,13 @@ export class GeminiSession {
   remaining() {
     return Math.max(0, dailyCap() - Object.values(this.today.calls).reduce((a, b) => a + b, 0));
   }
+  private savedText = "";
   async save() {
+    // 沒變就不寫（省 Neon）
+    const text = JSON.stringify(this.usage);
+    if (text === this.savedText) return;
     await writeJson(USAGE_KEY, this.usage);
+    this.savedText = text;
   }
 
   /**

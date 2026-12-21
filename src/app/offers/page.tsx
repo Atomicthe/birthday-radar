@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import { getOffers, sortOffers } from "@/lib/data";
 import OfferBrowser from "../OfferBrowser";
 
-// 每 6 小時最多重新產生一次；資料庫連不上時保留上一版
-export const revalidate = 21600;
+// 平常每天最多重新產生一次（資料有變動時 agent 會另外通知，最多每 6 小時）；資料庫連不上時保留上一版
+export const revalidate = 86400;
 
 
 export const metadata: Metadata = {

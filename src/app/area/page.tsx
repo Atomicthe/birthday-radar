@@ -3,7 +3,7 @@ import Link from "next/link";
 import { getBranches, getOffers } from "@/lib/data";
 import { cityStats } from "@/lib/places";
 
-export const revalidate = 21600;
+export const revalidate = 86400;
 
 export const metadata: Metadata = {
   title: "各縣市壽星優惠：台北、台中、高雄…依地區找",

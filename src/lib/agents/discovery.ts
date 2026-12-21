@@ -166,8 +166,8 @@ const decodeURIComponentSafe = (u: string) => {
 };
 
 /**
- * 回補舊文章：翻標籤頁（最多 5 頁），把還沒讀過的壽星文章放進待讀清單。
- * 每個標籤頁 7 天翻一次；連續 3 次都沒新文章就改 30 天。每次讀頁之間隔 1.5 秒。
+ * 回補舊文章：翻標籤頁（最多 10 頁），把還沒讀過的壽星文章放進待讀清單。
+ * 每個標籤頁 3 天翻一次；連續 3 次都沒新文章就改 14 天。每次讀頁之間隔 1.5 秒。
  */
 export async function backfillFromTags(
   state: DiscoveryState,
@@ -180,14 +180,14 @@ export async function backfillFromTags(
   let pages = 0;
   let added = 0;
   const due = Object.entries(state.tagPages)
-    .filter(([, t]) => !t.lastAt || Date.parse(today) - Date.parse(t.lastAt) >= (t.empty >= 3 ? 30 : 7) * 86400_000)
+    .filter(([, t]) => !t.lastAt || Date.parse(today) - Date.parse(t.lastAt) >= (t.empty >= 3 ? 14 : 3) * 86400_000)
     .sort((a, b) => (a[1].lastAt ?? "").localeCompare(b[1].lastAt ?? ""));
   for (const [url, t] of due) {
     if (timeLeft() < 120_000 || pages >= maxPages) break;
     t.lastAt = today;
     let next: string | undefined = url;
     let newHere = 0;
-    for (let n = 0; next && n < 5 && pages < maxPages && timeLeft() > 90_000; n++) {
+    for (let n = 0; next && n < 10 && pages < maxPages && timeLeft() > 90_000; n++) {
       if (!(await allowedByRobots(next))) break;
       const p = await getText(next).catch(() => null);
       pages++;
@@ -210,12 +210,15 @@ export async function backfillFromTags(
   return { pages, added };
 }
 
-const TAG_PATTERNS = (k: string) => [`/tag/${k}`, `/tags/${k}`, `/topic/${k}`, `/keyword/${k}`, `/search?q=${k}`, `/search/${k}`, `/?s=${k}`, `/search?keyword=${k}`];
+const TAG_PATTERNS = (k: string) => [`/tag/${k}`, `/tags/${k}`, `/topic/${k}`, `/keyword/${k}`, `/search?q=${k}`, `/search/${k}`, `/?s=${k}`, `/search?keyword=${k}`, `/search?query=${k}`, `/search/tag/${k}`];
 // 壽星文章，以及「包廂、聚餐」文章（補包廂資訊用）
-const SEARCH_WORDS: [string, "room" | undefined][] = [["壽星優惠", undefined], ["生日優惠", undefined], ["包廂餐廳", "room"], ["聚餐餐廳", "room"]];
+const SEARCH_WORDS: [string, "room" | undefined][] = [
+  ["壽星優惠", undefined], ["生日優惠", undefined], ["壽星", undefined], ["生日禮", undefined], ["慶生", undefined], ["生日當月", undefined],
+  ["包廂餐廳", "room"], ["聚餐餐廳", "room"],
+];
 
 /**
- * 主動找站內搜尋／標籤頁：每個來源網站每 30 天試一次常見網址（robots.txt 不允許的不試），
+ * 主動找站內搜尋／標籤頁：每個來源網站每 14 天試一次常見網址（robots.txt 不允許的不試），
  * 頁面上有 3 篇以上壽星文章連結才收進標籤頁清單。
  */
 export async function seedTagPages(state: DiscoveryState, today: string, timeLeft: () => number) {
@@ -224,14 +227,17 @@ export async function seedTagPages(state: DiscoveryState, today: string, timeLef
   for (const src of [...SOURCES, ...state.extra]) {
     if (timeLeft() < 150_000) break;
     const host = new URL(src.url).hostname;
-    if (m[host] && Date.parse(today) - Date.parse(m[host]) < 30 * 86400_000) continue;
-    m[host] = today;
+    if (/feedburner/.test(host) || (m[host] && Date.parse(today) - Date.parse(m[host]) < 14 * 86400_000)) continue;
     for (const [w, kind] of SEARCH_WORDS)
       for (const p of TAG_PATTERNS(encodeURIComponent(w))) {
+        if (timeLeft() < 150_000) return found; // 這個網站還沒試完，下一輪接著試
         const u = `https://${host}${p}`;
         if (state.tagPages[u] || !(await allowedByRobots(u))) continue;
         const r = await getText(u).catch(() => null);
-        if (!r || r.status !== 200) continue;
+        if (!r || r.status !== 200) {
+          await sleep(300); // 對同一個網站不要連續狂打
+          continue;
+        }
         const want = kind === "room" ? ROOM_KEYWORDS : TITLE_KEYWORDS;
         const n = linksOf(r.text, r.finalUrl).filter((l) => want.test(l.text) && l.text.length >= (kind === "room" ? 12 : 8)).length;
         if (n >= 3) {
@@ -240,6 +246,7 @@ export async function seedTagPages(state: DiscoveryState, today: string, timeLef
         }
         await sleep(800);
       }
+    m[host] = today; // 全部試完才記錄，中途時間不夠的下一輪接著試
   }
   return found;
 }

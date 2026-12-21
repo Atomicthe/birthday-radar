@@ -1,52 +1,38 @@
 import Link from "next/link";
-import { getBranches, getOffers, sortOffers } from "@/lib/data";
+import { getBranches, getLastRun, getOffers, sortOffers } from "@/lib/data";
 import { CATEGORIES, CATEGORY_GROUPS, TAGS, usedTags, type Category } from "@/lib/offers";
 import { cityStats } from "@/lib/places";
 import HomeStart from "./HomeStart";
 import MyBirthday from "./MyBirthday";
 import OfferCard from "./OfferCard";
-import TaiwanMap, { type MapCity } from "./TaiwanMap";
 
-// 每 6 小時最多重新產生一次；資料庫連不上時保留上一版
-export const revalidate = 21600;
+// 平常每天最多重新產生一次（資料有變動時 agent 會另外通知，最多每 6 小時）；資料庫連不上時保留上一版
+export const revalidate = 86400;
+
+/** 頁面產生當下往回算 7 天（ISR 頁面，不在瀏覽器重算） */
+const withinWeek = (iso: string) => Date.now() - Date.parse(iso) < 7 * 86400_000;
+
+const fmtTime = (iso: string) =>
+  new Intl.DateTimeFormat("zh-TW", { timeZone: "Asia/Taipei", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(iso));
 
 export default async function Home() {
-  const [OFFERS, BRANCHES] = await Promise.all([getOffers(), getBranches()]);
-  const ranked = sortOffers(OFFERS);
-  const rank = new Map(ranked.map((o, i) => [o.slug, i]));
-  const bySlug = new Map(OFFERS.map((o) => [o.slug, o]));
-  const stats = cityStats(OFFERS, BRANCHES);
-
-  // 地圖：每個縣市挑最有名（來源多、有查證）的品牌，標點用該縣市的真實分店座標
-  const mapCities: MapCity[] = stats.map((c) => ({
-    id: c.id,
-    name: c.name,
-    short: c.short,
-    count: c.brands.length,
-    spots: [...c.brands]
-      .sort((a, b) => (rank.get(a) ?? 1e9) - (rank.get(b) ?? 1e9))
-      .slice(0, 6)
-      .map((slug) => {
-        const o = bySlug.get(slug)!;
-        const list = (BRANCHES[slug] ?? []).filter((b) => b.city === c.name);
-        const b = list.find((x) => x.lat) ?? list[0];
-        return { slug, brand: o.brand, emoji: CATEGORIES[o.category]?.emoji ?? "🍽️", perk: o.perks[0]?.text ?? "", place: b ? `${b.district} ${b.name}` : "", ...(b?.lat && { lat: b.lat, lon: b.lon }) };
-      }),
-  }));
-
+  const [OFFERS, BRANCHES, lastRun] = await Promise.all([getOffers(), getBranches(), getLastRun()]);
+  const live = OFFERS.filter((o) => !o.expired);
   const counts = OFFERS.reduce<Record<string, number>>((a, o) => ((a[o.category] = (a[o.category] ?? 0) + 1), a), {});
   const freeMeal = sortOffers(OFFERS.filter((o) => o.tags.includes("free-meal"))).slice(0, 6);
   const fresh = [...OFFERS].sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? "") || b.lastSeen.localeCompare(a.lastSeen)).slice(0, 6);
   const branchTotal = Object.values(BRANCHES).reduce((n, l) => n + l.length, 0);
-  // 地圖點縣市後展開：縣市 → 行政區 → 有分店的品牌
-  const districts: Record<string, Record<string, string[]>> = {};
-  for (const [slug, list] of Object.entries(BRANCHES)) {
-    if (!bySlug.has(slug)) continue;
-    for (const b of list) {
-      const d = ((districts[b.city] ??= {})[b.district] ??= []);
-      if (!d.includes(slug)) d.push(slug);
-    }
-  }
+  const perkTotal = live.reduce((n, o) => n + o.perks.length, 0);
+  const cityTotal = cityStats(OFFERS, BRANCHES).filter((c) => c.brands.length).length;
+  const official = OFFERS.filter((o) => o.verifiedAt).length;
+  const sourceTotal = new Set(OFFERS.flatMap((o) => o.sources.map((s) => s.url))).size;
+  const thisWeek = live.filter((o) => o.createdAt && withinWeek(o.createdAt)).length;
+  const stats = [
+    { n: live.length, unit: "個品牌", sub: thisWeek && thisWeek < live.length ? `本週新增 ${thisWeek} 個` : "每小時自動增加" },
+    { n: perkTotal, unit: "項壽星優惠", sub: "免費、折扣、送禮" },
+    { n: branchTotal, unit: "間分店", sub: cityTotal ? `遍布 ${cityTotal} 個縣市` : "依距離找" },
+    { n: sourceTotal, unit: "篇來源", sub: official ? `${official} 個已對照官網` : "媒體與官網" },
+  ];
 
   return (
     <div className="space-y-10">
@@ -66,7 +52,7 @@ export default async function Home() {
           ))}
         </div>
         <p className="inline-flex items-center gap-1.5 rounded-full border border-oat-300 bg-card px-3 py-1 text-xs text-mute">
-          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-leaf" /> 每天自動更新・{OFFERS.length} 個品牌{branchTotal ? `・${branchTotal.toLocaleString()} 間分店` : ""}
+          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-leaf" /> 每小時自動更新{lastRun ? `・最後更新 ${fmtTime(lastRun)}` : ""}
         </p>
         <h1 className="text-[28px] font-extrabold leading-tight tracking-tight sm:text-4xl">
           壽星優惠，<span className="bg-gradient-to-r from-accent to-[color-mix(in_srgb,var(--c-accent)_60%,#d4a017)] bg-clip-text text-transparent">先看門檻</span>再出發
@@ -75,18 +61,17 @@ export default async function Home() {
         <HomeStart />
       </section>
 
-      <MyBirthday offers={OFFERS} compact />
-
-      <section className="space-y-4 rounded-[28px] border border-oat-300/70 bg-card p-4 backdrop-blur sm:p-6">
-        <div className="flex items-end justify-between">
-          <div>
-            <h2 className="text-lg font-bold">🗺️ 各地壽星優惠</h2>
-            <p className="text-xs text-mute">點縣市，直接在下面看當地品牌；顏色越深，品牌越多</p>
+      <section aria-label="收錄數量" className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+        {stats.map((x) => (
+          <div key={x.unit} className="reveal rounded-3xl border border-oat-300/70 bg-card px-4 py-3.5">
+            <p className="text-[28px] font-extrabold leading-none tracking-tight tabular-nums text-accent">{x.n.toLocaleString()}</p>
+            <p className="mt-1 text-sm font-semibold">{x.unit}</p>
+            <p className="text-[11px] text-mute">{x.sub}</p>
           </div>
-          <Link href="/area" className="text-xs text-mute underline">全部地區</Link>
-        </div>
-        <TaiwanMap cities={mapCities} districts={districts} offers={ranked} />
+        ))}
       </section>
+
+      <MyBirthday offers={OFFERS} compact />
 
       <section className="space-y-4">
         <h2 className="text-lg font-bold">依類別找</h2>

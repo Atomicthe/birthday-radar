@@ -9,10 +9,10 @@ import { Sheet, WherePicker } from "./WhereSheet";
 const GOALS = [
   { href: "/offers", emoji: "🔍", label: "全部優惠", sub: "依附近、類別、送什麼篩" },
   { href: "/offers?tag=free-meal", emoji: "🆓", label: "壽星免費吃", sub: "幾人同行壽星免費" },
-  { href: "/party", emoji: "🍻", label: "公司聚餐", sub: "人數、包廂、低消" },
+  { href: "/party", emoji: "🍻", label: "公司聚餐", sub: "人數、低消、有沒有壽星" },
   { href: "/cake", emoji: "🎂", label: "生日蛋糕", sub: "附近蛋糕店" },
   { href: "/veg", emoji: "🥬", label: "素食", sub: "蔬食與有素食選項" },
-  { href: "/near", emoji: "📍", label: "我附近", sub: "依距離排" },
+  { href: "/drinks", emoji: "🧋", label: "生日喝手搖", sub: "依口味找附近" }, // 「附近」在底部分頁就有
 ] as const;
 
 /** 第一次來：地點（可略過）→ 生日（可略過）→ 想找什麼 */

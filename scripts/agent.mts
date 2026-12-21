@@ -1,6 +1,6 @@
 // GitHub Actions 每天執行：跑完整的 agent 流程，直到時間或 Gemini 免費額度用完
 // 執行：node --conditions=react-server --import tsx scripts/agent.mts
-import { runDaily } from "../src/lib/agents/run.ts";
+import { runDaily, type PageRefresh } from "../src/lib/agents/run.ts";
 import { makePlan } from "../src/lib/agents/governor.ts";
 
 // 在 GitHub 上沒有資料庫設定就直接失敗，避免跑了半天只存在暫存檔
@@ -12,10 +12,12 @@ if (process.env.GITHUB_ACTIONS && !process.env.DATABASE_URL) {
 const site = (process.env.SITE_URL || "").replace(/\/$/, "");
 const secret = process.env.CRON_SECRET || "";
 
-async function revalidate() {
+/** 只讓有變動的品牌頁重新產生；列表頁由網站那邊限制最多每 6 小時一次 */
+async function revalidate(body: PageRefresh) {
   if (!site || !secret) return;
-  const r = await fetch(`${site}/api/revalidate`, { method: "POST", headers: { authorization: `Bearer ${secret}` } });
+  const r = await fetch(`${site}/api/revalidate`, { method: "POST", headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" }, body: JSON.stringify(body) });
   if (!r.ok) throw new Error(`revalidate ${r.status}`);
+  console.log("[revalidate]", await r.text());
 }
 
 /**

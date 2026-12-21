@@ -161,7 +161,7 @@ export async function classifyStyles(ai: GeminiSession, list: { slug: string; br
     properties: { items: { type: "ARRAY", items: { type: "OBJECT", properties: { slug: { type: "STRING" }, styles: { type: "ARRAY", items: { type: "STRING" } } }, required: ["slug", "styles"] } } },
     required: ["items"],
   };
-  const prompt = `幫台灣的餐飲品牌標「類型」。每個品牌只能從它那一行列出的選項挑 0～3 個，要你確定才挑（例如火鍋品牌是一人一鍋就是「個人鍋」，大鍋一起吃就是「共鍋」）。不確定就回空陣列，不要猜。
+  const prompt = `幫台灣的餐飲品牌標「類型」。每個品牌只能從它那一行列出的選項挑 0～3 個，要你確定才挑（例如火鍋品牌是一人一鍋就是「個人鍋」，大鍋一起吃就是「共鍋」）。不確定就回空陣列，不要猜。手搖飲品牌例外：可以挑 0～5 個，依這個品牌在台灣菜單上主要賣的飲品類型（例如以鮮奶茶出名就選「鮮奶茶」），一樣要你確定才挑。
 ${list.map((o) => `${o.slug}｜${o.brand}｜選項：${(STYLES[o.category] ?? []).join("、")}｜${o.text}`).join("\n")}`;
   return ai.json<{ items: { slug: string; styles: string[] }[] }>(prompt, schema);
 }
