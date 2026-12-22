@@ -17,6 +17,8 @@ export const metadata: Metadata = {
   twitter: { card: "summary_large_image", title: SITE_NAME, description: DESC },
   appleWebApp: { capable: true, title: SITE_NAME, statusBarStyle: "default" },
   formatDetection: { telephone: false },
+  // Google Search Console 驗證：驗證成功後也不要移除
+  verification: { google: "ffF9iNpmcKyejtpRzgtPr5qHP2Y_iZJ-XPDvUwlE_xA" },
   keywords: ["壽星優惠", "生日優惠", "生日當月優惠", "壽星免費", "生日餐廳", "手搖飲優惠", "買一送一", "慶生餐廳", "會員生日禮"],
 };
 
