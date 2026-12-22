@@ -61,6 +61,8 @@ jobs:
           BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
           BREVO_SENDER_EMAIL: ${{ secrets.BREVO_SENDER_EMAIL }}
           ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+          # 後台流量觀察（Vercel Web Analytics、額度用量）；沒設就略過
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           RUN_MINUTES: ${{ steps.budget.outputs.minutes }}
           FORCE: ${{ github.event.inputs.force == '1' && '1' || '0' }}
           # 排程觸發：在同一個工作裡每小時跑一輪，最多 5.5 小時（GitHub 排程常被略過）；手動只跑一輪

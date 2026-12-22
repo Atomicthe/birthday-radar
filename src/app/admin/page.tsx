@@ -10,6 +10,11 @@ import type { OfficialState } from "@/lib/agents/official";
 import type { DiscoveryState } from "@/lib/agents/discovery";
 import type { Plan } from "@/lib/agents/governor";
 import { chainStats, type ChainState } from "@/lib/agents/chains";
+import type { Traffic } from "@/lib/agents/traffic";
+import type { ArticleState } from "@/lib/agents/writer";
+import type { DrinkState } from "@/lib/agents/drinks";
+import type { MenuState } from "@/lib/agents/menus";
+import TrafficPanel from "./TrafficPanel";
 
 export const metadata: Metadata = { title: "後台狀態", robots: { index: false } };
 export const dynamic = "force-dynamic";
@@ -32,9 +37,13 @@ export default async function AdminPage() {
     discovery: DiscoveryState | null;
     governor: Plan | null;
     chains: ChainState | null;
-  } = { offers: null, runs: null, queue: null, seen: null, history: null, usage: null, signals: null, branches: null, official: null, discovery: null, governor: null, chains: null };
+    traffic: Traffic | null;
+    articles: ArticleState | null;
+    drinks: DrinkState | null;
+    menus: MenuState | null;
+  } = { offers: null, runs: null, queue: null, seen: null, history: null, usage: null, signals: null, branches: null, official: null, discovery: null, governor: null, chains: null, traffic: null, articles: null, drinks: null, menus: null };
   try {
-    const [offers, runs, queue, seen, history, usage, signals, branches, official, discovery, governor, chains] = await Promise.all([
+    const [offers, runs, queue, seen, history, usage, signals, branches, official, discovery, governor, chains, traffic, articles, drinks, menus] = await Promise.all([
       readJson<Offer[]>(K.offers),
       readJson<RunLog[]>(K.runs),
       readJson<QueueItem[]>(K.queue),
@@ -47,8 +56,12 @@ export default async function AdminPage() {
       readJson<DiscoveryState>(K.discovery),
       readJson<Plan>("governor"),
       readJson<ChainState>(K.chains),
+      readJson<Traffic>("traffic"),
+      readJson<ArticleState>(K.articles),
+      readJson<DrinkState>(K.drinks),
+      readJson<MenuState>(K.menus),
     ]);
-    data = { offers, runs, queue, seen, history, usage, signals, branches, official, discovery, governor, chains };
+    data = { offers, runs, queue, seen, history, usage, signals, branches, official, discovery, governor, chains, traffic, articles, drinks, menus };
   } catch (e) {
     error = (e as Error).message;
   }
@@ -63,7 +76,7 @@ export default async function AdminPage() {
   const seenList = Object.entries(data.seen ?? {}).sort((a, b) => b[1].at.localeCompare(a[1].at)).slice(0, 15);
 
   return (
-    <div className="space-y-5 text-sm">
+    <div className="min-w-0 space-y-5 break-words text-sm [overflow-wrap:anywhere]">
       <h1 className="text-xl font-bold">後台狀態</h1>
       <p className="text-xs text-mute">資料庫：{storeKind() === "postgres" ? "Neon Postgres" : "本機檔案 .data/"}・自動流程：GitHub Actions（觸發後每小時一輪，最多連跑 5.5 小時）</p>
       {error && <p className="rounded-xl bg-red-100 p-3 text-red-800">⚠️ 資料庫讀取失敗：{error}</p>}
@@ -85,6 +98,36 @@ export default async function AdminPage() {
           </div>
         ))}
       </div>
+
+      <TrafficPanel
+        traffic={data.traffic}
+        offers={offers}
+        articles={(data.articles?.list ?? []).map((a) => ({ slug: a.slug, title: a.title, date: a.date }))}
+        history={data.history ?? []}
+        counts={{
+          deals: (data.drinks?.deals ?? []).length,
+          news: (data.drinks?.news ?? []).length,
+          menus: Object.values(data.menus ?? {}).filter((m) => m.images.some((i) => i.items?.length) || m.textItems?.length).length,
+          drinkBrands: Object.keys(data.drinks?.brands ?? {}).length,
+        }}
+      />
+
+      {(data.articles?.list.length ?? 0) > 0 && (
+        <section className={box}>
+          <h2 className="mb-2 font-semibold">壽星雷達報（最近 10 篇）</h2>
+          <ul className="space-y-1 text-xs">
+            {data.articles!.list.slice(0, 10).map((a) => (
+              <li key={a.slug}>
+                {a.date}・{a.kind}・
+                <a href={`/news/${a.slug}`} className="underline">
+                  {a.title}
+                </a>
+                {a.image ? "・🖼️官網圖" : ""}・{a.model}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section className={box}>
         <h2 className="mb-2 font-semibold">最近執行</h2>

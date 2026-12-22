@@ -2,6 +2,7 @@
 // 執行：node --conditions=react-server --import tsx scripts/agent.mts
 import { runDaily, type PageRefresh } from "../src/lib/agents/run.ts";
 import { makePlan } from "../src/lib/agents/governor.ts";
+import { collectTraffic } from "../src/lib/agents/traffic.ts";
 
 // 在 GitHub 上沒有資料庫設定就直接失敗，避免跑了半天只存在暫存檔
 if (process.env.GITHUB_ACTIONS && !process.env.DATABASE_URL) {
@@ -34,6 +35,8 @@ for (let pass = 1; ; pass++) {
   const plan = await makePlan();
   const minutes = process.env.RUN_MINUTES === "auto" || !process.env.RUN_MINUTES ? plan.minutes : Number(process.env.RUN_MINUTES);
   console.log(`\n=== 第 ${pass} 輪（${new Date().toISOString()}）調度員：最多 ${minutes} 分鐘\n- ${plan.reasons.join("\n- ")}`);
+  // 後台的流量觀察（Vercel Web Analytics、額度）：每輪抓一次，存資料庫
+  console.log(await collectTraffic().catch((e) => `流量：${(e as Error).message}`));
   const log = await runDaily({ force: pass === 1 && process.env.FORCE === "1", timeBudgetMs: minutes * 60_000, runner: "github", onSaved: revalidate, plan });
   console.log(JSON.stringify({ ...log, feeds: log.feeds.map((f) => `${f.id}:${f.ok ? f.hits : f.error}`) }, null, 2));
   if (log.errors.some((e) => e.startsWith("流程中斷"))) failed = true;

@@ -26,6 +26,7 @@
   --c-ink: #23211d;
   --c-mute: #776f63;
   --c-accent: #c4603a;
+  --c-chart: #c4603a; /* 圖表單色（已過色彩檢查：亮度、對比） */
   --c-accent-soft: #fbeee7;
   --c-leaf: #4b7752;
   --c-sky: #3d6f96;
@@ -46,6 +47,7 @@
   --c-ink: #eee8de;
   --c-mute: #a1988a;
   --c-accent: #e9845b;
+  --c-chart: #e07a52; /* 深色模式的圖表色：#e9845b 太亮，降一階 */
   --c-accent-soft: #34221a;
   --c-leaf: #8fbf92;
   --c-sky: #8cbfe6;
