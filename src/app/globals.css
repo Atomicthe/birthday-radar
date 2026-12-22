@@ -252,7 +252,18 @@ details.expand[open] .chev {
 .tour-invite {
   animation: tour-card-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
+/* 第一次加入生日攻略的提示：彈出＋手指上下指向「我的生日」 */
+.pick-hint {
+  animation: tour-card-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.pick-hint-arrow {
+  animation: pick-bob 1.1s ease-in-out infinite;
+}
+@keyframes pick-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(6px); }
+}
 @media (prefers-reduced-motion: reduce) {
   .tour-glide { transition: none; }
-  .tour-spot, .tour-ring, .tour-hand, .tour-card, .tour-card-out, .tour-invite { animation: none; }
+  .tour-spot, .tour-ring, .tour-hand, .tour-card, .tour-card-out, .tour-invite, .pick-hint, .pick-hint-arrow { animation: none; }
 }

@@ -856,6 +856,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         const r = await writeArticles(ai, { drinks, offers, menus, state: articles, today, hour });
         if (r.note) log.notes.push(r.note);
         if (r.wrote) newArticles.push(r.wrote.slug);
+        if ("edited" in r && r.edited) newArticles.push(r.edited);
       } catch (e) {
         log.errors.push(`寫文章：${(e as Error).message.slice(0, 80)}`);
       }

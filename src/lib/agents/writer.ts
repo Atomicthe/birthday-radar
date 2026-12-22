@@ -18,6 +18,12 @@ import { allowedByRobots, getText, linksOf } from "./web";
  * - 圖片：只用品牌官網的圖（網址引用，不下載、不轉存），註明出處並連回官網；找不到就用程式畫的封面。
  */
 
+/** 編輯排好的版面積木（手機上好讀：重點、優惠卡片、步驟、提醒） */
+export type Deal = { name: string; offer: string; until: string; tags: string[]; note: string };
+export type Block =
+  | { t: "tldr" | "list" | "steps"; items: string[] }
+  | { t: "h" | "p" | "tip" | "warn"; text: string }
+  | { t: "deals"; deals: Deal[] };
 export type ArticleKind = "daily" | "followup" | "weekly" | "monthly" | "prep";
 export type ArticleImage = { url: string; page: string; site: string; alt: string };
 export type Article = {
@@ -36,6 +42,10 @@ export type Article = {
   sources: { title: string; url: string; site: string }[];
   prev?: string; // 跟進的上一篇
   model?: string;
+  /** 編輯排好的版面；沒有就用原本的段落顯示 */
+  layout?: Block[];
+  /** 編輯紀錄：版本、試過幾次 */
+  edit?: { v: number; tries: number; model?: string; at?: string };
 };
 export type ArticleState = { list: Article[]; tries?: Record<string, string> };
 export const emptyArticles = (): ArticleState => ({ list: [] });
@@ -344,7 +354,7 @@ ${JSON.stringify(t.facts, null, 1).slice(0, 14000)}`;
 
 /** 資料裡出現過的數字（含日期拆開的月、日）＝文章可以用的數字 */
 function allowedNumbers(facts: unknown, today: string) {
-  const s = JSON.stringify(facts) + today;
+  const s = (typeof facts === "string" ? facts : JSON.stringify(facts)) + today;
   const ok = new Set<string>((s.match(/\d+/g) ?? []).map((x) => String(Number(x))));
   for (const d of s.match(/\d{4}-\d{2}-\d{2}/g) ?? []) {
     ok.add(String(Number(d.slice(5, 7))));
@@ -403,6 +413,106 @@ export async function writeArticle(ai: GeminiSession, t: Topic, today: string): 
   };
 }
 
+/* ───────── 編輯 agent：把查核過的草稿重新編排成好讀的版面 ───────── */
+
+export const EDIT_V = 1;
+const BLOCK_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    blocks: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: {
+          t: { type: "STRING", enum: ["tldr", "h", "p", "deals", "steps", "tip", "warn", "list"] },
+          text: { type: "STRING" },
+          items: { type: "ARRAY", items: { type: "STRING" } },
+          deals: {
+            type: "ARRAY",
+            items: {
+              type: "OBJECT",
+              properties: { name: { type: "STRING" }, offer: { type: "STRING" }, until: { type: "STRING" }, tags: { type: "ARRAY", items: { type: "STRING" } }, note: { type: "STRING" } },
+              required: ["name", "offer", "until", "tags", "note"],
+            },
+          },
+        },
+        required: ["t"],
+      },
+    },
+  },
+  required: ["blocks"],
+};
+type RawBlock = { t: Block["t"]; text?: string; items?: string[]; deals?: Deal[] };
+
+const EDIT_PROMPT = (draft: unknown) => `你是台灣美食優惠部落格「壽星雷達」的資深編輯兼版面設計。下面是一篇已經查核過的草稿，請重新編排成「手機上一眼就看得懂」的版面。
+
+鐵則：
+- 只能用草稿裡的事實、數字、日期、名稱；不可以新增、推測或改動任何事實。重複的可以刪。
+- 不要一大段文字：每個 p 最多 2 句、60 字內。整篇讀起來要輕快。
+- 日期寫「12/28」，不要寫「2026-12-28」。
+
+版面積木（blocks，依閱讀順序排）：
+- tldr：第一個一定是它，「30 秒看重點」。items 放 2～4 點，每點 28 字內，開頭一個 emoji。
+- h：小標題。text 開頭一個 emoji，14 字內。每個主題段落前放一個。
+- p：短段落。
+- deals：優惠卡片，一張卡一個優惠。同一段有 2 個以上優惠就一定用 deals，不要寫成條列。
+  - name：商品或活動名，16 字內
+  - offer：優惠本身，越短越好（例如「買一送一」「特大杯 99 元」「第二杯半價」），20 字內
+  - until：期限（例如「到 12/28」「只有 12/22」），沒有就空字串
+  - tags：條件標籤，每個 8 字內（例如「限門市」「需聯名卡」「限 App 會員」「每帳號 1 次」）
+  - note：補充，30 字內，沒有就空字串
+- steps：要照順序做的事（items，每步 30 字內，不要加編號）。
+- tip：💡 小撇步（text，60 字內）。
+- warn：⚠️ 注意事項（text，60 字內）。
+- list：一般條列（items，每點開頭一個 emoji，30 字內）。
+
+結構建議：tldr → （h → p → deals／steps／list）× 2～5 段 → 最後用 tip 或 warn 收尾。
+
+草稿：
+${JSON.stringify(draft, null, 1).slice(0, 14000)}`;
+
+/** 編排一篇；任何一段有草稿裡沒有的數字或名字就刪掉，刪太多就不用（保留原本的段落） */
+export async function editArticle(ai: GeminiSession, a: Article, facts?: unknown): Promise<{ layout?: Block[]; model?: string; error?: string }> {
+  const draft = { title: a.title, desc: a.desc, sections: a.sections };
+  const r = await ai.json<{ blocks: RawBlock[] }>(EDIT_PROMPT(draft), BLOCK_SCHEMA, { timeoutMs: 90_000 });
+  if (!r.data?.blocks?.length) return { error: r.error ?? "編輯沒有回應" };
+  const src = JSON.stringify(draft) + (facts ? JSON.stringify(facts) : "");
+  const ok = allowedNumbers(src, a.date);
+  let total = 0;
+  let dropped = 0;
+  const pass = (x: string | undefined) => {
+    if (!x?.trim()) return false;
+    total++;
+    const bad = [...badNumbers(x, ok), ...badWords(x, src)];
+    if (bad.length) dropped++;
+    return !bad.length;
+  };
+  const clip = (s: string, n: number) => [...s.trim()].slice(0, n).join("");
+  const out: Block[] = [];
+  for (const b of r.data.blocks) {
+    if (b.t === "tldr" || b.t === "list" || b.t === "steps") {
+      const items = (b.items ?? []).filter(pass).map((x) => clip(x, 60));
+      if (items.length) out.push({ t: b.t, items: items.slice(0, 8) });
+    } else if (b.t === "deals") {
+      const deals = (b.deals ?? [])
+        .filter((d) => pass([d.name, d.offer, d.until, d.note, ...(d.tags ?? [])].filter(Boolean).join(" ")))
+        .map((d) => ({ name: clip(d.name, 24), offer: clip(d.offer, 30), until: clip(d.until ?? "", 16), tags: (d.tags ?? []).map((x) => clip(x, 12)).filter(Boolean).slice(0, 4), note: clip(d.note ?? "", 50) }));
+      if (deals.length) out.push({ t: "deals", deals: deals.slice(0, 12) });
+    } else if (b.text && pass(b.text)) out.push({ t: b.t, text: clip(b.text, b.t === "h" ? 24 : 140) } as Block);
+  }
+  if (!total || dropped / total > 0.2) return { error: `編輯版面查核沒過：${dropped}/${total} 段有草稿裡沒有的數字或名字` };
+  if (out.length < 3 || out[0].t !== "tldr") return { error: "編輯版面不完整" };
+  return { layout: out, model: r.model };
+}
+
+/** 草稿寫完後交給編輯；失敗就先用原本的段落，下一輪再補 */
+async function runEditor(ai: GeminiSession, a: Article, facts?: unknown) {
+  const e = await editArticle(ai, a, facts);
+  a.edit = { v: EDIT_V, tries: (a.edit?.v === EDIT_V ? a.edit.tries : 0) + 1, model: e.model, at: new Date().toISOString() };
+  if (e.layout) a.layout = e.layout;
+  return e;
+}
+
 /**
  * 一輪最多寫 1 篇：固定專題（週一、月初、月底）優先，其次每天 1 篇（台灣時間 11 點後）。
  * 同一題目當天失敗就不再試（明天再說），避免一直花 AI。
@@ -415,12 +525,19 @@ export async function writeArticles(ai: GeminiSession, ctx: { drinks: DrinkState
   const dailyDone = todays.some((a) => a.kind === "daily" || a.kind === "followup");
   const pool = candidates(ctx).filter((t) => state.tries![t.key] !== today && ((t.kind !== "daily" && t.kind !== "followup") || (!dailyDone && hour >= 11 && t.score >= 5)));
   const t = pool[0];
-  if (!t) return { wrote: undefined as Article | undefined, note: "" };
+  if (!t) {
+    // 沒有新題目：把還沒編排過的舊文章交給編輯（一輪 1 篇，最多試 3 次）
+    const old = state.list.find((a) => !a.layout && (a.edit?.v !== EDIT_V || a.edit.tries < 3));
+    if (!old) return { wrote: undefined as Article | undefined, note: "" };
+    const e = await runEditor(ai, old);
+    return { wrote: undefined, edited: e.layout ? old.slug : undefined, note: e.layout ? `編輯重新排版：${old.title}` : `編輯排版沒成功（${old.title.slice(0, 16)}…）：${e.error}` };
+  }
   state.tries[t.key] = today;
   const r = await writeArticle(ai, t, today);
   if (!r.article) return { wrote: undefined, note: `文章「${t.angle.slice(0, 20)}…」沒發：${r.error}` };
   r.article.image = await officialImage(ai, t.site, t.keywords, t.brands[0]?.name, t.what);
+  const e = await runEditor(ai, r.article, t.facts);
   state.list.unshift(r.article);
   state.list = state.list.slice(0, 500);
-  return { wrote: r.article, note: `寫了文章：${r.article.title}${r.article.image ? "（附官網圖）" : ""}` };
+  return { wrote: r.article, note: `寫了文章：${r.article.title}${r.article.image ? "（附官網圖）" : ""}${e.layout ? "，編輯排好版面" : `，編輯排版沒成功（${e.error}），先用原段落`}` };
 }

@@ -14,10 +14,19 @@ export function offerCardSpec(o: Offer): CardSpec {
 
 /** 文章字卡：每段挑一個重點 */
 export function articleCardSpec(
-  a: { slug: string; title: string; desc: string; cover: { emoji: string; kicker: string }; sections: { h: string; p: string[]; items: string[] }[] },
+  a: { slug: string; title: string; desc: string; cover: { emoji: string; kicker: string }; sections: { h: string; p: string[]; items: string[] }[]; layout?: { t: string; items?: string[] }[] },
   tone: [string, string],
 ): CardSpec {
   const lines: CardSpec["lines"] = [];
+  // 編輯排好的「30 秒看重點」最適合放字卡
+  const tldr = a.layout?.find((b) => b.t === "tldr")?.items;
+  if (tldr?.length) {
+    for (const x of tldr.slice(0, 4)) {
+      const { icon, text } = splitEmoji(x);
+      lines.push({ icon: icon ?? "👉", text });
+    }
+    return { tone, emoji: a.cover.emoji, kicker: a.cover.kicker, title: a.title, lines, path: `/news/${a.slug}` };
+  }
   for (const s of a.sections) {
     const t = s.items[0] ?? s.p[0];
     if (!t) continue;
