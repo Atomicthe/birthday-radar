@@ -209,7 +209,7 @@ function Tour({ onClose }: { onClose: () => void }) {
             </button>
           )}
           <button type="button" onClick={last ? finish : next} className="rounded-full bg-accent px-4 py-1.5 text-sm font-semibold text-white">
-            {last ? "開始找優惠" : step.tap ? "略過這步" : "下一步"}
+            {last ? "開始找優惠" : "下一步"}
           </button>
         </div>
       </div>
