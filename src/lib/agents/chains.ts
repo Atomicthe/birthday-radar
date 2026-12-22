@@ -4,10 +4,10 @@ import type { Offer } from "../offers";
 import type { GeminiSession } from "./gemini";
 import { normalize } from "./guard";
 import { findSame, type Change } from "./merge";
-import { findWebsites, openSite, pickLinks, readBirthdayPages, type OfficialState } from "./official";
+import { findWebsites, getPage, openSite, pickLinks, readBirthdayPages, type OfficialState } from "./official";
 import { sitesFromAi, sitesFromWikiSearch, verifySite } from "./sites";
 import { UA } from "./sources";
-import { allowedByRobots, getText, htmlToText, linksOf } from "./web";
+import { allowedByRobots, htmlToText, linksOf } from "./web";
 
 /**
  * 連鎖品牌 agent：補「沒有媒體寫過」的品牌。
@@ -25,7 +25,9 @@ export type Chain = {
   name: string;
   aliases?: string[];
   count: number; // OpenStreetMap 上的分店數
-  from: "osm" | "wikidata";
+  from: "osm" | "wikidata" | "search"; // search＝Google 搜尋有人在找、網站還沒有的品牌（Search Console）
+  /** 優先度加分（Search Console 曝光次數）：有人在搜的先查 */
+  boost?: number;
   site?: string;
   food?: boolean; // undefined＝還沒分類
   checkAt?: string;
@@ -38,6 +40,25 @@ export type ChainState = { listAt?: string; items: Record<string, Chain>; sites:
 export const emptyChains = (): ChainState => ({ items: {}, sites: {} });
 
 const MIN_BRANCHES = 3;
+/** 排序：分店數；Search Console 有人在搜的品牌加分 */
+const prio = (c: Chain) => c.count + (c.boost ?? 0) * 10;
+
+/** 從 Google 搜尋（Search Console）來的品牌：放進清單，分類、找官網、讀壽星頁照原本流程 */
+export function addSearchedBrands(state: ChainState, offers: Offer[], names: { name: string; impressions: number }[]) {
+  let n = 0;
+  for (const { name, impressions } of names) {
+    const k = keyOf(name);
+    if (k.length < 2 || NOT_FOOD.test(name) || findSame(offers, { brand: name })) continue;
+    const old = state.items[k];
+    if (old) {
+      old.boost = Math.max(old.boost ?? 0, impressions);
+      continue;
+    }
+    state.items[k] = { name, count: 0, from: "search", boost: impressions };
+    n++;
+  }
+  return n;
+}
 const LIST_EVERY_DAYS = 7;
 const RECHECK_DAYS = { offer: 365, none: 90, nosite: 30, error: 7 } as const;
 // 明顯不是吃的（省 AI）：銀行、房仲、加油站、電信、藥局、超商、車行……
@@ -135,7 +156,7 @@ async function birthdayPages(home: { text: string; finalUrl: string }, timeLeft:
       seen.add(url);
       if (!(await allowedByRobots(url))) continue;
       reads++;
-      const p = await getText(url).catch(() => null);
+      const p = await getPage(url);
       await sleep(500);
       if (!p || p.status !== 200) continue;
       if (PERK_TEXT.test(htmlToText(p.text).text)) hits.push(p.finalUrl);
@@ -213,7 +234,7 @@ ${todo.map((c) => c.name).join("\n")}`;
 export async function findChainSites(ai: GeminiSession, state: ChainState, today: string, timeLeft: () => number, useAi: boolean): Promise<number> {
   const todo = Object.values(state.items)
     .filter((c) => c.food && !c.site && c.result !== "nosite")
-    .sort((a, b) => b.count - a.count)
+    .sort((a, b) => prio(b) - prio(a))
     .slice(0, 40);
   if (!todo.length) return 0;
   const stubs = todo.map((c) => ({ c, o: stubOf(c) }));
@@ -260,7 +281,7 @@ export async function checkChains(
   }
   const due = Object.values(state.items)
     .filter((c) => c.food && c.site && (!c.result || (c.result !== "nosite" && daysSince(c.checkAt) >= RECHECK_DAYS[c.result])))
-    .sort((a, b) => Number(Boolean(a.checkAt)) - Number(Boolean(b.checkAt)) || b.count - a.count);
+    .sort((a, b) => Number(Boolean(a.checkAt)) - Number(Boolean(b.checkAt)) || prio(b) - prio(a));
   const changes: Change[] = [];
   const added: string[] = [];
   let checked = 0;

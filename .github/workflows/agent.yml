@@ -18,6 +18,12 @@ on:
       force:
         description: "重新偵察來源（1＝是）"
         default: "0"
+      test_mail:
+        description: "寄一封警示信測試（1＝是）"
+        default: "0"
+      backup:
+        description: "現在就備份一次，不管今天做過沒（1＝是）"
+        default: "0"
 
 concurrency:
   group: daily-agent
@@ -65,6 +71,24 @@ jobs:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           RUN_MINUTES: ${{ steps.budget.outputs.minutes }}
           FORCE: ${{ github.event.inputs.force == '1' && '1' || '0' }}
+          TEST_MAIL: ${{ github.event.inputs.test_mail == '1' && '1' || '0' }}
+          FORCE_BACKUP: ${{ github.event.inputs.backup == '1' && '1' || '0' }}
+          # Search Console（每週）：服務帳戶 JSON 金鑰；沒設就略過
+          GSC_KEY: ${{ secrets.GSC_KEY }}
+          GSC_SITE: ${{ vars.GSC_SITE }}
+          # 要 JavaScript 才看得到內容的官網：用主機內建的 Chrome 打開（只在 GitHub 上）
+          RENDER_JS: "1"
+          # 備份加密金鑰（沒設就用 CRON_SECRET）
+          BACKUP_KEY: ${{ secrets.BACKUP_KEY }}
           # 排程觸發：在同一個工作裡每小時跑一輪，最多 5.5 小時（GitHub 排程常被略過）；手動只跑一輪
           LOOP_HOURS: ${{ github.event_name == 'schedule' && '5.5' || '0' }}
         run: node --conditions=react-server --import tsx scripts/agent.mts
+      # 加密備份檔（一天一個）：GitHub → Actions → 這次執行 → Artifacts 下載；保留 30 天。還原見 scripts/restore.mts
+      - name: 上傳加密備份
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backup-${{ github.run_id }}
+          path: backup-out/
+          if-no-files-found: ignore
+          retention-days: 30

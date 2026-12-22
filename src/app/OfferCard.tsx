@@ -1,6 +1,8 @@
 import Link from "next/link";
 import NearestBranches from "./NearestBranches";
-import { CATEGORIES, DIET_LABEL, periodLabel, trustOf, type Offer } from "@/lib/offers";
+import PickButton from "./PickButton";
+import ReportBox from "./ReportBox";
+import { CATEGORIES, DIET_LABEL, periodLabel, reqOf, trustOf, type Offer } from "@/lib/offers";
 
 export function mapsUrl(o: Offer, where = "") {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${o.brand.split("／")[0]} ${where}`.trim())}`;
@@ -28,6 +30,23 @@ export function PartyChips({ o }: { o: Offer; compact?: boolean }) {
         </span>
       ))}
     </div>
+  );
+}
+
+/** 門檻：只標「確定不用」的（零門檻三個都不用時合成一個） */
+export function ReqChips({ o }: { o: Offer }) {
+  const r = reqOf(o);
+  if (!r) return null;
+  const no = [!r.spend && "免消費", !r.member && "免會員", !r.booking && "免預約"].filter((x): x is string => Boolean(x));
+  if (!no.length) return null;
+  const cls = "rounded-lg bg-sky/12 px-2 py-0.5 text-[11px] font-medium text-sky";
+  if (no.length === 3) return <span className={cls}>🙌 零門檻</span>;
+  return (
+    <>
+      {no.map((t) => (
+        <span key={t} className={cls}>{t}</span>
+      ))}
+    </>
   );
 }
 
@@ -80,6 +99,7 @@ export default function OfferCard({ o, branchCount, near, noBirthday = false }: 
 
         <div className="flex flex-wrap items-center gap-1.5">
           {o.diet && o.diet !== "normal" && <span className="rounded-lg bg-leaf/12 px-2 py-0.5 text-[11px] font-medium text-leaf">{DIET_LABEL[o.diet]}</span>}
+          {!noBirthday && <ReqChips o={o} />}
           {!noBirthday && <PartyChips o={o} compact />}
         </div>
 
@@ -145,6 +165,17 @@ export default function OfferCard({ o, branchCount, near, noBirthday = false }: 
               （常依分店不同，訂位前請向分店確認）
             </p>
           )}
+          {o.tips?.length ? (
+            <div className="rounded-2xl border border-dashed border-oat-300 p-3">
+              <p className="mb-1 text-xs font-semibold text-mute">📱 網友回報（未查證）</p>
+              <ul className="space-y-0.5 text-sm">
+                {o.tips.map((t) => (
+                  <li key={t.at + t.text}>{t.text}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          {o.doubtAt && <p className="text-xs text-warn">⚠️ 有網友回報可能已經沒有了，正在重新查證，去之前請先向店家確認。</p>}
           {o.validUntil && <p className="text-xs text-mute">活動到 {o.validUntil}</p>}
           <p className="text-xs text-mute">
             來源：
@@ -158,7 +189,9 @@ export default function OfferCard({ o, branchCount, near, noBirthday = false }: 
             ))}
             {o.sources.length > 2 && ` 等 ${o.sources.length} 個`}
           </p>
+          {!noBirthday && <ReportBox slug={o.slug} brand={o.brand} />}
           <div className="flex flex-wrap gap-2 pt-1 text-xs">
+            {!noBirthday && <PickButton slug={o.slug} />}
             <Link href={`/brand/${o.slug}`} className="rounded-full bg-ink px-3 py-1.5 font-medium text-oat">品牌頁・分店</Link>
             <a href={mapsUrl(o)} target="_blank" rel="noopener noreferrer" className="rounded-full border border-oat-300 px-3 py-1.5">📍 Google 地圖</a>
             {o.website && (

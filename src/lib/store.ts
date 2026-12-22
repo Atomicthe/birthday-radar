@@ -25,6 +25,15 @@ const SCHEMA = [
     key TEXT PRIMARY KEY,
     until TIMESTAMPTZ NOT NULL
   )`,
+  // 網友回報（👍 還有／👎 好像沒有了／📱 App 裡另有優惠）：網站只新增，agent 每輪讀新的
+  `CREATE TABLE IF NOT EXISTS reports (
+    id BIGSERIAL PRIMARY KEY,
+    at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    slug TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    text TEXT NOT NULL DEFAULT '',
+    who TEXT NOT NULL
+  )`,
 ];
 
 const dbUrl = () => process.env.DATABASE_URL || process.env.POSTGRES_URL || "";
@@ -94,6 +103,74 @@ export async function writeJson(key: string, value: unknown) {
     await fs.writeFile(`${f}.tmp`, text);
     await fs.rename(`${f}.tmp`, f);
   }
+}
+
+/** 備份用：整個 kv 表（鍵 → 原始 JSON 文字）。讀不到就丟錯，不會回傳半套 */
+export async function dumpAll(): Promise<{ key: string; value: string; updatedAt: string }[]> {
+  if (dbUrl() || g.__brDb) {
+    const rows = await q("SELECT key, value, updated_at FROM kv ORDER BY key");
+    return rows.map((r) => ({ key: String(r.key), value: String(r.value), updatedAt: new Date(r.updated_at as string).toISOString() }));
+  }
+  let names: string[] = [];
+  try {
+    names = (await fs.readdir(DIR)).filter((n) => n.endsWith(".json"));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw new StorageError("讀資料夾失敗");
+  }
+  const out = [];
+  for (const n of names) {
+    const f = path.join(DIR, n);
+    const [value, st] = await Promise.all([fs.readFile(f, "utf8"), fs.stat(f)]);
+    out.push({ key: n.slice(0, -5).replace(/__/g, ":"), value, updatedAt: st.mtime.toISOString() });
+  }
+  return out;
+}
+
+/** 還原用：一次寫回很多筆（原始 JSON 文字，不重新編碼） */
+export async function restoreAll(rows: { key: string; value: string }[]) {
+  for (const r of rows) {
+    JSON.parse(r.value); // 壞掉的資料不要寫回去
+    if (dbUrl() || g.__brDb) await q("INSERT INTO kv (key, value, updated_at) VALUES ($1, $2, now()) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()", [r.key, r.value]);
+    else {
+      await fs.mkdir(DIR, { recursive: true });
+      await fs.writeFile(file(r.key), r.value);
+    }
+  }
+}
+
+/* ───────── 網友回報 ───────── */
+export type Report = { id: number; at: string; slug: string; kind: "ok" | "gone" | "app"; text: string; who: string };
+const REPORTS_FILE = () => path.join(DIR, "_reports.jsonl");
+
+export async function addReport(r: Omit<Report, "id" | "at">) {
+  if (dbUrl() || g.__brDb) {
+    await q("INSERT INTO reports (slug, kind, text, who) VALUES ($1, $2, $3, $4)", [r.slug, r.kind, r.text, r.who]);
+    return;
+  }
+  await fs.mkdir(DIR, { recursive: true });
+  const all = await reportsAfter(0).catch(() => []);
+  await fs.appendFile(REPORTS_FILE(), JSON.stringify({ ...r, id: (all.at(-1)?.id ?? 0) + 1, at: new Date().toISOString() }) + "\n");
+}
+
+/** id 大於 after 的回報（舊的在前） */
+export async function reportsAfter(after: number, limit = 500): Promise<Report[]> {
+  if (dbUrl() || g.__brDb) {
+    const rows = await q("SELECT id, at, slug, kind, text, who FROM reports WHERE id > $1 ORDER BY id LIMIT $2", [after, limit]);
+    return rows.map((r) => ({ id: Number(r.id), at: new Date(r.at as string).toISOString(), slug: String(r.slug), kind: r.kind as Report["kind"], text: String(r.text), who: String(r.who) }));
+  }
+  try {
+    const lines = (await fs.readFile(REPORTS_FILE(), "utf8")).split("\n").filter(Boolean);
+    return lines.map((l) => JSON.parse(l) as Report).filter((r) => r.id > after).slice(0, limit);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw new StorageError("讀回報失敗");
+  }
+}
+
+/** 清掉太舊的回報（agent 已經統計過） */
+export async function pruneReports(days: number) {
+  if (dbUrl() || g.__brDb) await q("DELETE FROM reports WHERE at < now() - make_interval(days => $1)", [days]);
 }
 
 /** 簡單的鎖：同一時間只跑一個每日流程（Vercel Cron 偶爾會重送） */

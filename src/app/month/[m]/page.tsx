@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getOffers, sortOffers } from "@/lib/data";
 import type { Offer } from "@/lib/offers";
+import CalendarSubscribe from "../../CalendarSubscribe";
 import OfferCard from "../../OfferCard";
 import { crumbsLd, itemListLd, JsonLd } from "@/lib/seo";
 
@@ -66,6 +67,7 @@ export default async function MonthPage({ params }: { params: Promise<{ m: strin
         </ol>
         <Link href="/me" className="inline-block text-sm text-accent">輸入完整生日、加到行事曆 →</Link>
       </section>
+      <CalendarSubscribe month={m} />
       <section className="space-y-3">
         <h2 className="font-bold">{m} 月壽星可以用的優惠（{OFFERS.length}）</h2>
         <div className="grid gap-3 sm:grid-cols-2">

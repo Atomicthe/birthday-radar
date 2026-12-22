@@ -115,7 +115,10 @@ export function mergeOffers(offers: Offer[], found: Extracted[], source: Source,
     if (!hit.aliases.length) delete hit.aliases;
     if (!hit.website && e.website) hit.website = e.website;
     if (e.cities?.length) hit.cities = [...new Set([...(hit.cities ?? []), ...e.cities])];
-    if (official) hit.verifiedAt = today;
+    if (official) {
+      hit.verifiedAt = today;
+      delete hit.doubtAt;
+    }
     // 素食：只往上標（一般 → 有素食選項 → 純素），不會因為某篇文章沒提到就拿掉
     const d = dietOf(e);
     if (d && DIET_RANK[d] > DIET_RANK[hit.diet ?? "normal"]) hit.diet = d;
@@ -124,6 +127,7 @@ export function mergeOffers(offers: Offer[], found: Extracted[], source: Source,
     const officialLocked = Boolean(hit.verifiedAt) && source.type !== "official";
     if (!officialLocked && source.date >= newest) {
       const before = JSON.stringify(hit.perks);
+      const beforeCond = JSON.stringify(hit.conditions);
       // 新文章沒提到的「提前時間規則」保留（例如每月 20 日發券），類別維持原本的
       const kinds = new Set(content.advance.map((a) => a.kind));
       const advance = [...content.advance, ...(hit.advance ?? []).filter((a) => !kinds.has(a.kind))];
@@ -134,6 +138,9 @@ export function mergeOffers(offers: Offer[], found: Extracted[], source: Source,
       // 新內容沒寫期限 → 舊期限不適用；有新來源提到就不再算過期
       if (!content.validUntil) delete hit.validUntil;
       delete hit.expired;
+      // 條件可能變了：門檻重新判斷；有新來源提到 → 網友「好像沒有了」的回報不再適用
+      if (JSON.stringify(hit.conditions) !== beforeCond) delete hit.reqV;
+      delete hit.doubtAt;
       if (!hit.group && e.group) hit.group = e.group;
       changes.push({ at: today, type: "update", slug: hit.slug, brand: hit.brand, url: source.url, note: before === JSON.stringify(hit.perks) ? "內容相同" : "優惠內容更新" });
     } else if (!known) {

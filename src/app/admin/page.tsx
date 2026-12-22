@@ -14,6 +14,7 @@ import type { Traffic } from "@/lib/agents/traffic";
 import type { ArticleState } from "@/lib/agents/writer";
 import type { DrinkState } from "@/lib/agents/drinks";
 import type { MenuState } from "@/lib/agents/menus";
+import SafetyPanel from "./SafetyPanel";
 import TrafficPanel from "./TrafficPanel";
 
 export const metadata: Metadata = { title: "後台狀態", robots: { index: false } };
@@ -98,6 +99,8 @@ export default async function AdminPage() {
           </div>
         ))}
       </div>
+
+      <SafetyPanel offers={offers} />
 
       <TrafficPanel
         traffic={data.traffic}

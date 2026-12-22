@@ -1,5 +1,5 @@
 // 找優惠的篩選條件與篩選函式（篩選器與「幫我選」共用）
-import { giftKinds, isFood, type Category, type GiftKind, type Offer, type Tag } from "./offers";
+import { giftKinds, isFood, isZeroBar, type Category, type GiftKind, type Offer, type Tag } from "./offers";
 
 /** 優惠期間：""＝不限；day＝只限生日當天；near＝生日前後幾天（含當週）；month＝整個生日月都能用 */
 export type When = "" | "day" | "near" | "month";
@@ -12,6 +12,8 @@ export type F = {
   when: When;
   diet: "" | "meat" | "veg";
   noAdvance: boolean;
+  /** 零門檻：不用消費、不用先當會員、不用預約 */
+  zero: boolean;
   radius: number; // 公里；0＝不限
   people: number;
   budget: number;
@@ -19,7 +21,7 @@ export type F = {
   hasBirthday: boolean;
 };
 
-export const EMPTY: F = { q: "", cat: "", style: "", tag: "", gift: "", when: "", diet: "", noAdvance: false, radius: 5, people: 0, budget: 0, room: "any", hasBirthday: true };
+export const EMPTY: F = { q: "", cat: "", style: "", tag: "", gift: "", when: "", diet: "", noAdvance: false, zero: false, radius: 5, people: 0, budget: 0, room: "any", hasBirthday: true };
 
 /** 地點相關：每個品牌離使用者多遠（公尺），或在不在選的地區 */
 export type Ctx = {
@@ -58,6 +60,7 @@ export function baseMatch(o: Offer, f: F, c: Ctx): boolean {
   if (f.diet === "veg" && o.diet !== "veg" && o.diet !== "veg-option") return false;
   if (f.diet === "meat" && (!isFood(o) || o.diet === "veg")) return false;
   if (f.noAdvance && o.advance?.some((a) => a.kind !== "daysBefore")) return false;
+  if (f.zero && !isZeroBar(o)) return false;
   if (c.party && !f.hasBirthday && !isFood(o)) return false;
   if (c.party && !matchesParty(o, f.people, f.budget)) return false;
   // 地點：有定位就看距離；只有選地區就看那裡有沒有分店

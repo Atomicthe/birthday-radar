@@ -59,6 +59,7 @@ function fromUrl(): Partial<F> {
   if (gift && gift in GIFTS) out.gift = gift as GiftKind;
   const diet = u.get("diet");
   if (diet === "veg" || diet === "meat") out.diet = diet;
+  if (u.get("zero") === "1") out.zero = true;
   if (u.get("q")) out.q = u.get("q")!;
   return out;
 }
@@ -268,6 +269,7 @@ export default function OfferBrowser({ offers, party = false, initial = {}, lock
             {/* 首頁常用的快速條件，其餘收在「更多條件」 */}
             <button type="button" className={chip(f.tag === "free-meal")} onClick={() => set({ tag: f.tag === "free-meal" ? "" : "free-meal" })}>{TAGS["free-meal"].emoji} 壽星免費吃</button>
             <button type="button" className={chip(f.when === "day")} onClick={() => set({ when: f.when === "day" ? "" : "day" })}>📅 生日當天</button>
+            <button type="button" className={chip(f.zero)} onClick={() => set({ zero: !f.zero })}>🙌 零門檻</button>
             <button type="button" className={chip(f.noAdvance)} onClick={() => set({ noAdvance: !f.noAdvance })}>不用先加入會員</button>
             <button type="button" className={chip(f.diet === "veg")} onClick={() => set({ diet: f.diet === "veg" ? "" : "veg" })}>🥬 素食可</button>
           </div>
@@ -309,8 +311,10 @@ export default function OfferBrowser({ offers, party = false, initial = {}, lock
           <button type="button" className={chip(f.diet === "meat")} onClick={() => set({ diet: f.diet === "meat" ? "" : "meat" })}>🍖 葷食</button>
           <button type="button" className={chip(f.diet === "veg")} onClick={() => set({ diet: f.diet === "veg" ? "" : "veg" })}>🥬 素食可</button>
           <button type="button" className={chip(f.noAdvance)} onClick={() => set({ noAdvance: !f.noAdvance })}>不用先加入會員</button>
+          {!home && <button type="button" className={chip(f.zero)} onClick={() => set({ zero: !f.zero })}>🙌 零門檻</button>}
         </Row>
         </MoreBox>
+        {f.zero && <p className="text-xs text-mute">「零門檻」＝條件裡沒有要消費、沒有要先加會員或下載 App、也不用預約，帶證件去就能拿。條件沒寫清楚的不算在內；出門前仍請看一下店家規定。</p>}
         {f.diet === "veg" && <p className="text-xs text-mute">「素食可」包含純素／蔬食品牌，以及官網或報導寫到有素食餐點的店；素食種類請向店家確認。</p>}
       </div>
 

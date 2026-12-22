@@ -2,17 +2,19 @@ import { checkMenus, type MenuState } from "./menus";
 import { emptyArticles, writeArticles, type ArticleState } from "./writer";
 import { applyStyles, canonDrinks, DEAL_KEYWORDS, mergeNews, NEWS_KEYWORDS, drinkBranches, emptyDrinks, expireDeals, extractDeals, judgeDrinkChains, mergeDeals, refreshDrinkBrands, stylesTodo, type DrinkState } from "./drinks";
 import "server-only";
-import { CATEGORIES, isFood, STYLES, styleVersion, type Branch, type Offer, type Source } from "../offers";
+import { CATEGORIES, isFood, REQ_V, STYLES, styleVersion, type Branch, type Offer, type Source } from "../offers";
 import { SEED_OFFERS } from "../seed";
 import { readJson, tryLock, unlock, writeJson } from "../store";
 import { sendAlert } from "./alert";
 import { classifyOffers, classifyStyles, extractOffers, extractRooms } from "./extract";
 import { osmBranches } from "./osm";
-import { checkChains, classifyChains, emptyChains, findChainSites, refreshChainList, type ChainState } from "./chains";
+import { addSearchedBrands, checkChains, classifyChains, emptyChains, findChainSites, refreshChainList, type ChainState } from "./chains";
+import { runGsc, type GscState } from "./gsc";
 import { GeminiSession } from "./gemini";
 import { guardOffer } from "./guard";
 import { findSame, fixPeriod, mergeOffers, type Change } from "./merge";
 import { reviewOffers } from "./review";
+import { emptyReports, processReports, type ReportsState, type TipDecision } from "./reports";
 import { recordRun } from "./neon-budget";
 import type { Plan } from "./governor";
 import { pingIndexNow } from "./indexnow";
@@ -54,7 +56,28 @@ export type RunLog = {
 };
 export type Signal = { site: string; count: number; inSources: boolean };
 
-export const K = { offers: "offers", queue: "queue", seen: "seen", runs: "runs", history: "history", signals: "signals", meta: "meta", official: "official", branches: "branches", discovery: "discovery", chains: "chains", drinks: "drinks", drinkBranches: "drink-branches", menus: "menus", articles: "articles" } as const;
+export const K = { offers: "offers", queue: "queue", seen: "seen", runs: "runs", history: "history", signals: "signals", meta: "meta", official: "official", branches: "branches", discovery: "discovery", chains: "chains", drinks: "drinks", drinkBranches: "drink-branches", menus: "menus", articles: "articles", perkHistory: "perk-history", reports: "reports-state" } as const;
+
+/** 歷年變化：每個品牌的優惠內容版本（內容變了才多一筆），品牌頁顯示「2026 送 X → 2027 改成 Y」 */
+export type PerkVersion = { since: string; perks: string[]; src?: string };
+export type PerkHistory = Record<string, PerkVersion[]>;
+/** 有變才記；回傳有變動的品牌 */
+export function recordPerkHistory(h: PerkHistory, offers: Offer[], today: string): string[] {
+  const changed: string[] = [];
+  for (const o of offers) {
+    const perks = o.perks.map((p) => p.text.trim()).filter(Boolean);
+    if (!perks.length) continue;
+    const list = (h[o.slug] ??= []);
+    const last = list[list.length - 1];
+    if (last && JSON.stringify(last.perks) === JSON.stringify(perks)) continue;
+    // 同一天改了好幾次：只留最後一次
+    if (last?.since === today) list.pop();
+    list.push({ since: today, perks, ...(o.sources[0]?.url && { src: o.sources[0].url }) });
+    if (list.length > 12) list.splice(0, list.length - 12);
+    if (last) changed.push(o.slug);
+  }
+  return changed;
+}
 
 const MAX_AGE_DAYS = 400; // 太舊的文章不讀
 const DEAL_MAX_AGE_DAYS = 30; // 手搖優惠很快就結束，只讀 30 天內的
@@ -166,7 +189,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
   }
   try {
     if (!locked) throw new Error("資料庫連不上，今天不執行");
-    const [offersRaw, queueRaw, seenRaw, meta0, official0, branches0, history0, disc0, chains0, drinks0, drinkBr0, menus0, articles0] = await Promise.all([
+    const [offersRaw, queueRaw, seenRaw, meta0, official0, branches0, history0, disc0, chains0, drinks0, drinkBr0, menus0, articles0, perkHist0, reports0, tipDecisions0] = await Promise.all([
       readJson<Offer[]>(K.offers),
       readJson<QueueItem[]>(K.queue),
       readJson<Record<string, SeenEntry>>(K.seen),
@@ -180,8 +203,13 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
       readJson<Record<string, Branch[]>>(K.drinkBranches),
       readJson<MenuState>(K.menus),
       readJson<ArticleState>(K.articles),
+      readJson<PerkHistory>(K.perkHistory),
+      readJson<ReportsState>(K.reports),
+      readJson<TipDecision[]>("tip-decisions"),
     ]);
     const menus = menus0 ?? {};
+    const perkHist: PerkHistory = perkHist0 ?? {};
+    const reports: ReportsState = { ...emptyReports(), ...(reports0 ?? {}) };
     const articles = { ...emptyArticles(), ...(articles0 ?? {}) };
     const newArticles: string[] = [];
     const drinks = { ...emptyDrinks(), ...(drinks0 ?? {}) };
@@ -238,6 +266,8 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
           [K.drinkBranches, drinkBr0],
           [K.menus, menus0],
           [K.articles, articles0],
+          [K.perkHistory, perkHist0],
+          [K.reports, reports0],
         ] as [string, unknown][]
       )
         .filter(([, v]) => v != null)
@@ -250,6 +280,8 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
       written.set(key, text);
     };
     const save = async (final = false) => {
+      // 優惠內容有變的品牌記一個新版本（第一次只記下目前內容）
+      for (const slug of recordPerkHistory(perkHist, offers, today)) touched.add(slug);
       for (const c of changes) if (c.type === "new" || (c.type === "update" && c.note !== "內容相同")) touched.add(c.slug);
       const seenTrimmed = Object.fromEntries(Object.entries(seen).sort((a, b) => b[1].at.localeCompare(a[1].at)).slice(0, 8000));
       log.changes += changes.filter((c) => c.type !== "update" || c.note !== "內容相同").length;
@@ -268,6 +300,8 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         writeIfChanged(K.drinkBranches, drinkBr),
         writeIfChanged(K.menus, menus),
         writeIfChanged(K.articles, articles),
+        writeIfChanged(K.perkHistory, perkHist),
+        writeIfChanged(K.reports, reports),
         ai.save(),
       ]);
       lastSave = Date.now();
@@ -312,6 +346,15 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     ai.gapFactor = plan.gapFactor ?? 1;
     ai.paceBoost = plan.paceBoost ?? 1;
     if (plan.reasons?.length) log.notes.push(`調度員：${plan.reasons.join("；")}`);
+    // ①-1 網友回報：👎 排進重新查證、多人說沒有就標示；App 補充先篩過，等站長確認
+    try {
+      const r = await processReports(ai, reports, offers, official, tipDecisions0 ?? [], today);
+      for (const slug of r.touched) touched.add(slug);
+      if (r.touched.length) dirty = true;
+      log.notes.push(...r.notes);
+    } catch (e) {
+      log.errors.push(`網友回報：${(e as Error).message.slice(0, 80)}`);
+    }
     const aiLeft = () => ai.remaining() > 0;
     const aiPaced = () => ai.pacedLeft() > 0; // 次要工作：照時間平均分配
 
@@ -543,6 +586,31 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
       await maybeSave();
     }
 
+    // ③-3b 門檻（零門檻篩選用；Decision 2，免費額度另計）：要不要消費、先當會員、預約。寧可判「要」，不讓人白跑
+    for (const o of offers) {
+      if (timeLeft() < 60_000) break;
+      if ((o.reqV ?? 0) >= REQ_V) continue;
+      if (!o.conditions.length && !o.advance?.length) {
+        o.reqV = REQ_V; // 條件沒寫：看不出來，不判斷（不算零門檻）
+        continue;
+      }
+      const info = [`品牌：${o.brand}`, ...o.perks.map((p) => `優惠：${p.text}`), ...o.conditions.map((c) => `條件：${c}`), ...(o.advance ?? []).map((a) => `事先要做：${a.what}`), ...(o.details ?? []).map((d) => `${d.k}：${d.v}`)].join("\n");
+      const a = await ai.decide(info, {
+        spend: { type: "noul", instructions: "要拿到這個壽星優惠，壽星或同行的人需要消費、付錢用餐、買東西或達到低消嗎？（例如「用餐送甜點」「4 人同行 1 人免費」都算需要消費；「出示證件免費領」不算）" },
+        member: { type: "noul", instructions: "要拿到這個壽星優惠，需要先成為會員、下載 App、加 LINE 好友或註冊嗎？" },
+        booking: { type: "noul", instructions: "要拿到這個壽星優惠，需要事先訂位或預約嗎？" },
+      });
+      if (!a) break; // 判斷服務暫時不能用，下次再做
+      const need = (k: string) => (a[k]?.noul ?? 1) >= 0.4;
+      const req = { spend: need("spend"), member: need("member"), booking: need("booking") };
+      if (JSON.stringify(req) !== JSON.stringify(o.req)) {
+        o.req = req; // 品牌頁不顯示門檻，只更新列表頁（不讓幾百個品牌頁重做）
+        dirty = true;
+      }
+      o.reqV = REQ_V;
+      await maybeSave();
+    }
+
     // ③-4 類型（火鍋的個人鍋／共鍋等，給「幫我選」用）：Flash Lite 一次 25 個品牌
     while (timeLeft() > 60_000 && aiPaced() && !aiBroken()) {
       const batch = offers.filter((o) => (o.styleV ?? 0) < styleVersion(o.category) && STYLES[o.category]).slice(0, 25);
@@ -610,6 +678,20 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
       }
       // 掃過的文章紀錄只留最近 5000 篇
       m.siteScan = Object.fromEntries(Object.entries(m.siteScan).slice(-5000));
+    }
+
+    // ④-1 Search Console（每週）：曝光多點擊少的品牌頁排進重新查證；有人在搜、網站沒有的品牌放進連鎖品牌清單
+    if (timeLeft() > 150_000) {
+      try {
+        const prev = await readJson<GscState>("gsc");
+        const r = await runGsc(prev, offers, official, today, process.env.SITE_URL || process.env.NEXT_PUBLIC_SITE_URL || "");
+        if (r.state && r.state !== prev) await writeJson("gsc", r.state);
+        if (r.note) log.notes.push(r.note);
+        const n = addSearchedBrands(chains, offers, r.wanted);
+        if (n) log.notes.push(`Search Console：${n} 個有人在搜的新品牌，排進連鎖品牌清單`);
+      } catch (e) {
+        log.errors.push(`Search Console：${(e as Error).message.slice(0, 80)}`);
+      }
     }
 
     // ④-2 連鎖品牌清單 → 官網壽星頁：補沒有媒體寫過的品牌（清單每週更新；每輪最多讀 CHAIN_MAX 個官網）

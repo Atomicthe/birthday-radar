@@ -45,3 +45,8 @@ next-env.d.ts
 # 本機資料庫(PGlite)
 /.data/
 .env*
+
+# 備份（加密檔與解開的內容都不進 git）
+/backup-out/
+/backup-restore/
+*.brb

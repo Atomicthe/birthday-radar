@@ -59,11 +59,11 @@ export const brandTag = (slug: string) => `brand:${slug}`;
 export function getBrand(slug: string) {
   return unstable_cache(
     async () => {
-      const [offers, branches] = await Promise.all([loadOffers(), loadBranches()]);
+      const [offers, branches, hist] = await Promise.all([loadOffers(), loadBranches(), readJson<import("./agents/run").PerkHistory>("perk-history").catch(() => null)]);
       const o = offers.find((x) => x.slug === slug);
       if (!o) return null;
       const related = offers.filter((x) => x.slug !== o.slug && (x.group ? x.group === o.group : x.category === o.category)).slice(0, 4);
-      return { o, branches: branches[slug] ?? [], related };
+      return { o, branches: branches[slug] ?? [], related, history: hist?.[slug] ?? [] };
     },
     ["brand-v1", slug],
     { revalidate: 7 * 86400, tags: [brandTag(slug)] },

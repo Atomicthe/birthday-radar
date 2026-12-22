@@ -6,6 +6,11 @@ import { CITIES } from "@/lib/geo";
 import { CATEGORIES, DIET_LABEL, periodLabel, TAGS } from "@/lib/offers";
 import { REPORT_URL, SITE_URL } from "@/lib/site";
 import OfferCard, { mapsUrl, PartyChips, VerifyBadge } from "../../OfferCard";
+import PickButton from "../../PickButton";
+import ReportBox from "../../ReportBox";
+
+/** 台灣的今年（標題寫「2027」：大家會搜「品牌＋壽星＋年份」） */
+const taipeiYear = () => new Date(Date.now() + 8 * 3600_000).getUTCFullYear();
 
 // 新收錄的品牌不用重新部署，第一次有人看時產生
 export const dynamicParams = true;
@@ -21,8 +26,9 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   const o = (await getBrand((await params).slug))?.o;
   if (!o) return {};
   const first = o.perks.map((p) => `${periodLabel(p)}${p.text}`).join("；");
+  const year = taipeiYear();
   return {
-    title: `${o.brand} 壽星優惠・生日優惠條件`,
+    title: `${o.brand} 壽星優惠 ${year}・生日優惠條件`,
     description: `${o.brand}壽星優惠：${first}。條件：${o.conditions.join("、")}。`.slice(0, 150),
     alternates: { canonical: `/brand/${o.slug}` },
   };
@@ -32,6 +38,9 @@ export default async function BrandPage({ params }: { params: Promise<{ slug: st
   const data = await getBrand((await params).slug);
   if (!data) notFound();
   const { o, branches, related } = data;
+  // 舊快取沒有 history 欄位
+  const history = data.history ?? [];
+  const year = taipeiYear();
   const order = new Map(CITIES.map((c, i) => [c.name, i]));
   const branchesByCity = Object.entries(Object.groupBy(branches, (b) => b.city)).sort((a, b) => (order.get(a[0]) ?? 99) - (order.get(b[0]) ?? 99)) as [string, typeof branches][];
   const cat = CATEGORIES[o.category];
@@ -61,7 +70,7 @@ export default async function BrandPage({ params }: { params: Promise<{ slug: st
         <Link href="/">首頁</Link> / <Link href={`/category/${o.category}`}>{cat.label}</Link> / {o.brand}
       </nav>
       <header className="space-y-2">
-        <h1 className="text-2xl font-bold">{o.brand} 壽星優惠</h1>
+        <h1 className="text-2xl font-bold">{o.brand} 壽星優惠 <span className="text-base font-medium text-mute">{year}</span></h1>
         <div className="flex flex-wrap items-center gap-2 text-xs text-mute">
           <span>{cat.emoji} {cat.label}</span>
           {o.group && <span>・{o.group}</span>}
@@ -72,6 +81,9 @@ export default async function BrandPage({ params }: { params: Promise<{ slug: st
         </div>
       </header>
 
+      {o.doubtAt && (
+        <p className="rounded-2xl bg-warn-bg p-3 text-sm text-warn">⚠️ 有網友回報這個優惠可能已經沒有了（{o.doubtAt}），我們正在重新查證，去之前請先向店家確認。</p>
+      )}
       <section className="space-y-2 rounded-2xl border border-oat-300/70 bg-card p-5">
         <h2 className="font-semibold">🎁 優惠內容</h2>
         <ul className="space-y-2">
@@ -83,6 +95,18 @@ export default async function BrandPage({ params }: { params: Promise<{ slug: st
           ))}
         </ul>
       </section>
+
+      {o.tips?.length ? (
+        <section className="space-y-1 rounded-2xl border border-dashed border-oat-300 p-5">
+          <h2 className="font-semibold">📱 網友回報（未查證）</h2>
+          <ul className="list-disc space-y-0.5 pl-5 text-sm">
+            {o.tips.map((t) => (
+              <li key={t.at + t.text}>{t.text}<span className="text-xs text-mute">（{t.at}）</span></li>
+            ))}
+          </ul>
+          <p className="text-xs text-mute">網友提供、站長看過，但還沒跟官方核對。</p>
+        </section>
+      ) : null}
 
       <section className="space-y-2 rounded-2xl border border-oat-300/70 bg-card p-5">
         <h2 className="font-semibold">📋 領取條件</h2>
@@ -106,6 +130,33 @@ export default async function BrandPage({ params }: { params: Promise<{ slug: st
           </div>
         ) : null}
       </section>
+
+      {history.length > 1 && (
+        <section className="space-y-2 rounded-2xl border border-oat-300/70 bg-card p-5">
+          <h2 className="font-semibold">📜 優惠內容的變化</h2>
+          <ol className="space-y-3 text-sm">
+            {[...history].reverse().map((v, i, arr) => {
+              const until = i > 0 ? arr[i - 1].since : null;
+              return (
+                <li key={v.since} className={i === 0 ? "" : "text-mute"}>
+                  <p className="text-xs font-semibold">
+                    {v.since.replace(/-/g, "/")} {until ? `～ ${until.replace(/-/g, "/")}` : "起（目前）"}
+                    {v.src && (
+                      <>
+                        ・<a href={v.src} target="_blank" rel="noopener noreferrer" className="underline">來源</a>
+                      </>
+                    )}
+                  </p>
+                  <ul className="list-disc pl-5">
+                    {v.perks.map((p) => <li key={p}>{p}</li>)}
+                  </ul>
+                </li>
+              );
+            })}
+          </ol>
+          <p className="text-xs text-mute">壽星雷達從 {history[0].since.replace(/-/g, "/")} 開始記錄這個品牌；之前的內容沒有紀錄。</p>
+        </section>
+      )}
 
       {(o.diet && o.diet !== "normal") || Object.keys(o.party ?? {}).some((k) => k !== "roomSrc") ? (
         <section className="space-y-2 rounded-2xl border border-oat-300/70 bg-card p-5">
@@ -157,6 +208,7 @@ export default async function BrandPage({ params }: { params: Promise<{ slug: st
       )}
 
       <div className="flex flex-wrap gap-2 text-sm">
+        <PickButton slug={o.slug} className="px-4 py-2" />
         {o.website && (
           <a href={o.website} target="_blank" rel="noopener noreferrer" className="rounded-full border border-oat-300 px-4 py-2">🌐 官網</a>
         )}
@@ -167,6 +219,8 @@ export default async function BrandPage({ params }: { params: Promise<{ slug: st
           </a>
         )}
       </div>
+
+      <ReportBox slug={o.slug} brand={o.brand} />
 
       <section className="space-y-1 text-xs text-mute">
         <p className="font-semibold text-ink">資料來源（{o.sources.length}）</p>

@@ -64,6 +64,43 @@ export type Offer = {
   roomAt?: string;
   /** OpenStreetMap 分店補齊查過了沒（日期） */
   osmAt?: string;
+  /** 門檻（AI 對照條件判斷；true＝需要）：要不要消費、要不要先當會員、要不要預約。reqV＝判斷過了沒 */
+  req?: Req;
+  reqV?: number;
+  /** 網友回報「好像沒有了」且還沒重新查證（日期）；重新查證或有新來源時清掉 */
+  doubtAt?: string;
+  /** 網友回報、站長確認過的補充（例如「App 內另有壽星券」），標示為未查證 */
+  tips?: { at: string; text: string }[];
+};
+
+/** 門檻：spend＝要消費；member＝要先成為會員／下載 App／加 LINE；booking＝要先訂位 */
+export type Req = { spend: boolean; member: boolean; booking: boolean };
+export const REQ_V = 1;
+// 打折、特價、加價購、升級、購票……都要先花錢
+const SPEND_RE = /消費|低消|滿\s?\d|點(?:購|套餐|主餐|任一|餐|一)|點.{0,4}(?:杯|份|客|套)|購買|加購|用餐|內用|同行|陪同|付費|原價|結帳|入住|訂房|單筆|\d+(?:\.\d)?\s?折|折扣|打折|優惠價|特價|\d+\s?元|購票|升級|半價|加價|換購|製作|帳單|全單|專案|\d+\s?人以上|開場/;
+const MEMBER_RE = /會員|app|line|註冊|加入|綁定|官方帳號|點數卡|集點卡/i;
+const BOOK_RE = /訂位|預約|預訂|事先告知|提前.{0,4}(?:告知|通知)/;
+/** 條件文字一看就知道需要的（AI 判斷「不用」也以這個為準：寧可說要，不要讓人白跑） */
+export function reqByText(o: Pick<Offer, "conditions" | "perks" | "advance" | "tags" | "category">): Req {
+  const text = [...o.conditions, ...o.perks.map((p) => p.text), ...(o.advance ?? []).map((a) => a.what)].join("；");
+  return {
+    // 住宿一定要訂房、付房錢
+    spend: SPEND_RE.test(text) || o.tags.some((t) => t === "discount" || t === "points") || o.category === "hotel",
+    member: MEMBER_RE.test(text) || (o.advance ?? []).some((a) => a.kind !== "daysBefore"),
+    booking: BOOK_RE.test(text) || (o.advance ?? []).some((a) => a.kind === "daysBefore") || o.category === "hotel",
+  };
+}
+/** 門檻；條件一條都沒寫的看不出來 → null（不算零門檻） */
+export function reqOf(o: Offer): Req | null {
+  if (!o.conditions.length && !o.advance?.length) return null;
+  const t = reqByText(o);
+  if (!o.req) return t;
+  return { spend: o.req.spend || t.spend, member: o.req.member || t.member, booking: o.req.booking || t.booking };
+}
+/** 零門檻：不用消費、不用先當會員、不用預約 */
+export const isZeroBar = (o: Offer) => {
+  const r = reqOf(o);
+  return Boolean(r && !r.spend && !r.member && !r.booking);
 };
 
 /** 分店（官網門市頁整理而來） */

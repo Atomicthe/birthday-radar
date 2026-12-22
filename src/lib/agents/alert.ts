@@ -18,23 +18,33 @@ function problem(log: RunLog, prev: RunLog[]): string | null {
   return null;
 }
 
-export async function sendAlert(log: RunLog, prev: RunLog[]) {
-  const issue = problem(log, prev);
-  // 資料庫連不上時讀不到上次寄信時間，就直接寄（排程一天只跑一次，不會洗信箱）
-  const state: AlertState = (await readJson<AlertState>("alert").catch(() => null)) ?? {};
+export const mailReady = () => Boolean(process.env.BREVO_API_KEY && process.env.ALERT_EMAIL && process.env.BREVO_SENDER_EMAIL);
+
+/** 寄一封信（Brevo）。沒設定就回傳 ok=false 和原因，不丟錯 */
+export async function sendMail(subject: string, text: string): Promise<{ ok: boolean; why?: string }> {
   const key = process.env.BREVO_API_KEY;
   const to = process.env.ALERT_EMAIL;
   const from = process.env.BREVO_SENDER_EMAIL;
-  const send = async (subject: string, text: string) => {
-    if (!key || !to || !from) return false;
+  if (!key || !to || !from) return { ok: false, why: `缺少 ${[!key && "BREVO_API_KEY", !from && "BREVO_SENDER_EMAIL", !to && "ALERT_EMAIL"].filter(Boolean).join("、")}` };
+  try {
     const r = await fetch("https://api.brevo.com/v3/smtp/email", {
       method: "POST",
       headers: { "api-key": key, "content-type": "application/json" },
       body: JSON.stringify({ sender: { email: from, name: "壽星雷達監控" }, to: [{ email: to }], subject, textContent: text }),
+      signal: AbortSignal.timeout(20_000),
       cache: "no-store",
     });
-    return r.ok;
-  };
+    return r.ok ? { ok: true } : { ok: false, why: `Brevo HTTP ${r.status}：${(await r.text().catch(() => "")).slice(0, 120)}` };
+  } catch (e) {
+    return { ok: false, why: (e as Error).message.slice(0, 120) };
+  }
+}
+
+export async function sendAlert(log: RunLog, prev: RunLog[]) {
+  const issue = problem(log, prev);
+  // 資料庫連不上時讀不到上次寄信時間，就直接寄（排程一天只跑一次，不會洗信箱）
+  const state: AlertState = (await readJson<AlertState>("alert").catch(() => null)) ?? {};
+  const send = (subject: string, text: string) => sendMail(subject, text).then((r) => r.ok);
   if (issue) {
     const recent = state.lastSent && Date.now() - Date.parse(state.lastSent) < 24 * 3600_000;
     if (!recent && (await send("⚠️ 壽星雷達每日流程出問題", `${issue}\n\n時間：${log.at}\n請到後台 /admin 查看。`))) state.lastSent = new Date().toISOString();

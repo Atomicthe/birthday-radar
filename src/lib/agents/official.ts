@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import { parseAddress } from "../geo";
 import type { Branch, Offer, Source } from "../offers";
 import { extractOffers } from "./extract";
+import { offerImages, readOfferImages } from "./offer-images";
+import { needsRender, renderEnabled, renderHtml } from "./render";
 import type { GeminiSession } from "./gemini";
 import { guardOffer, normalize } from "./guard";
 import { findSame, mergeOffers, type Change } from "./merge";
@@ -27,6 +29,8 @@ export type OfficialState = Record<
     birthdayUrl?: string;
     storesUrl?: string;
     bdHash?: string; // 壽星頁內容指紋：沒變就不再花 AI
+    imgHash?: string; // 壽星頁圖片指紋（優惠只放在圖片裡的品牌）：沒變就不再讀圖
+    imgFound?: boolean; // 上次從圖片讀到這個品牌的優惠
     storeHash?: string; // 門市頁內容指紋
     note?: string;
     siteTry?: { links?: string; wiki?: string; ai?: string; n?: number };
@@ -166,12 +170,21 @@ ${text.slice(0, 50_000)}`;
   return out;
 }
 
-type Page = { status: number; text: string; finalUrl: string };
+type Page = { status: number; text: string; finalUrl: string; rendered?: boolean };
+
+/** 讀官網一頁：原始 HTML 看不到字（要 JavaScript 才有內容）時，在 GitHub 上改用無頭 Chrome 打開 */
+export async function getPage(url: string): Promise<Page | null> {
+  const p = await getText(url).catch(() => null);
+  if (!p || p.status !== 200 || !renderEnabled() || !needsRender(p.text)) return p;
+  const html = await renderHtml(p.finalUrl);
+  if (!html || htmlToText(html).text.length <= htmlToText(p.text).text.length) return p;
+  return { status: 200, text: html, finalUrl: p.finalUrl, rendered: true };
+}
 
 /** 打開官網首頁，回傳首頁和同網域的連結 */
 export async function openSite(site: string): Promise<{ home: Page; links: { href: string; text: string }[] } | { note: string }> {
   if (!(await allowedByRobots(site))) return { note: "robots.txt 不允許" };
-  const home = await getText(site).catch(() => null);
+  const home = await getPage(site);
   if (!home || home.status !== 200) return { note: `官網讀不到 ${home?.status ?? ""}` };
   const host = new URL(home.finalUrl).hostname.replace(/^www\./, "");
   const links = linksOf(home.text, home.finalUrl).filter((l) => new URL(l.href).hostname.replace(/^www\./, "").endsWith(host.split(".").slice(-3).join(".")));
@@ -205,24 +218,40 @@ export async function readBirthdayPages(
   st: OfficialState[string],
   today: string,
   timeLeft: () => number,
-): Promise<{ changes: Change[]; unchanged: boolean; aiError: string; sawBirthday: boolean }> {
+): Promise<{ changes: Change[]; unchanged: boolean; aiError: string; sawBirthday: boolean; imgRead: number }> {
   const changes: Change[] = [];
   let aiError = "";
   let sawBirthday = false;
+  let imgRead = 0;
   const pages = [...bdLinks, ...(/壽星|生日/.test(home.text) ? [home.finalUrl] : [])].slice(0, 3);
   for (const url of pages) {
     if (timeLeft() < 45_000) break;
     if (!(await allowedByRobots(url))) continue;
-    const p = url === home.finalUrl ? home : await getText(url).catch(() => null);
+    const p = url === home.finalUrl ? home : await getPage(url);
     if (!p || p.status !== 200) continue;
     const { text, title } = htmlToText(p.text);
-    if (text.length < 150 || !/壽星|生日/.test(text) || CARD_PAGE.test(`${title} ${p.finalUrl}`)) continue;
+    if (CARD_PAGE.test(`${title} ${p.finalUrl}`)) continue;
+    const hasText = text.length >= 150 && /壽星|生日/.test(text);
+    if (!hasText) {
+      // 文字沒寫壽星：可能優惠只放在圖片裡（從「壽星／會員」連結點進來的頁面才看）
+      if (url === home.finalUrl || !/壽星|生日|birthday|bday|hbd|member|會員|vip/i.test(`${safeDecode(url)} ${title} ${text.slice(0, 3000)}`)) continue;
+      const r = await fromImages(ai, o, offers, p, title, url, st, today, timeLeft, changes);
+      imgRead += r.read;
+      if (r.error) aiError = r.error;
+      if (r.unchanged) return { changes, unchanged: true, aiError, sawBirthday: true, imgRead };
+      if (r.found) {
+        sawBirthday = true;
+        break;
+      }
+      continue;
+    }
     sawBirthday = true;
     // 頁面內容跟上次一樣 → 優惠沒變，不再花 AI，只更新查證日期
     const h = hashOf(text);
     if (p.finalUrl === st.birthdayUrl && h === st.bdHash && o.verifiedAt) {
       o.verifiedAt = today;
-      return { changes, unchanged: true, aiError, sawBirthday };
+      delete o.doubtAt; // 官網還寫著：網友「好像沒有了」的回報不成立
+      return { changes, unchanged: true, aiError, sawBirthday, imgRead };
     }
     const r = await extractOffers(ai, { title: title || o.brand, text, date: today }, { preferFlash: true });
     if (!r.data) {
@@ -240,8 +269,62 @@ export async function readBirthdayPages(
       st.bdHash = h;
       break;
     }
+    // 頁面有寫壽星、但文字整理不出這個品牌的優惠：細節可能在圖片裡
+    if (url !== home.finalUrl && timeLeft() > 60_000) {
+      const r = await fromImages(ai, o, offers, p, title, url, st, today, timeLeft, changes);
+      imgRead += r.read;
+      if (r.error) aiError = r.error;
+      if (r.unchanged) return { changes, unchanged: true, aiError, sawBirthday, imgRead };
+      if (r.found) break;
+    }
   }
-  return { changes, unchanged: false, aiError, sawBirthday };
+  return { changes, unchanged: false, aiError, sawBirthday, imgRead };
+}
+
+/** 讀壽星頁上的圖片 → 抄字 → 照一般流程整理＋查核（數字要在抄下來的字裡）→ 合併，來源標成「官網（圖片）」 */
+async function fromImages(
+  ai: GeminiSession,
+  o: Offer,
+  offers: Offer[],
+  p: Page,
+  title: string,
+  url: string,
+  st: OfficialState[string],
+  today: string,
+  timeLeft: () => number,
+  changes: Change[],
+): Promise<{ found: boolean; unchanged: boolean; read: number; error?: string }> {
+  if (timeLeft() < 60_000) return { found: false, unchanged: false, read: 0 };
+  const imgs = offerImages(p.text, p.finalUrl, true);
+  if (!imgs.length) return { found: false, unchanged: false, read: 0 };
+  const r = await readOfferImages(ai, o.brand, imgs, url === st.birthdayUrl ? st.imgHash : "");
+  if (r.unchanged) {
+    // 圖片沒換：上次從圖片讀到優惠 → 只更新查證日期；上次沒讀到 → 不再花 AI
+    if (st.imgFound && o.verifiedAt) {
+      o.verifiedAt = today;
+      delete o.doubtAt;
+      return { found: true, unchanged: true, read: 0 };
+    }
+    return { found: false, unchanged: false, read: 0 };
+  }
+  if (r.failed && !r.text) return { found: false, unchanged: false, read: r.read, error: "AI 失敗（讀圖）" };
+  if (!r.text) {
+    if (r.hashes) Object.assign(st, { imgHash: r.hashes, imgFound: false, birthdayUrl: st.birthdayUrl ?? url });
+    return { found: false, unchanged: false, read: r.read };
+  }
+  const x = await extractOffers(ai, { title: title || o.brand, text: r.text, date: today }, { preferFlash: true });
+  if (!x.data) return { found: false, unchanged: false, read: r.read, error: x.error ?? "AI 失敗" };
+  const ok = x.data.offers.map((e) => guardOffer(e, r.text).offer).filter((e): e is NonNullable<typeof e> => Boolean(e));
+  const mine0 = ok.filter((e) => findSame([o], e) || (o.group && e.group === o.group));
+  const mine = (await reviewOffers(ai, mine0, r.text)).kept;
+  st.imgHash = r.hashes;
+  st.imgFound = mine.length > 0;
+  if (!mine.length) return { found: false, unchanged: false, read: r.read };
+  const source: Source = { title: `${o.brand} 官網（圖片）`, url: p.finalUrl, date: today, type: "official", site: new URL(p.finalUrl).hostname };
+  changes.push(...mergeOffers(offers, mine, source, today));
+  st.birthdayUrl = url;
+  delete st.bdHash; // 優惠在圖片裡：每次都看圖片指紋，不看文字指紋
+  return { found: true, unchanged: false, read: r.read };
 }
 
 /** ②③ 讀一個品牌的官網 */
@@ -287,7 +370,7 @@ export async function crawlOfficial(
   for (const href of storeLinks) {
     if (timeLeft() < 45_000) break;
     if (!(await allowedByRobots(href))) continue;
-    const p = await getText(href).catch(() => null);
+    const p = await getPage(href);
     if (p?.status === 200) storePages.push({ href, finalUrl: p.finalUrl, html: p.text });
   }
   const storeHash = storePages.length ? hashOf(storePages.map((p) => htmlToText(p.html).text).join("|")) : "";
@@ -316,7 +399,7 @@ export async function crawlOfficial(
     st.storesUrl = okUrls.join(" ");
     st.storeHash = storeHash;
   }
-  st.note = `壽星頁${st.birthdayUrl ? (unchanged ? "✓（沒變）" : "✓") : "✗"} 門市${branchCount ? `✓${branchCount}${sameStores ? "（沒變）" : ""}` : "✗"}${aiError ? `（${aiError.slice(0, 60)}）` : ""}`;
+  st.note = `壽星頁${st.birthdayUrl ? (unchanged ? "✓（沒變）" : "✓") : "✗"}${st.imgFound ? "（圖片）" : bd.imgRead ? `（讀圖 ${bd.imgRead} 張）` : ""} 門市${branchCount ? `✓${branchCount}${sameStores ? "（沒變）" : ""}` : "✗"}${aiError ? `（${aiError.slice(0, 60)}）` : ""}`;
   // AI 失敗的話不要等 14 天，下次再試
   if (aiError && !st.birthdayUrl && !branchCount) delete st.crawlAt;
   return { changes, branches: branchCount, note: st.note, aiFailed: Boolean(aiError) && !st.birthdayUrl && !branchCount };
