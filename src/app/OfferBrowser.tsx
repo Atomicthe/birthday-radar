@@ -7,7 +7,7 @@ import { EMPTY, filterOffers, hasRoomData, roomUnknown, type F, type When } from
 import { useCtx } from "@/lib/use-ctx";
 import { fmtDist } from "@/lib/where";
 import OfferCard from "./OfferCard";
-import WhereBar from "./WhereSheet";
+import WhereBar, { Sheet } from "./WhereSheet";
 import Wizard from "./Wizard";
 
 type Props = {
@@ -93,6 +93,32 @@ export default function OfferBrowser({ offers, party = false, initial = {}, lock
     return m;
   }, [offers, f, ctx]);
   const scrollToResults = () => setTimeout(() => document.getElementById("results")?.scrollIntoView({ behavior: "smooth", block: "start" }), 30);
+  // 首頁類別格子：0 家的藏起來（選中的除外）；手機只先放最多的 7 類
+  const [catSheet, setCatSheet] = useState(false);
+  const homeCats = (Object.keys(CATEGORY_GROUPS) as (keyof typeof CATEGORY_GROUPS)[]).flatMap((g) =>
+    cats.filter((c) => CATEGORIES[c].group === g && (catCount.get(c) || f.cat === c)),
+  );
+  const topCats = new Set([...homeCats].sort((a, b) => (catCount.get(b) ?? 0) - (catCount.get(a) ?? 0)).slice(0, 7));
+  if (f.cat) topCats.add(f.cat as Category);
+  const catTile = (c: Category, mobileHidden: boolean, inSheet = false) => (
+    // 是連結（搜尋引擎與沒有 JavaScript 時可以進類別頁），點了在這頁直接篩選
+    <Link
+      key={c}
+      href={`/category/${c}`}
+      onClick={(e) => {
+        e.preventDefault();
+        set({ cat: f.cat === c ? "" : c, style: "" });
+        setCatSheet(false);
+        if (f.cat !== c) scrollToResults();
+      }}
+      aria-pressed={f.cat === c}
+      className={`tilt flex-col items-center gap-1 rounded-2xl border px-1 py-3 text-center text-[13px] transition hover:-translate-y-0.5 ${mobileHidden && !inSheet ? "hidden sm:flex" : "flex"} ${f.cat === c ? "border-accent bg-accent-50" : "border-oat-300/70 bg-card hover:border-accent"}`}
+    >
+      <span className="tilt-emoji text-2xl">{CATEGORIES[c].emoji}</span>
+      <span className="font-medium leading-tight">{CATEGORIES[c].label}</span>
+      <span className="text-[11px] text-mute">{catCount.get(c) ?? 0} 家</span>
+    </Link>
+  );
   // 首頁：「更多條件」裡有選東西時自動展開
   const moreActive = Boolean(f.tag || f.gift || f.when || f.diet || f.noAdvance);
   const giftCount = useMemo(() => {
@@ -133,30 +159,36 @@ export default function OfferBrowser({ offers, party = false, initial = {}, lock
       {!home && whereBlock}
       {home && (
         <section aria-label="依類別找" className="space-y-2">
+          {/* 手機：最熱門的 7 類＋「全部類別」（打開下方面板，不用左右滑）；電腦：全部列出 */}
           <div className="grid grid-cols-4 gap-2 sm:grid-cols-6 lg:grid-cols-8">
-            {(Object.keys(CATEGORY_GROUPS) as (keyof typeof CATEGORY_GROUPS)[]).flatMap((g) =>
-              cats
-                .filter((c) => CATEGORIES[c].group === g && (catCount.get(c) || f.cat === c))
-                .map((c) => (
-                  // 是連結（搜尋引擎與沒有 JavaScript 時可以進類別頁），點了在這頁直接篩選
-                  <Link
-                    key={c}
-                    href={`/category/${c}`}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      set({ cat: f.cat === c ? "" : c, style: "" });
-                      if (f.cat !== c) scrollToResults();
-                    }}
-                    aria-pressed={f.cat === c}
-                    className={`tilt flex flex-col items-center gap-1 rounded-2xl border px-1 py-3 text-center text-[13px] transition hover:-translate-y-0.5 ${f.cat === c ? "border-accent bg-accent-50" : "border-oat-300/70 bg-card hover:border-accent"}`}
-                  >
-                    <span className="tilt-emoji text-2xl">{CATEGORIES[c].emoji}</span>
-                    <span className="font-medium leading-tight">{CATEGORIES[c].label}</span>
-                    <span className="text-[11px] text-mute">{catCount.get(c) ?? 0} 家</span>
-                  </Link>
-                )),
-            )}
+            {homeCats.map((c) => catTile(c, !topCats.has(c)))}
+            <button
+              type="button"
+              onClick={() => setCatSheet(true)}
+              className="flex flex-col items-center justify-center gap-1 rounded-2xl border border-dashed border-oat-300 bg-card px-1 py-3 text-center text-[13px] transition hover:border-accent sm:hidden"
+            >
+              <span className="text-2xl">🗂️</span>
+              <span className="font-medium leading-tight">全部類別</span>
+              <span className="text-[11px] text-mute">{homeCats.length} 類</span>
+            </button>
           </div>
+          <Sheet open={catSheet} onClose={() => setCatSheet(false)} title="全部類別">
+            <div className="space-y-4">
+              {(Object.keys(CATEGORY_GROUPS) as (keyof typeof CATEGORY_GROUPS)[])
+                .filter((g) => homeCats.some((c) => CATEGORIES[c].group === g))
+                .map((g) => (
+                  <div key={g} className="space-y-2">
+                    <p className="text-xs font-semibold text-mute">{CATEGORY_GROUPS[g]}</p>
+                    <div className="grid grid-cols-4 gap-2">{homeCats.filter((c) => CATEGORIES[c].group === g).map((c) => catTile(c, false, true))}</div>
+                  </div>
+                ))}
+              {f.cat && (
+                <button type="button" onClick={() => { set({ cat: "", style: "" }); setCatSheet(false); }} className="w-full rounded-2xl border border-oat-300 py-2.5 text-sm text-mute">
+                  不限類別
+                </button>
+              )}
+            </div>
+          </Sheet>
         </section>
       )}
 

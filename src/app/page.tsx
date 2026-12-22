@@ -3,6 +3,7 @@ import { getArticleCards, getBranches, getLastRun, getOffers, sortOffers } from 
 import { TAGS, usedTags } from "@/lib/offers";
 import { cityStats } from "@/lib/places";
 import MyBirthday from "./MyBirthday";
+import HowTo from "./HowTo";
 import OfferBrowser from "./OfferBrowser";
 import { JsonLd, websiteLd } from "@/lib/seo";
 
@@ -68,13 +69,14 @@ export default async function Home() {
         <p className="max-w-2xl text-sm leading-relaxed text-mute sm:text-base">
           {live.length} 個品牌、{perkTotal} 項壽星優惠，低消多少、幾人同行、要不要先加入會員一眼看清楚。先挑類別逛逛；設定地點就會由近到遠排。
         </p>
-        <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
+        <div className="flex flex-wrap gap-2">
           {SHORTCUTS.map((x) => (
             <Link key={x.href} href={x.href} className="shrink-0 rounded-full border border-oat-300 bg-card px-3 py-1.5 text-sm transition hover:border-accent">
               {x.emoji} {x.label}
             </Link>
           ))}
         </div>
+        <HowTo />
       </section>
 
       {/* 找優惠＋附近：類別格子、地點（可略過）、條件與結果都在首頁 */}
