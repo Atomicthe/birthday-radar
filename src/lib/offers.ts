@@ -76,11 +76,13 @@ export type Offer = {
 };
 
 /** 門檻：spend＝要消費；member＝要先成為會員／下載 App／加 LINE；booking＝要先訂位 */
-export type Req = { spend: boolean; member: boolean; booking: boolean };
+export type Req = { spend: boolean; member: boolean; booking: boolean; /** 要達到某個會員等級（金卡、VIP、累積消費）才有：新加入的一般會員拿不到 */ tier?: boolean };
 export const REQ_V = 1;
 // 打折、特價、加價購、升級、購票……都要先花錢
 const SPEND_RE = /消費|低消|滿\s?\d|點(?:購|套餐|主餐|任一|餐|一)|點.{0,4}(?:杯|份|客|套)|購買|加購|用餐|內用|同行|陪同|付費|原價|結帳|入住|訂房|單筆|\d+(?:\.\d)?\s?折|折扣|打折|優惠價|特價|\d+\s?元|購票|升級|半價|加價|換購|製作|帳單|全單|專案|\d+\s?人以上|開場/;
 const MEMBER_RE = /會員|app|line|註冊|加入|綁定|官方帳號|點數卡|集點卡/i;
+// 「限金卡／紅卡會員」「依會員等級」「限 VIP 會員」「過去一年消費滿…」：新會員拿不到（飯店「視房況升等」不算）
+export const TIER_RE = /(?:金|紅|黑|銀|白金|鑽石|鑽|尊爵|頂級)卡(?:會員|以上|等級)|會員等級|依.{0,4}等級|(?:限|需為?|需是)\s?vip|vip會員|(?:累積|累計|年度|前一年|去年|過去.{0,6}(?:個月|年)).{0,6}消費(?:滿|達|金額)|等級(?:以上|會員)/i;
 const BOOK_RE = /訂位|預約|預訂|事先告知|提前.{0,4}(?:告知|通知)/;
 /** 條件文字一看就知道需要的（AI 判斷「不用」也以這個為準：寧可說要，不要讓人白跑） */
 export function reqByText(o: Pick<Offer, "conditions" | "perks" | "advance" | "tags" | "category">): Req {
@@ -88,8 +90,9 @@ export function reqByText(o: Pick<Offer, "conditions" | "perks" | "advance" | "t
   return {
     // 住宿一定要訂房、付房錢
     spend: SPEND_RE.test(text) || o.tags.some((t) => t === "discount" || t === "points") || o.category === "hotel",
-    member: MEMBER_RE.test(text) || (o.advance ?? []).some((a) => a.kind !== "daysBefore"),
+    member: MEMBER_RE.test(text) || TIER_RE.test(text) || (o.advance ?? []).some((a) => a.kind !== "daysBefore"),
     booking: BOOK_RE.test(text) || (o.advance ?? []).some((a) => a.kind === "daysBefore") || o.category === "hotel",
+    tier: TIER_RE.test(text),
   };
 }
 /** 門檻；條件一條都沒寫的看不出來 → null（不算零門檻） */
@@ -97,7 +100,7 @@ export function reqOf(o: Offer): Req | null {
   if (!o.conditions.length && !o.advance?.length) return null;
   const t = reqByText(o);
   if (!o.req) return t;
-  return { spend: o.req.spend || t.spend, member: o.req.member || t.member, booking: o.req.booking || t.booking };
+  return { spend: o.req.spend || t.spend, member: o.req.member || t.member || Boolean(t.tier), booking: o.req.booking || t.booking, tier: t.tier };
 }
 /** 零門檻：不用消費、不用先當會員、不用預約 */
 export const isZeroBar = (o: Offer) => {
@@ -303,6 +306,7 @@ export function scoreOf(o: Offer, today = new Date()): number {
   else if (costOf(o) === "free") s += 2;
   if (o.tags.includes("free-meal")) s += 1;
   if (o.doubtAt) s -= 3;
+  if (reqOf(o)?.tier) s -= 2;
   return s;
 }
 

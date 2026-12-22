@@ -14,6 +14,7 @@ import type { Traffic } from "@/lib/agents/traffic";
 import type { ArticleState } from "@/lib/agents/writer";
 import type { DrinkState } from "@/lib/agents/drinks";
 import type { MenuState } from "@/lib/agents/menus";
+import HealthPanel from "./HealthPanel";
 import SafetyPanel from "./SafetyPanel";
 import TrafficPanel from "./TrafficPanel";
 
@@ -101,6 +102,7 @@ export default async function AdminPage() {
       </div>
 
       <SafetyPanel offers={offers} />
+      <HealthPanel />
 
       <TrafficPanel
         traffic={data.traffic}

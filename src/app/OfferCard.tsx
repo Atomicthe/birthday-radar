@@ -41,7 +41,8 @@ export function ReqChips({ o }: { o: Offer }) {
   const r = reqOf(o);
   if (!r) return null;
   const no = [!r.spend && "免消費", !r.member && "免會員", !r.booking && "免預約"].filter((x): x is string => Boolean(x));
-  if (!no.length) return null;
+  const tier = r.tier ? <span className="rounded-lg bg-warn-bg px-2 py-0.5 text-[11px] font-medium text-warn" title="要達到特定會員等級（例如金卡、VIP）才有，新加入的會員可能拿不到">🏅 限會員等級</span> : null;
+  if (!no.length) return tier;
   const cls = "rounded-lg bg-sky/12 px-2 py-0.5 text-[11px] font-medium text-sky";
   if (no.length === 3) return <span className={cls}>🙌 零門檻</span>;
   return (
@@ -49,6 +50,7 @@ export function ReqChips({ o }: { o: Offer }) {
       {no.map((t) => (
         <span key={t} className={cls}>{t}</span>
       ))}
+      {tier}
     </>
   );
 }
@@ -171,7 +173,7 @@ export default function OfferCard({ o, branchCount, near, noBirthday = false }: 
             </div>
           )}
           {!noBirthday && <ClaimWays o={o} />}
-          {!noBirthday && reqOf(o)?.member && <MemberRow slug={o.slug} brand={o.brand} join={o.join} />}
+          {!noBirthday && reqOf(o)?.member && <MemberRow slug={o.slug} brand={o.brand} join={o.join} tier={reqOf(o)?.tier} />}
           {o.advance?.length ? (
             <div className="rounded-2xl bg-accent-50 p-3">
               <p className="mb-1 text-xs font-semibold text-accent">⏰ 要先做</p>

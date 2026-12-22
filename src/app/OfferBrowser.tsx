@@ -132,7 +132,7 @@ export default function OfferBrowser({ offers, party = false, initial = {}, lock
     </Link>
   );
   // 首頁：「更多條件」裡有選東西時自動展開
-  const moreActive = Boolean(f.tag || f.gift || f.when || f.diet || f.noAdvance);
+  const moreActive = Boolean(f.tag || f.gift || f.when || f.diet || f.noAdvance || f.noTier);
   const giftCount = useMemo(() => {
     const m = new Map<GiftKind, number>();
     for (const o of offers) for (const g of giftKinds(o)) m.set(g, (m.get(g) ?? 0) + 1);
@@ -318,6 +318,7 @@ export default function OfferBrowser({ offers, party = false, initial = {}, lock
           <button type="button" className={chip(f.diet === "veg")} onClick={() => set({ diet: f.diet === "veg" ? "" : "veg" })}>🥬 素食可</button>
           <button type="button" className={chip(f.noAdvance)} onClick={() => set({ noAdvance: !f.noAdvance })}>不用先加入會員</button>
           {!home && <button type="button" className={chip(f.zero)} onClick={() => set({ zero: !f.zero })}>🙌 零門檻</button>}
+          <button type="button" className={chip(f.noTier)} onClick={() => set({ noTier: !f.noTier })}>🏅 不要等級門檻</button>
           {!home && members.size > 0 && <button type="button" className={chip(f.mine)} onClick={() => set({ mine: !f.mine })}>🪪 我的會員能用</button>}
         </Row>
         </MoreBox>

@@ -21,13 +21,15 @@ export type F = {
   hasBirthday: boolean;
   /** 只看「不用加會員，或我已經是會員」的（我的會員清單是空的就不作用） */
   mine: boolean;
+  /** 排除要達到會員等級（金卡、VIP、累積消費）才有的 */
+  noTier: boolean;
   /** 排序：""＝推薦（有定位時由近到遠）；free＝免消費優先；new＝最新收錄 */
   sort: Sort;
 };
 export type Sort = "" | "free" | "new";
 export const SORT_LABEL: Record<Sort, string> = { "": "推薦", free: "免消費優先", new: "最新收錄" };
 
-export const EMPTY: F = { q: "", cat: "", style: "", tag: "", gift: "", when: "", diet: "", noAdvance: false, zero: false, radius: 5, people: 0, budget: 0, room: "any", hasBirthday: true, mine: false, sort: "" };
+export const EMPTY: F = { q: "", cat: "", style: "", tag: "", gift: "", when: "", diet: "", noAdvance: false, zero: false, radius: 5, people: 0, budget: 0, room: "any", hasBirthday: true, mine: false, noTier: false, sort: "" };
 
 /** 地點相關：每個品牌離使用者多遠（公尺），或在不在選的地區 */
 export type Ctx = {
@@ -69,6 +71,7 @@ export function baseMatch(o: Offer, f: F, c: Ctx): boolean {
   if (f.diet === "meat" && (!isFood(o) || o.diet === "veg")) return false;
   if (f.noAdvance && o.advance?.some((a) => a.kind !== "daysBefore")) return false;
   if (f.zero && !isZeroBar(o)) return false;
+  if (f.noTier && reqOf(o)?.tier) return false;
   if (f.mine && c.members?.size && reqOf(o)?.member && !c.members.has(o.slug)) return false;
   if (c.party && !f.hasBirthday && !isFood(o)) return false;
   if (c.party && !matchesParty(o, f.people, f.budget)) return false;

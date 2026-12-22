@@ -2,9 +2,10 @@ import { checkMenus, type MenuState } from "./menus";
 import { emptyArticles, writeArticles, type ArticleState } from "./writer";
 import { applyStyles, canonDrinks, DEAL_KEYWORDS, mergeNews, NEWS_KEYWORDS, drinkBranches, emptyDrinks, expireDeals, extractDeals, judgeDrinkChains, mergeDeals, refreshDrinkBrands, stylesTodo, type DrinkState } from "./drinks";
 import "server-only";
-import { CATEGORIES, isFood, REQ_V, STYLES, styleVersion, type Branch, type Offer, type Source } from "../offers";
+import { CATEGORIES, isFood, REQ_V, reqOf, STYLES, styleVersion, type Branch, type Offer, type Source } from "../offers";
 import { SEED_OFFERS } from "../seed";
 import { readJson, tryLock, unlock, writeJson } from "../store";
+import { auditData, checkLinks, joinCoverage, type HealthState } from "./health";
 import { sendAlert } from "./alert";
 import { classifyOffers, classifyStyles, extractOffers, extractRooms } from "./extract";
 import { osmBranches } from "./osm";
@@ -50,13 +51,13 @@ export type RunLog = {
   officialCrawled: number;
   branches: number;
   geocoded: number;
-  feeds: { id: string; ok: boolean; items: number; hits: number; error?: string }[];
+  feeds: { id: string; ok: boolean; items: number; hits: number; error?: string; note?: string }[];
   errors: string[];
   notes: string[];
 };
 export type Signal = { site: string; count: number; inSources: boolean };
 
-export const K = { offers: "offers", queue: "queue", seen: "seen", runs: "runs", history: "history", signals: "signals", meta: "meta", official: "official", branches: "branches", discovery: "discovery", chains: "chains", drinks: "drinks", drinkBranches: "drink-branches", menus: "menus", articles: "articles", perkHistory: "perk-history", reports: "reports-state" } as const;
+export const K = { offers: "offers", queue: "queue", seen: "seen", runs: "runs", history: "history", signals: "signals", meta: "meta", official: "official", branches: "branches", discovery: "discovery", chains: "chains", drinks: "drinks", drinkBranches: "drink-branches", menus: "menus", articles: "articles", perkHistory: "perk-history", reports: "reports-state", health: "health" } as const;
 
 /** 歷年變化：每個品牌的優惠內容版本（內容變了才多一筆），品牌頁顯示「2026 送 X → 2027 改成 Y」 */
 export type PerkVersion = { since: string; perks: string[]; src?: string };
@@ -102,7 +103,10 @@ const dayOf = (d?: string) => {
 };
 const ageDays = (day: string) => (Date.now() - Date.parse(day)) / 86400_000;
 
-async function discover(seen: Record<string, SeenEntry>, queue: QueueItem[], log: RunLog, disc: DiscoveryState) {
+/** 來源的 ETag／Last-Modified（下次帶著問「有沒有變」，沒變對方回 304、不用整份下載） */
+type Validators = Record<string, { etag?: string; lm?: string }>;
+
+async function discover(seen: Record<string, SeenEntry>, queue: QueueItem[], log: RunLog, disc: DiscoveryState, http: Validators = {}) {
   const inQueue = new Set(queue.map((q) => q.url));
   const today = taipeiDay();
   for (const src of [...SOURCES, ...disc.extra]) {
@@ -110,8 +114,20 @@ async function discover(seen: Record<string, SeenEntry>, queue: QueueItem[], log
     const f: RunLog["feeds"][number] = { id: src.id, ok: false, items: 0, hits: 0 };
     try {
       if (!(await allowedByRobots(src.url))) throw new Error("robots.txt 不允許");
-      let { status, text } = await getText(src.url);
+      const v = http[src.url];
+      const r0 = await getText(src.url, 15_000, { etag: v?.etag, lastModified: v?.lm });
+      let { status, text } = r0;
+      if (status === 304) {
+        // 跟上次一樣：沒有新文章，不用下載解析
+        f.ok = true;
+        f.note = "沒變";
+        if (extra) extra.fails = 0;
+        log.feeds.push(f);
+        continue;
+      }
       if (status !== 200) throw new Error(`HTTP ${status}`);
+      if (r0.etag || r0.lastModified) http[src.url] = { ...(r0.etag && { etag: r0.etag }), ...(r0.lastModified && { lm: r0.lastModified }) };
+      else delete http[src.url];
       let parsed = parseFeed(text);
       if (src.index && parsed.children.length) {
         const items = [];
@@ -189,7 +205,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
   }
   try {
     if (!locked) throw new Error("資料庫連不上，今天不執行");
-    const [offersRaw, queueRaw, seenRaw, meta0, official0, branches0, history0, disc0, chains0, drinks0, drinkBr0, menus0, articles0, perkHist0, reports0, tipDecisions0] = await Promise.all([
+    const [offersRaw, queueRaw, seenRaw, meta0, official0, branches0, history0, disc0, chains0, drinks0, drinkBr0, menus0, articles0, perkHist0, reports0, tipDecisions0, health0] = await Promise.all([
       readJson<Offer[]>(K.offers),
       readJson<QueueItem[]>(K.queue),
       readJson<Record<string, SeenEntry>>(K.seen),
@@ -206,7 +222,9 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
       readJson<PerkHistory>(K.perkHistory),
       readJson<ReportsState>(K.reports),
       readJson<TipDecision[]>("tip-decisions"),
+      readJson<HealthState>(K.health),
     ]);
+    const health: HealthState = health0 ?? {};
     const menus = menus0 ?? {};
     const perkHist: PerkHistory = perkHist0 ?? {};
     const reports: ReportsState = { ...emptyReports(), ...(reports0 ?? {}) };
@@ -268,6 +286,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
           [K.articles, articles0],
           [K.perkHistory, perkHist0],
           [K.reports, reports0],
+          [K.health, health0],
         ] as [string, unknown][]
       )
         .filter(([, v]) => v != null)
@@ -302,6 +321,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         writeIfChanged(K.articles, articles),
         writeIfChanged(K.perkHistory, perkHist),
         writeIfChanged(K.reports, reports),
+        writeIfChanged(K.health, health),
         ai.save(),
       ]);
       lastSave = Date.now();
@@ -326,9 +346,13 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     };
 
     // ① 偵察：新文章每次都掃（間隔至少 50 分鐘）；Google 新聞的網站統計一天一次
-    const m0 = meta as { discoveredOn?: string; discoveredAt?: string; signalsOn?: string };
+    const m0 = meta as { discoveredOn?: string; discoveredAt?: string; signalsOn?: string; http?: Validators };
     if (force || !m0.discoveredAt || Date.now() - Date.parse(m0.discoveredAt) > 50 * 60_000) {
-      await discover(seen, queue, log, disc);
+      // 重新偵察時不帶 ETag：整份重讀
+      if (force) delete m0.http;
+      await discover(seen, queue, log, disc, (m0.http ??= {}));
+      const unchanged = log.feeds.filter((f) => f.note === "沒變").length;
+      if (unchanged) log.notes.push(`來源沒變（304，不用下載）：${unchanged} 個`);
       m0.discoveredAt = new Date().toISOString();
       if (log.feeds.every((f) => !f.ok)) log.errors.push("所有來源都讀取失敗");
     }
@@ -847,6 +871,22 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         await maybeSave();
       }
       if (osmTried) report("osm", osmFound);
+    }
+
+    // ⑨ 健檢（不花 AI）：每輪檢查資料（座標在台灣外就清掉重算、重複品牌、分店名對不起來）、入會連結覆蓋率；
+    //    每週檢查官網壽星頁與入會連結還打不打得開（被擋不算壞；404 連續 2 週、連不上連續 3 週才處理）
+    try {
+      health.audit = auditData(offers, [branches, drinkBr], today);
+      if (health.audit.fixedCoords) log.notes.push(`健檢：${health.audit.fixedCoords} 個分店座標在台灣外，已清掉等重新換算`);
+      health.join = joinCoverage(offers, (o) => Boolean(reqOf(o)?.member), today);
+      const weekOld = !health.linkAt || (Date.parse(today) - Date.parse(health.linkAt)) / 86400_000 >= 7;
+      if (weekOld && timeLeft() > 150_000) {
+        const r = await checkLinks(offers, official, health, today, () => timeLeft() - 90_000);
+        log.notes.push(`連結檢查：${r.checked} 個${r.actions.length ? `，處理 ${r.actions.length} 個壞連結` : ""}`);
+        if (r.actions.length) dirty = true;
+      }
+    } catch (e) {
+      log.errors.push(`健檢：${(e as Error).message.slice(0, 120)}`);
     }
 
     // ⑧ 寫文章：每天 1 篇（今天最值得寫的新品／新優惠／跟進）＋固定專題（週一、月初、月底），寫稿用 Flash
