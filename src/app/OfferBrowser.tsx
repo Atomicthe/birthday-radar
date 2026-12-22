@@ -160,7 +160,7 @@ export default function OfferBrowser({ offers, party = false, initial = {}, lock
       {home && (
         <section aria-label="依類別找" className="space-y-2">
           {/* 手機：最熱門的 7 類＋「全部類別」（打開下方面板，不用左右滑）；電腦：全部列出 */}
-          <div className="grid grid-cols-4 gap-2 sm:grid-cols-6 lg:grid-cols-8">
+          <div data-tour="cats" className="grid grid-cols-4 gap-2 sm:grid-cols-6 lg:grid-cols-8">
             {homeCats.map((c) => catTile(c, !topCats.has(c)))}
             <button
               type="button"
@@ -192,7 +192,7 @@ export default function OfferBrowser({ offers, party = false, initial = {}, lock
         </section>
       )}
 
-      {home && whereBlock}
+      {home && <div data-tour="where" className="space-y-4">{whereBlock}</div>}
 
       <div className="space-y-4 rounded-3xl border border-oat-300/70 bg-card p-4">
         <input value={f.q} onChange={(e) => set({ q: e.target.value })} placeholder="搜尋品牌，例如：原燒、饗食天堂" className="w-full rounded-xl border border-oat-300 bg-card px-3 py-2 text-sm outline-none focus:border-accent" />
@@ -258,7 +258,7 @@ export default function OfferBrowser({ offers, party = false, initial = {}, lock
         )}
 
         {home && (
-          <div className="flex flex-wrap gap-2">
+          <div data-tour="quick" className="flex flex-wrap gap-2">
             {/* 首頁常用的快速條件，其餘收在「更多條件」 */}
             <button type="button" className={chip(f.tag === "free-meal")} onClick={() => set({ tag: f.tag === "free-meal" ? "" : "free-meal" })}>{TAGS["free-meal"].emoji} 壽星免費吃</button>
             <button type="button" className={chip(f.when === "day")} onClick={() => set({ when: f.when === "day" ? "" : "day" })}>📅 生日當天</button>
@@ -316,7 +316,7 @@ export default function OfferBrowser({ offers, party = false, initial = {}, lock
           <button type="button" onClick={() => setF(base)} className="text-xs text-mute underline">清除條件</button>
         )}
       </div>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <div data-tour="results" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {shown.map((o) => (
           <OfferCard key={o.slug} o={o} near={near(o)} noBirthday={party && !f.hasBirthday} />
         ))}

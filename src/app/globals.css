@@ -203,3 +203,41 @@ details.expand[open] .chev {
   .pin-pop, .ripple, .float-in, .sheet-up, .sheet-fade, .wiz-fab, .px-layer, .reveal, .tilt:hover .tilt-emoji { animation: none; }
   details.expand::details-content { transition: none; }
 }
+
+/* ── 首頁導覽（src/app/HowTo.tsx） ── */
+.tour-spot {
+  box-shadow: 0 0 0 9999px rgb(18 12 8 / 0.62);
+  transition: top 0.45s cubic-bezier(0.22, 1, 0.36, 1), left 0.45s cubic-bezier(0.22, 1, 0.36, 1), width 0.45s cubic-bezier(0.22, 1, 0.36, 1), height 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.tour-ring {
+  border: 2px solid var(--c-accent);
+  animation: tour-breathe 1.8s ease-in-out infinite;
+}
+@keyframes tour-breathe {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--c-accent) 55%, transparent); }
+  50% { box-shadow: 0 0 0 10px color-mix(in srgb, var(--c-accent) 0%, transparent); }
+}
+.tour-hand {
+  transform: translate(-30%, -10%);
+  animation: tour-tap 1.3s ease-in-out infinite;
+  filter: drop-shadow(0 4px 6px rgb(0 0 0 / 0.35));
+}
+@keyframes tour-tap {
+  0%, 100% { transform: translate(-30%, 10%) scale(1); }
+  45% { transform: translate(-30%, -12%) scale(0.88); }
+  55% { transform: translate(-30%, -12%) scale(0.88); }
+}
+.tour-card {
+  animation: tour-card-in 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes tour-card-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+.tour-invite {
+  animation: tour-card-in 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tour-spot { transition: none; }
+  .tour-ring, .tour-hand, .tour-card, .tour-invite { animation: none; }
+}

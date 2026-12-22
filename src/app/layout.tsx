@@ -56,7 +56,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             </Link>
             <nav className="ml-auto hidden items-center gap-0.5 md:flex">
               {NAV.map((n) => (
-                <Link key={n.href} href={n.href} className="rounded-full px-3 py-1.5 text-sm text-mute transition hover:bg-oat-200 hover:text-ink">
+                <Link key={n.href} href={n.href} data-tour={`nav${n.href.replace("/", "-")}`} className="rounded-full px-3 py-1.5 text-sm text-mute transition hover:bg-oat-200 hover:text-ink">
                   {n.label}
                 </Link>
               ))}

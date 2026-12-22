@@ -24,7 +24,7 @@ export default function BottomTabs() {
         {TABS.map((t) => {
           const active = t.href === "/" ? current === "/" || UNDER_HOME.some((p) => current.startsWith(p)) : current.startsWith(t.href);
           return (
-            <Link key={t.href} href={t.href} className={`relative flex flex-col items-center py-2 text-[11px] transition ${active ? "text-accent" : "text-mute"}`}>
+            <Link key={t.href} href={t.href} data-tour={`tab${t.href.replace("/", "-") || "-home"}`} className={`relative flex flex-col items-center py-2 text-[11px] transition ${active ? "text-accent" : "text-mute"}`}>
               {active && <span className="absolute inset-x-3 top-1 h-[calc(100%-8px)] rounded-2xl bg-accent-50" />}
               <span className="relative text-lg leading-none">{t.icon}</span>
               <span className="relative mt-1 font-medium">{t.label}</span>
