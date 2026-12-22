@@ -30,6 +30,7 @@ const FLAVOR_EMOJI: Record<string, string> = {
   "多多・檸檬": "🍋",
   "芋頭・穀物": "🍠",
   "氣泡・特調": "🫧",
+  "點心・輕食": "🍰",
 };
 const KIND: Record<Deal["kind"], { label: string; emoji: string }> = {
   bogo: { label: "買一送一", emoji: "2️⃣" },
@@ -140,7 +141,8 @@ function priceHighlights(p: { rows: MenuRow[] } | undefined, query: string, cap:
   if (!p?.rows.length) return [];
   return query || cap ? p.rows.filter((r) => (!query || r[2].includes(query)) && (!cap || priceOf(r) <= cap)).slice(0, 3) : [...p.rows].sort((a, b) => priceOf(a) - priceOf(b)).slice(0, 3);
 }
-const catOfRow = (r: MenuRow) => r[7] || catOf(r[2]);
+/** AI 的分類為準；AI 放「其他」的再用品名規則補一次（咖啡豆名、茶名、點心常被丟進其他） */
+const catOfRow = (r: MenuRow) => (r[7] && r[7] !== "其他" ? r[7] : catOf(r[2]));
 /** 依菜單上的分區標題分組；沒有標題就用統一分類 */
 function groupRows(rows: MenuRow[]): [string, MenuRow[]][] {
   const bySec = rows.some((r) => r[8]);

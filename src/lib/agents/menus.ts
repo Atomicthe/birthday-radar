@@ -91,7 +91,7 @@ const ITEM_SCHEMA = {
           l: { type: "INTEGER", description: "大杯價錢，沒有就 0" },
           one: { type: "INTEGER", description: "只有一種杯型時的價錢，沒有就 0" },
           hot: { type: "BOOLEAN", description: "可做熱飲（菜單有標）" },
-          cat: { type: "STRING", enum: [...MENU_CATS], description: "這杯屬於哪一類" },
+          cat: { type: "STRING", enum: [...MENU_CATS], description: "這杯屬於哪一類；單品咖啡豆（耶加雪菲、曼特寧…）算咖啡；茉莉、觀音、蕎麥這類算純茶；蛋糕、麵包等食物算點心・輕食；真的分不出來才用其他" },
           sec: { type: "STRING", description: "菜單上這一區的標題（例「醇茶」「鮮奶系列」「季節限定」），沒有就空字串" },
         },
         required: ["name", "m", "l", "one", "hot", "cat", "sec"],
