@@ -53,7 +53,77 @@ export const emptyDrinks = (): DrinkState => ({ brands: {}, deals: [], judged: {
 /** 手搖優惠文章：標題有飲料字樣＋優惠字樣 */
 export const DEAL_KEYWORDS = /(手搖|飲料|飲品|茶飲|珍奶|奶茶|咖啡|50嵐|可不可|迷客夏|清心|CoCo|五桐號|得正|麻古|大苑子|茶湯會|鶴茶樓|萬波|龜記|再睡5分鐘|UG|COMEBUY|一沐日|珍煮丹|老賴|八曜|丸作|先喝道|日出茶太|星巴克|路易莎|cama).{0,30}(買一送一|買1送1|第二杯|第2杯|半價|優惠|折|特價|免費|送)|(買一送一|第二杯半價|第2杯半價).{0,20}(手搖|飲料|飲品|茶|咖啡)/i;
 
-export const keyOf = (s: string) => normalize(s).toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+/** 同一個品牌的不同寫法（85℃／85°C／85度C、7-11／7-ELEVEN、全家便利商店…）→ 同一個 key */
+const KEY_ALIAS: Record<string, string> = {
+  "85": "85度c",
+  "85c": "85度c",
+  "85度": "85度c",
+  "711": "7eleven",
+  "統一超商": "7eleven",
+  "seveneleven": "7eleven",
+  "familymart": "全家",
+  "pxmart": "全聯",
+  "hilife": "萊爾富",
+  "ok超商": "okmart",
+  "ok": "okmart",
+  "starbucks": "星巴克",
+  "louisacoffee": "路易莎咖啡",
+  "路易莎": "路易莎咖啡",
+  "cama": "camacafé",
+  "camacafe": "camacafé",
+  "coco": "coco都可",
+};
+/** 顯示用的名稱（合併後用這個） */
+const DISPLAY: Record<string, string> = { "85度c": "85度C", "7eleven": "7-ELEVEN", "coco都可": "CoCo都可", okmart: "OK mart", "camacafé": "cama café" };
+export const keyOf = (s: string) => {
+  const k = normalize(s).toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  const bare = k.replace(/(便利商店|福利中心|手搖飲|飲料店|茶飲專賣店)$/u, "");
+  const base = bare.length >= 2 ? bare : k;
+  return KEY_ALIAS[base] ?? base;
+};
+
+/**
+ * 合併重複的品牌（舊資料用舊的 key 存）：品牌、優惠、菜單、分店都搬到新 key。
+ * 每輪都跑一次，不花 AI；有搬動就回傳 true。
+ */
+export function canonDrinks(state: DrinkState, menus: Record<string, unknown>, branches: Record<string, Branch[]>): boolean {
+  let moved = false;
+  for (const [k, b] of Object.entries(state.brands)) {
+    const nk = keyOf(k);
+    if (nk === k) continue;
+    moved = true;
+    const t = state.brands[nk];
+    if (!t) state.brands[nk] = { ...b, name: DISPLAY[nk] ?? b.name };
+    else {
+      t.count = Math.max(t.count ?? 0, b.count ?? 0) || undefined;
+      t.slug ??= b.slug;
+      t.site ??= b.site;
+      t.styles = [...new Set([...(t.styles ?? []), ...(b.styles ?? [])])].slice(0, 5);
+      t.aliases = [...new Set([...(t.aliases ?? []), ...(b.aliases ?? []), b.name])].filter((x) => x !== t.name);
+      if (DISPLAY[nk]) t.name = DISPLAY[nk];
+    }
+    delete state.brands[k];
+    for (const d of state.deals) if (d.key === k) d.key = nk;
+    if (menus[k]) {
+      if (!menus[nk]) menus[nk] = menus[k];
+      delete menus[k];
+    }
+    if (branches[k]) {
+      const have = new Set((branches[nk] ?? []).map((x) => `${x.name}|${x.lat}`));
+      branches[nk] = [...(branches[nk] ?? []), ...branches[k].filter((x) => !have.has(`${x.name}|${x.lat}`))];
+      delete branches[k];
+    }
+  }
+  // 合併後同一則優惠可能重複
+  if (moved) {
+    const seen = new Set<string>();
+    state.deals = state.deals.filter((d) => {
+      const id = `${d.key}|${d.text}`;
+      return !seen.has(id) && seen.add(id);
+    });
+  }
+  return moved;
+}
 const daysSince = (d?: string) => (d ? (Date.now() - Date.parse(d)) / 86400_000 : Infinity);
 const addDays = (day: string, n: number) => new Date(Date.parse(day) + n * 86400_000).toISOString().slice(0, 10);
 

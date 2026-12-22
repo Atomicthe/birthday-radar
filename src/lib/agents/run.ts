@@ -1,5 +1,5 @@
 import { checkMenus, type MenuState } from "./menus";
-import { applyStyles, DEAL_KEYWORDS, drinkBranches, emptyDrinks, expireDeals, extractDeals, judgeDrinkChains, mergeDeals, refreshDrinkBrands, stylesTodo, type DrinkState } from "./drinks";
+import { applyStyles, canonDrinks, DEAL_KEYWORDS, drinkBranches, emptyDrinks, expireDeals, extractDeals, judgeDrinkChains, mergeDeals, refreshDrinkBrands, stylesTodo, type DrinkState } from "./drinks";
 import "server-only";
 import { CATEGORIES, isFood, STYLES, styleVersion, type Branch, type Offer, type Source } from "../offers";
 import { SEED_OFFERS } from "../seed";
@@ -769,6 +769,11 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         if (r.done || r.failed) break;
       }
       refreshDrinkBrands(drinks, chains, offers, today);
+      // 同品牌不同寫法（85℃／85度C、7-11／7-ELEVEN）合併成一個
+      if (canonDrinks(drinks, menus, drinkBr)) {
+        dirty = true;
+        log.notes.push("手搖品牌：合併了重複的品牌名稱");
+      }
       while (timeLeft() > 90_000 && aiPaced() && !aiBroken()) {
         const todo = stylesTodo(drinks);
         if (!todo.length) break;

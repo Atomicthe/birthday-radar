@@ -128,21 +128,24 @@ async function loadMenuRows(): Promise<import("./menu").MenuRow[]> {
     const { menuItems } = await import("./agents/menus");
     const menus = (await readJson<import("./agents/menus").MenuState>("menus")) ?? {};
     const rows: import("./menu").MenuRow[] = [];
-    for (const [key, m] of Object.entries(menus)) for (const i of menuItems(m)) rows.push([key, i.region, i.name, i.m ?? 0, i.l ?? 0, i.one ?? 0, i.hot ? 1 : 0]);
+    const { catOf } = await import("./menu");
+    for (const [key, m] of Object.entries(menus)) for (const i of menuItems(m)) rows.push([key, i.region, i.name, i.m ?? 0, i.l ?? 0, i.one ?? 0, i.hot ? 1 : 0, i.cat ?? catOf(i.name), i.sec ?? ""]);
     return rows;
   } catch (e) {
     if (e instanceof StorageError && process.env.NEXT_PHASE === "phase-production-build") return [];
     throw e;
   }
 }
-export const getMenuRows = unstable_cache(loadMenuRows, ["menu-rows-v1"], { revalidate: 86400, tags: [OFFERS_TAG] });
+export const getMenuRows = unstable_cache(loadMenuRows, ["menu-rows-v2"], { revalidate: 86400, tags: [OFFERS_TAG] });
 /** 各品牌菜單的更新日期與網頁（顯示「官網菜單 12/21」） */
-async function loadMenuMeta(): Promise<Record<string, { page?: string; at?: string }>> {
+export type MenuMeta = { page?: string; at?: string; rules?: import("./menu").MenuRules };
+async function loadMenuMeta(): Promise<Record<string, MenuMeta>> {
   try {
+    const { menuRules } = await import("./agents/menus");
     const menus = (await readJson<import("./agents/menus").MenuState>("menus")) ?? {};
-    return Object.fromEntries(Object.entries(menus).filter(([, m]) => m.page).map(([k, m]) => [k, { page: m.page, at: m.changedAt }]));
+    return Object.fromEntries(Object.entries(menus).filter(([, m]) => m.page).map(([k, m]) => [k, { page: m.page, at: m.changedAt, rules: menuRules(m) }]));
   } catch {
     return {};
   }
 }
-export const getMenuMeta = unstable_cache(loadMenuMeta, ["menu-meta-v1"], { revalidate: 86400, tags: [OFFERS_TAG] });
+export const getMenuMeta = unstable_cache(loadMenuMeta, ["menu-meta-v2"], { revalidate: 86400, tags: [OFFERS_TAG] });

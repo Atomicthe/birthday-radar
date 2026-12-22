@@ -11,12 +11,35 @@ export function regionOfCity(city: string): Region {
   return "unknown";
 }
 
-/** /api/drink-menus 的一列：[品牌 key, 地區, 品名, 中杯, 大杯, 單一杯型, 熱飲(1/0)] */
-export type MenuRow = [string, Region, string, number, number, number, 0 | 1];
+/** /api/drink-menus 的一列：[品牌 key, 地區, 品名, 中杯, 大杯, 單一杯型, 熱飲(1/0), 分類, 菜單上的分區標題] */
+export type MenuRow = [string, Region, string, number, number, number, 0 | 1, string?, string?];
+
+/** 價目表的統一分類（跨品牌一樣，方便篩選）；跟手搖頁「口味」同一套，再加「其他」 */
+export const MENU_CATS = ["純茶", "奶茶", "鮮奶茶", "水果茶", "果汁・冰沙", "咖啡", "黑糖・珍珠", "多多・檸檬", "芋頭・穀物", "氣泡・特調", "其他"] as const;
+
+/** 沒有 AI 分類時，用品名猜分類（舊資料用；AI 重讀後以 AI 為準） */
+export function catOf(name: string): string {
+  const n = name;
+  if (/咖啡|美式|卡布|濃縮|摩卡|coffee|espresso/i.test(n) || (/拿鐵|latte/i.test(n) && !/茶|奶綠|可可|抹茶/.test(n))) return "咖啡";
+  if (/黑糖|珍珠|波霸|粉圓|珍奶/.test(n)) return "黑糖・珍珠";
+  if (/多多|養樂多|檸檬|金桔|梅子|檸/.test(n)) return "多多・檸檬";
+  if (/芋|地瓜|紫米|燕麥|薏仁|紅豆|綠豆|穀|芝麻|花生|杏仁/.test(n)) return "芋頭・穀物";
+  if (/氣泡|蘇打|可爾必思|特調|啤|雪碧/.test(n)) return "氣泡・特調";
+  if (/冰沙|果汁|汁$|奶昔|思慕昔|smoothie/i.test(n)) return "果汁・冰沙";
+  if (/鮮奶|歐蕾|牛奶|拿鐵|厚奶|奶蓋|撞奶/.test(n)) return "鮮奶茶";
+  if (/奶茶|奶綠|奶青|奶烏/.test(n)) return "奶茶";
+  if (/果|莓|芒|柳橙|柳丁|葡萄|百香|鳳梨|西瓜|蘋果|桃|荔枝|柚|甘蔗|楊枝/.test(n)) return "水果茶";
+  if (/茶|烏龍|青|綠|紅|普洱|鐵觀音|翡翠|四季春|金萱|冬瓜/.test(n)) return "純茶";
+  return "其他";
+}
+
+/** 各品牌的點餐規定（從菜單讀到的） */
+export type MenuRules = { sugar?: string; ice?: string; toppings?: { name: string; price: number }[]; notes?: string[] };
 
 /** 依地區挑價目：同地區 → 全台 → 未標示 → 其他地區（要標出是哪一區） */
 export function pickRegion(rows: MenuRow[], region: Region): { rows: MenuRow[]; region: Region } {
-  for (const r of [region, "all", "unknown"] as Region[]) {
+  // 不知道你在哪：先看全台價，再看北部（有分區的品牌多半以北部為主）
+  for (const r of (region === "unknown" ? ["all", "north", "unknown"] : [region, "all", "unknown"]) as Region[]) {
     const hit = rows.filter((x) => x[1] === r);
     if (hit.length) return { rows: hit, region: r };
   }
