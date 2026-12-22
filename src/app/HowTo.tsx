@@ -8,6 +8,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
  * 第一次來時從下方浮出邀請；之後隨時點「❓ 使用方法」重看。
  */
 const KEY = "br:tour-done";
+const INVITED = "br:tour-invited";
 
 type Step = {
   /** 依序找第一個看得到的元素（手機看底部分頁、電腦看上方選單） */
@@ -16,6 +17,8 @@ type Step = {
   text: string;
   /** 要使用者點目標才前進（顯示手指動畫） */
   tap?: string;
+  /** 只有點到目標裡的這種元素才算（其他地方的點擊在導覽中先擋下） */
+  tapOn?: string;
 };
 
 const STEPS: Step[] = [
@@ -24,6 +27,8 @@ const STEPS: Step[] = [
     title: "先挑想吃的類別",
     text: "格子上的數字是目前條件下有幾家符合，0 家的會自動藏起來。手機點「全部類別」看全部。",
     tap: "點一個類別試試看",
+    // 「全部類別」會打開面板，導覽中不算（面板會被導覽的暗幕蓋住）
+    tapOn: "a",
   },
   {
     target: ['[data-tour="results"] > :first-child'],
@@ -133,10 +138,17 @@ function Tour({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     const el = target.current;
     if (!step.tap || !el) return;
-    const h = () => setTimeout(next, 350);
+    const h = (e: Event) => {
+      if (step.tapOn && !(e.target as Element).closest(step.tapOn)) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      setTimeout(next, 350);
+    };
     el.addEventListener("click", h, { capture: true });
     return () => el.removeEventListener("click", h, { capture: true });
-  }, [i, step.tap, next]);
+  }, [i, step.tap, step.tapOn, next]);
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
@@ -156,15 +168,16 @@ function Tour({ onClose }: { onClose: () => void }) {
   const cardTop = below ? Math.min(box.top + box.height + 14, vh - 230) : Math.max(12, box.top - 14);
   const cardLeft = Math.min(Math.max(12, box.left + box.width / 2 - cardW / 2), vw - cardW - 12);
   const last = i === STEPS.length - 1;
-  // 擋住聚光燈以外的地方（目標本身可以點）
+  // 擋住聚光燈以外的地方（目標本身可以點）；點暗處不結束導覽，避免手機上誤觸，離開請按「跳過導覽」
   const shade = "fixed z-[70] bg-transparent";
+  const stay = () => {};
 
   return (
     <div role="dialog" aria-modal="true" aria-label="使用導覽" className="tour">
-      <div className={shade} style={{ top: 0, left: 0, right: 0, height: Math.max(0, box.top) }} onClick={finish} />
-      <div className={shade} style={{ top: box.top + box.height, left: 0, right: 0, bottom: 0 }} onClick={finish} />
-      <div className={shade} style={{ top: box.top, left: 0, width: Math.max(0, box.left), height: box.height }} onClick={finish} />
-      <div className={shade} style={{ top: box.top, left: box.left + box.width, right: 0, height: box.height }} onClick={finish} />
+      <div className={shade} style={{ top: 0, left: 0, right: 0, height: Math.max(0, box.top) }} onClick={stay} />
+      <div className={shade} style={{ top: box.top + box.height, left: 0, right: 0, bottom: 0 }} onClick={stay} />
+      <div className={shade} style={{ top: box.top, left: 0, width: Math.max(0, box.left), height: box.height }} onClick={stay} />
+      <div className={shade} style={{ top: box.top, left: box.left + box.width, right: 0, height: box.height }} onClick={stay} />
 
       {/* 聚光燈：周圍變暗，框線呼吸 */}
       <div
@@ -224,9 +237,13 @@ export default function HowTo() {
   const [touring, setTouring] = useState(false);
 
   useEffect(() => {
-    if (localStorage.getItem(KEY) === "1") return;
+    // 邀請只自動出現一次（沒理它也不會每次回首頁都跳出來）；之後點「❓ 使用方法」隨時可以看
+    if (localStorage.getItem(KEY) === "1" || localStorage.getItem(INVITED) === "1") return;
     // 先讓人看一眼首頁，再從下方浮出邀請
-    const t = setTimeout(() => setInvite(true), 1200);
+    const t = setTimeout(() => {
+      localStorage.setItem(INVITED, "1");
+      setInvite(true);
+    }, 1200);
     return () => clearTimeout(t);
   }, []);
 

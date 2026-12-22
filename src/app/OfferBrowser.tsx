@@ -98,7 +98,13 @@ export default function OfferBrowser({ offers, party = false, initial = {}, lock
   const homeCats = (Object.keys(CATEGORY_GROUPS) as (keyof typeof CATEGORY_GROUPS)[]).flatMap((g) =>
     cats.filter((c) => CATEGORIES[c].group === g && (catCount.get(c) || f.cat === c)),
   );
-  const topCats = new Set([...homeCats].sort((a, b) => (catCount.get(b) ?? 0) - (catCount.get(a) ?? 0)).slice(0, 7));
+  // 手機的 7 類用「全部優惠的家數」挑（不是目前條件下的），換條件時格子不會跳來跳去；數字照樣即時更新
+  const totalCount = useMemo(() => {
+    const m = new Map<Category, number>();
+    for (const o of offers) m.set(o.category, (m.get(o.category) ?? 0) + 1);
+    return m;
+  }, [offers]);
+  const topCats = new Set([...homeCats].sort((a, b) => (totalCount.get(b) ?? 0) - (totalCount.get(a) ?? 0)).slice(0, 7));
   if (f.cat) topCats.add(f.cat as Category);
   const catTile = (c: Category, mobileHidden: boolean, inSheet = false) => (
     // 是連結（搜尋引擎與沒有 JavaScript 時可以進類別頁），點了在這頁直接篩選
