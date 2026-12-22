@@ -2,6 +2,8 @@ import Link from "next/link";
 import NearestBranches from "./NearestBranches";
 import PickButton from "./PickButton";
 import ReportBox from "./ReportBox";
+import ShareCard from "./ShareCard";
+import { offerCardSpec } from "@/lib/share";
 import { CATEGORIES, DIET_LABEL, periodLabel, reqOf, trustOf, type Offer } from "@/lib/offers";
 
 export function mapsUrl(o: Offer, where = "") {
@@ -192,6 +194,7 @@ export default function OfferCard({ o, branchCount, near, noBirthday = false }: 
           {!noBirthday && <ReportBox slug={o.slug} brand={o.brand} />}
           <div className="flex flex-wrap gap-2 pt-1 text-xs">
             {!noBirthday && <PickButton slug={o.slug} />}
+            {!noBirthday && <ShareCard spec={offerCardSpec(o)} />}
             <Link href={`/brand/${o.slug}`} className="rounded-full bg-ink px-3 py-1.5 font-medium text-oat">品牌頁・分店</Link>
             <a href={mapsUrl(o)} target="_blank" rel="noopener noreferrer" className="rounded-full border border-oat-300 px-3 py-1.5">📍 Google 地圖</a>
             {o.website && (

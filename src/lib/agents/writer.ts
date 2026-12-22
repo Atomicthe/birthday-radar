@@ -311,7 +311,7 @@ const SCHEMA = {
       type: "ARRAY",
       items: {
         type: "OBJECT",
-        properties: { h: { type: "STRING" }, p: { type: "ARRAY", items: { type: "STRING" } }, items: { type: "ARRAY", items: { type: "STRING" }, description: "條列（沒有就空陣列）" } },
+        properties: { h: { type: "STRING", description: "小標題，開頭放一個貼切的 emoji" }, p: { type: "ARRAY", items: { type: "STRING" } }, items: { type: "ARRAY", items: { type: "STRING" }, description: "條列（沒有就空陣列）" } },
         required: ["h", "p", "items"],
       },
     },
@@ -333,6 +333,11 @@ const PROMPT = (t: Topic, today: string) => `你是台灣美食優惠部落格�
 - 不可以寫成親身體驗（不要寫「我喝過」「實測」「口感很棒」這類），也不要提到 AI 或資料是怎麼整理的。
 - 不要寫「出發前請以店家公告為準」以外的免責聲明（頁面已經有）。
 - 日期寫成「12/25」或「12 月 25 日」，價錢寫「75 元」。
+- 多用 emoji 提高可讀性（手機上一眼看到重點）：
+  - 每個小標題開頭放一個貼切的 emoji（例如 🧋 💰 📅 ⏰ 📍 📱 ✅ ⚠️ 🎁 🆕 🎂）。
+  - 條列每一點開頭放一個 emoji 當項目符號（同一個清單可以統一用一種，或依內容換）。
+  - 段落裡在重點（價錢、截止日、要先做的事）旁邊適度加 1～2 個 emoji，不要每句都放。
+  - 不要用數字鍵帽 emoji（1️⃣ 2️⃣ 這類）。
 
 資料：
 ${JSON.stringify(t.facts, null, 1).slice(0, 14000)}`;

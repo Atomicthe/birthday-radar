@@ -4,7 +4,9 @@ import { notFound } from "next/navigation";
 import { getArticle, getArticleCards } from "@/lib/data";
 import { crumbsLd, JsonLd } from "@/lib/seo";
 import { SITE_NAME, SITE_URL } from "@/lib/site";
-import Cover from "../Cover";
+import Cover, { TONE } from "../Cover";
+import ShareCard from "../../ShareCard";
+import { articleCardSpec, splitEmoji } from "@/lib/share";
 import OfficialImage from "../OfficialImage";
 
 // 文章發出後內容不變；有新文章時 agent 通知更新（tag "articles"）
@@ -25,6 +27,21 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
     openGraph: { type: "article", title: a.title, description: a.desc, publishedTime: a.at, ...(a.image && { images: [{ url: a.image.url, alt: a.image.alt }] }) },
   };
 }
+
+/** 小標題沒有 emoji 的（舊文章），依內容補一個，段落比較好找 */
+const HEAD_ICONS: [RegExp, string][] = [
+  [/價|元|划算|省|折/, "💰"],
+  [/日期|時間|截止|期間|什麼時候|檔期/, "📅"],
+  [/會員|App|APP|註冊|加入/, "📱"],
+  [/門市|分店|地點|哪裡|外送/, "📍"],
+  [/注意|提醒|限制|條件/, "⚠️"],
+  [/怎麼|步驟|攻略|技巧|建議/, "✅"],
+  [/新品|口味|推薦|必喝|必吃/, "🆕"],
+  [/壽星|生日/, "🎂"],
+  [/結論|總結|重點/, "💡"],
+];
+const headIcon = (h: string) => splitEmoji(h).icon ?? HEAD_ICONS.find(([r]) => r.test(h))?.[1] ?? "✨";
+const startsWithEmoji = (s: string) => Boolean(splitEmoji(s).icon);
 
 export default async function ArticlePage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
@@ -64,7 +81,8 @@ export default async function ArticlePage({ params }: { params: Promise<{ slug: 
         <p className="text-sm text-mute">
           {a.date.replace(/-/g, "/")}・{SITE_NAME}
         </p>
-        <p className="rounded-2xl bg-accent-50 p-3 text-sm">{a.desc}</p>
+        <p className="rounded-2xl bg-accent-50 p-3 text-sm">💡 {a.desc}</p>
+        <ShareCard spec={articleCardSpec(a, TONE[a.kind] ?? TONE.daily)} label="🖼️ 分享這篇的字卡" className="rounded-full border border-oat-300 bg-card px-3 py-1.5 text-sm hover:border-accent" />
       </header>
       {prev && (
         <p className="text-sm">
@@ -87,21 +105,34 @@ export default async function ArticlePage({ params }: { params: Promise<{ slug: 
       {a.image && <OfficialImage img={a.image} />}
       {a.sections.map((s) => (
         <section key={s.h} className="space-y-2">
-          <h2 className="text-lg font-bold">{s.h}</h2>
+          <h2 className="flex items-start gap-2 text-lg font-bold">
+            <span aria-hidden>{headIcon(s.h)}</span>
+            <span>{splitEmoji(s.h).text}</span>
+          </h2>
           {s.p.map((p) => (
             <p key={p} className="leading-relaxed">
               {p}
             </p>
           ))}
           {s.items.length > 0 && (
-            <ul className="list-disc space-y-1 pl-5">
-              {s.items.map((x) => (
-                <li key={x}>{x}</li>
-              ))}
+            <ul className="space-y-1.5">
+              {s.items.map((x) => {
+                const e = splitEmoji(x);
+                return (
+                  <li key={x} className="flex gap-2 rounded-xl bg-oat-200/50 px-3 py-2">
+                    <span aria-hidden className="shrink-0">{startsWithEmoji(x) ? e.icon : "✅"}</span>
+                    <span>{e.text}</span>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </section>
       ))}
+      <div className="flex flex-col items-center gap-2 rounded-3xl bg-accent-50 p-4 text-center text-sm">
+        <p className="font-semibold">🎉 覺得有用？傳給要過生日的朋友</p>
+        <ShareCard spec={articleCardSpec(a, TONE[a.kind] ?? TONE.daily)} label="🖼️ 做成字卡分享" className="rounded-full bg-accent px-4 py-2 font-semibold text-white" />
+      </div>
       {a.brands.length > 0 && (
         <section className="space-y-2">
           <h2 className="text-sm font-semibold text-mute">文中品牌</h2>

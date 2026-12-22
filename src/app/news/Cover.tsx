@@ -1,7 +1,7 @@
 import type { ArticleCard } from "@/lib/data";
 
 // 文章封面：程式畫的（不是圖片檔），直接嵌在網頁裡，不多花流量、沒有版權問題
-const TONE: Record<ArticleCard["kind"], [string, string]> = {
+export const TONE: Record<ArticleCard["kind"], [string, string]> = {
   daily: ["#c4603a", "#e0a03a"],
   followup: ["#8a5a9e", "#c4603a"],
   weekly: ["#2f7d6d", "#7fb069"],
