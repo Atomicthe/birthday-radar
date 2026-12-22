@@ -207,19 +207,27 @@ details.expand[open] .chev {
 /* ── 首頁導覽（src/app/HowTo.tsx） ── */
 .tour-spot {
   box-shadow: 0 0 0 9999px rgb(18 12 8 / 0.62);
-  transition: top 0.45s cubic-bezier(0.22, 1, 0.36, 1), left 0.45s cubic-bezier(0.22, 1, 0.36, 1), width 0.45s cubic-bezier(0.22, 1, 0.36, 1), height 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: tour-fade 0.4s ease-out both;
+}
+/* 只有換步驟時才滑動；平常跟著目標走不帶動畫，才不會一邊捲一邊追、拖著跑 */
+.tour-glide {
+  transition: top 0.56s cubic-bezier(0.65, 0, 0.35, 1), left 0.56s cubic-bezier(0.65, 0, 0.35, 1), width 0.56s cubic-bezier(0.65, 0, 0.35, 1), height 0.56s cubic-bezier(0.65, 0, 0.35, 1);
+}
+@keyframes tour-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 .tour-ring {
   border: 2px solid var(--c-accent);
-  animation: tour-breathe 1.8s ease-in-out infinite;
+  animation: tour-breathe 2.2s ease-in-out infinite;
 }
 @keyframes tour-breathe {
   0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--c-accent) 55%, transparent); }
   50% { box-shadow: 0 0 0 10px color-mix(in srgb, var(--c-accent) 0%, transparent); }
 }
 .tour-hand {
-  transform: translate(-30%, -10%);
-  animation: tour-tap 1.3s ease-in-out infinite;
+  transform: translate(-30%, 10%);
+  animation: tour-fade 0.35s ease-out 0.15s both, tour-tap 1.5s ease-in-out 0.5s infinite;
   filter: drop-shadow(0 4px 6px rgb(0 0 0 / 0.35));
 }
 @keyframes tour-tap {
@@ -228,16 +236,23 @@ details.expand[open] .chev {
   55% { transform: translate(-30%, -12%) scale(0.88); }
 }
 .tour-card {
-  animation: tour-card-in 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: tour-card-in 0.45s cubic-bezier(0.22, 1, 0.36, 1) 0.05s both;
+}
+.tour-card-out {
+  animation: tour-card-out 0.22s ease-in both;
 }
 @keyframes tour-card-in {
-  from { opacity: 0; transform: translateY(10px) scale(0.97); }
+  from { opacity: 0; transform: translateY(12px) scale(0.97); }
   to { opacity: 1; transform: none; }
 }
+@keyframes tour-card-out {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateY(6px) scale(0.98); }
+}
 .tour-invite {
-  animation: tour-card-in 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: tour-card-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 @media (prefers-reduced-motion: reduce) {
-  .tour-spot { transition: none; }
-  .tour-ring, .tour-hand, .tour-card, .tour-invite { animation: none; }
+  .tour-glide { transition: none; }
+  .tour-spot, .tour-ring, .tour-hand, .tour-card, .tour-card-out, .tour-invite { animation: none; }
 }

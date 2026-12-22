@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 /**
  * 首頁導覽：聚光燈依序框住真正的介面（類別、優惠卡片、常用條件、地點、我的生日），
@@ -91,83 +91,144 @@ const isFixed = (el: HTMLElement) => {
   return false;
 };
 
+const same = (a: Box, b: Box) => Math.abs(a.top - b.top) < 0.5 && Math.abs(a.left - b.left) < 0.5 && Math.abs(a.width - b.width) < 0.5 && Math.abs(a.height - b.height) < 0.5;
+const reduced = () => typeof window !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/**
+ * 換步驟分三段，一段做完才做下一段，畫面不會同時又捲又飛又跳：
+ * leave（說明卡淡出）→ move（捲到目標、等捲動停下，聚光燈再平滑滑過去）→ show（說明卡、手指淡入）。
+ */
+type Phase = "leave" | "move" | "show";
+const LEAVE_MS = 220;
+const GLIDE_MS = 560;
+
 function Tour({ onClose }: { onClose: () => void }) {
   const [i, setI] = useState(0);
+  const [phase, setPhase] = useState<Phase>("move");
   const [box, setBox] = useState<Box | null>(null);
-  const [vw, setVw] = useState(0);
-  const [vh, setVh] = useState(0);
+  const [glide, setGlide] = useState(false);
+  const [below, setBelow] = useState(true);
+  const [view, setView] = useState({ w: 0, h: 0 });
   const target = useRef<HTMLElement | null>(null);
+  const tracking = useRef(false);
+  const busy = useRef(false);
   const step = STEPS[i];
 
-  const next = useCallback(() => setI((n) => (n + 1 < STEPS.length ? n + 1 : n)), []);
   const finish = useCallback(() => {
     localStorage.setItem(KEY, "1");
     onClose();
   }, [onClose]);
 
-  // 換步驟：找目標、捲到畫面中間，再把聚光燈移過去
-  useLayoutEffect(() => {
+  // 前往第 n 步：連點不會亂跳（動畫還沒做完就不接受）
+  const go = useCallback(
+    (n: number) => {
+      if (busy.current || n < 0) return;
+      if (n >= STEPS.length) return finish();
+      busy.current = true;
+      tracking.current = false;
+      setPhase("leave");
+      setTimeout(() => {
+        setI(n);
+        setPhase("move");
+      }, reduced() ? 0 : LEAVE_MS);
+    },
+    [finish],
+  );
+
+  // move：捲到目標 → 等捲動停下 → 聚光燈滑過去 → 顯示說明
+  useEffect(() => {
     const el = findTarget(step.target);
     target.current = el;
+    let raf = 0;
+    let t: ReturnType<typeof setTimeout> | undefined;
     if (!el) {
       // 找不到（例如沒有結果）就跳過這一步
-      const t = setTimeout(() => (i + 1 < STEPS.length ? next() : finish()), 0);
+      t = setTimeout(() => {
+        busy.current = false;
+        go(i + 1);
+      }, 0);
       return () => clearTimeout(t);
     }
-    if (!isFixed(el)) el.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
-  }, [i, step.target, next, finish]);
+    const r = reduced();
+    if (!isFixed(el)) el.scrollIntoView({ behavior: r ? "auto" : "smooth", block: "center" });
+    const started = performance.now();
+    let last: Box | null = null;
+    let still = 0;
+    const wait = () => {
+      const b = boxOf(el);
+      still = last && same(last, b) ? still + 1 : 0;
+      last = b;
+      if (still < 6 && performance.now() - started < 1400) {
+        raf = requestAnimationFrame(wait);
+        return;
+      }
+      setGlide(!r);
+      setBox(b);
+      setBelow(b.top + b.height + 240 < window.innerHeight);
+      t = setTimeout(() => {
+        setGlide(false);
+        tracking.current = true;
+        setPhase("show");
+        busy.current = false;
+      }, r ? 0 : GLIDE_MS);
+    };
+    raf = requestAnimationFrame(wait);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(t);
+    };
+  }, [i, step.target, go]);
 
-  // 每一格畫面都跟著目標的位置（捲動、展開卡片、旋轉螢幕都會變）
+  // show：聚光燈跟著目標（卡片展開、旋轉螢幕），不帶動畫，直接貼著
   useEffect(() => {
     let raf = 0;
     const tick = () => {
       const el = target.current;
-      if (el && el.isConnected) {
+      if (tracking.current && el && el.isConnected) {
         const b = boxOf(el);
-        setBox((cur) => (cur && Math.abs(cur.top - b.top) < 0.5 && Math.abs(cur.left - b.left) < 0.5 && Math.abs(cur.width - b.width) < 0.5 && Math.abs(cur.height - b.height) < 0.5 ? cur : b));
+        setBox((cur) => (cur && same(cur, b) ? cur : b));
       }
-      setVw(window.innerWidth);
-      setVh(window.innerHeight);
+      setView((v) => (v.w === window.innerWidth && v.h === window.innerHeight ? v : { w: window.innerWidth, h: window.innerHeight }));
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, []);
 
-  // 要動手的步驟：點了目標才前進
+  // 要動手的步驟：點了目標，先讓人看到點下去的效果，再前進
   useEffect(() => {
     const el = target.current;
-    if (!step.tap || !el) return;
+    if (!step.tap || !el || phase !== "show") return;
     const h = (e: Event) => {
       if (step.tapOn && !(e.target as Element).closest(step.tapOn)) {
         e.preventDefault();
         e.stopPropagation();
         return;
       }
-      setTimeout(next, 350);
+      setTimeout(() => go(i + 1), reduced() ? 0 : 650);
     };
     el.addEventListener("click", h, { capture: true });
     return () => el.removeEventListener("click", h, { capture: true });
-  }, [i, step.tap, step.tapOn, next]);
+  }, [i, phase, step.tap, step.tapOn, go]);
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       if (e.key === "Escape") finish();
-      if (e.key === "ArrowRight" && !step.tap) next();
-      if (e.key === "ArrowLeft") setI((n) => Math.max(0, n - 1));
+      if (e.key === "ArrowRight" && !step.tap) go(i + 1);
+      if (e.key === "ArrowLeft") go(i - 1);
     };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
-  }, [finish, next, step.tap]);
+  }, [finish, go, i, step.tap]);
 
   if (!box) return null;
 
-  // 說明卡放在目標下方，放不下就放上方；左右不超出畫面
+  const { w: vw, h: vh } = view;
   const cardW = Math.min(340, vw - 24);
-  const below = box.top + box.height + 220 < vh;
-  const cardTop = below ? Math.min(box.top + box.height + 14, vh - 230) : Math.max(12, box.top - 14);
+  const cardTop = below ? Math.min(box.top + box.height + 14, vh - 240) : Math.max(12, box.top - 14);
   const cardLeft = Math.min(Math.max(12, box.left + box.width / 2 - cardW / 2), vw - cardW - 12);
   const last = i === STEPS.length - 1;
+  const showCard = phase !== "move";
   // 擋住聚光燈以外的地方（目標本身可以點）；點暗處不結束導覽，避免手機上誤觸，離開請按「跳過導覽」
   const shade = "fixed z-[70] bg-transparent";
   const stay = () => {};
@@ -179,16 +240,16 @@ function Tour({ onClose }: { onClose: () => void }) {
       <div className={shade} style={{ top: box.top, left: 0, width: Math.max(0, box.left), height: box.height }} onClick={stay} />
       <div className={shade} style={{ top: box.top, left: box.left + box.width, right: 0, height: box.height }} onClick={stay} />
 
-      {/* 聚光燈：周圍變暗，框線呼吸 */}
+      {/* 聚光燈：周圍變暗，框線呼吸；換步驟時才滑動 */}
       <div
         aria-hidden
-        className="tour-spot pointer-events-none fixed z-[71] rounded-[20px]"
+        className={`tour-spot pointer-events-none fixed z-[71] rounded-[20px] ${glide ? "tour-glide" : ""}`}
         style={{ top: box.top, left: box.left, width: box.width, height: box.height }}
       >
         <span className="tour-ring absolute inset-0 rounded-[20px]" />
       </div>
 
-      {step.tap && (
+      {step.tap && phase === "show" && (
         <span
           aria-hidden
           className="tour-hand pointer-events-none fixed z-[72] text-4xl"
@@ -198,35 +259,37 @@ function Tour({ onClose }: { onClose: () => void }) {
         </span>
       )}
 
-      <div className={`fixed z-[73] ${below ? "" : "-translate-y-full"}`} style={{ top: cardTop, left: cardLeft, width: cardW }}>
-      <div key={i} className="tour-card rounded-3xl border border-oat-300/70 bg-card p-4 shadow-2xl shadow-black/30">
-        <div className="mb-2 flex items-center gap-1.5">
-          {STEPS.map((_, n) => (
-            <span key={n} className={`h-1 rounded-full transition-all duration-300 ${n === i ? "w-6 bg-accent" : n < i ? "w-2 bg-accent/50" : "w-2 bg-oat-300"}`} />
-          ))}
-          <span className="ml-auto text-[11px] tabular-nums text-mute">
-            {i + 1} / {STEPS.length}
-          </span>
+      {showCard && (
+        <div className={`fixed z-[73] ${below ? "" : "-translate-y-full"}`} style={{ top: cardTop, left: cardLeft, width: cardW }}>
+          <div key={i} className={`tour-card rounded-3xl border border-oat-300/70 bg-card p-4 shadow-2xl shadow-black/30 ${phase === "leave" ? "tour-card-out" : ""}`}>
+            <div className="mb-2 flex items-center gap-1.5">
+              {STEPS.map((_, n) => (
+                <span key={n} className={`h-1 rounded-full transition-all duration-500 ${n === i ? "w-6 bg-accent" : n < i ? "w-2 bg-accent/50" : "w-2 bg-oat-300"}`} />
+              ))}
+              <span className="ml-auto text-[11px] tabular-nums text-mute">
+                {i + 1} / {STEPS.length}
+              </span>
+            </div>
+            <p className="font-bold">{step.title}</p>
+            <p className="mt-1 text-sm leading-relaxed text-mute">{step.text}</p>
+            {step.tap && <p className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-accent-50 px-2.5 py-1 text-xs font-semibold text-accent">👆 {step.tap}</p>}
+            <div className="mt-3 flex items-center gap-2">
+              <button type="button" onClick={finish} className="text-xs text-mute underline">
+                跳過導覽
+              </button>
+              <span className="flex-1" />
+              {i > 0 && (
+                <button type="button" onClick={() => go(i - 1)} className="rounded-full border border-oat-300 px-3 py-1.5 text-sm">
+                  上一步
+                </button>
+              )}
+              <button type="button" onClick={() => go(i + 1)} className="rounded-full bg-accent px-4 py-1.5 text-sm font-semibold text-white">
+                {last ? "開始找優惠" : "下一步"}
+              </button>
+            </div>
+          </div>
         </div>
-        <p className="font-bold">{step.title}</p>
-        <p className="mt-1 text-sm leading-relaxed text-mute">{step.text}</p>
-        {step.tap && <p className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-accent-50 px-2.5 py-1 text-xs font-semibold text-accent">👆 {step.tap}</p>}
-        <div className="mt-3 flex items-center gap-2">
-          <button type="button" onClick={finish} className="text-xs text-mute underline">
-            跳過導覽
-          </button>
-          <span className="flex-1" />
-          {i > 0 && (
-            <button type="button" onClick={() => setI(i - 1)} className="rounded-full border border-oat-300 px-3 py-1.5 text-sm">
-              上一步
-            </button>
-          )}
-          <button type="button" onClick={last ? finish : next} className="rounded-full bg-accent px-4 py-1.5 text-sm font-semibold text-white">
-            {last ? "開始找優惠" : "下一步"}
-          </button>
-        </div>
-      </div>
-      </div>
+      )}
     </div>
   );
 }
