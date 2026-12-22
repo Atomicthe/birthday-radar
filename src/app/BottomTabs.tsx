@@ -3,14 +3,16 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
+// 首頁＝找優惠＋附近（類別、地點、條件都在首頁）；文章獨立一個分頁
 const TABS = [
-  { href: "/", label: "首頁", icon: "🏠" },
-  { href: "/offers", label: "找優惠", icon: "🔍" },
-  { href: "/near", label: "附近", icon: "📍" },
+  { href: "/", label: "找優惠", icon: "🔍" },
   { href: "/drinks", label: "手搖", icon: "🧋" },
   { href: "/party", label: "聚餐", icon: "🍻" },
+  { href: "/news", label: "文章", icon: "📰" },
   { href: "/me", label: "我的生日", icon: "🎂" },
 ];
+/** 這些頁面也算在「找優惠」底下 */
+const UNDER_HOME = ["/category", "/tag", "/month", "/brand", "/area", "/near", "/offers", "/veg", "/cake"];
 
 export default function BottomTabs() {
   const path = usePathname();
@@ -18,9 +20,9 @@ export default function BottomTabs() {
   const current = path === "/index" ? "/" : path;
   return (
     <nav className="fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+10px)] z-40 rounded-3xl border border-oat-300/70 bg-oat/85 shadow-lg shadow-black/10 backdrop-blur-xl backdrop-saturate-150 md:hidden">
-      <div className="grid grid-cols-6">
+      <div className="grid grid-cols-5">
         {TABS.map((t) => {
-          const active = t.href === "/" ? current === "/" : current.startsWith(t.href) || (t.href === "/near" && current.startsWith("/area"));
+          const active = t.href === "/" ? current === "/" || UNDER_HOME.some((p) => current.startsWith(p)) : current.startsWith(t.href);
           return (
             <Link key={t.href} href={t.href} className={`relative flex flex-col items-center py-2 text-[11px] transition ${active ? "text-accent" : "text-mute"}`}>
               {active && <span className="absolute inset-x-3 top-1 h-[calc(100%-8px)] rounded-2xl bg-accent-50" />}

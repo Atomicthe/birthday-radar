@@ -19,13 +19,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const cities = cityStats(OFFERS, BRANCHES).filter((c) => c.brands.length);
   return [
     page("/", latest, 1),
-    page("/offers", latest, 0.9),
     page("/drinks", latest, 0.9),
     page("/news", ARTICLES[0]?.date ?? latest, 0.8),
     page("/party", latest, 0.7),
     page("/cake", latest, 0.7),
     page("/veg", latest, 0.6),
-    page("/near", latest, 0.6),
     page("/area", latest, 0.6),
     page("/me", undefined, 0.5, "monthly"),
     page("/about", undefined, 0.3, "monthly"),

@@ -26,7 +26,7 @@ export default async function AreaIndex() {
       <header className="space-y-1">
         <h1 className="text-2xl font-bold">🗺️ 依地區找壽星優惠</h1>
         <p className="text-sm text-mute">
-          分店資料來自各品牌官網，每天自動更新。想找身邊的？<Link href="/near" className="text-accent underline">打開定位找附近</Link>
+          分店資料來自各品牌官網，每天自動更新。想找身邊的？<Link href="/" className="text-accent underline">打開定位找附近</Link>
         </p>
       </header>
       {REGIONS.map(([region, ids]) => (

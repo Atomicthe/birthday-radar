@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { CATEGORIES, CATEGORY_GROUPS, GIFTS, STYLES, TAGS, giftKinds, type Category, type GiftKind, type Offer, type Tag } from "@/lib/offers";
 import { EMPTY, filterOffers, hasRoomData, roomUnknown, type F, type When } from "@/lib/filter";
@@ -9,7 +10,15 @@ import OfferCard from "./OfferCard";
 import WhereBar from "./WhereSheet";
 import Wizard from "./Wizard";
 
-type Props = { offers: Offer[]; party?: boolean; initial?: Partial<F>; /** 固定類別（類別頁），不顯示類別選項 */ lockCat?: boolean };
+type Props = {
+  offers: Offer[];
+  party?: boolean;
+  initial?: Partial<F>;
+  /** 固定類別（類別頁），不顯示類別選項 */
+  lockCat?: boolean;
+  /** 首頁：類別用大圖示格子、其他條件收在「更多條件」裡 */
+  home?: boolean;
+};
 
 const chip = (on: boolean) => `rounded-full border px-3 py-1.5 text-sm transition ${on ? "border-accent bg-accent text-white" : "border-oat-300 bg-card text-ink hover:bg-oat-200"}`;
 const RADII = [1, 3, 5, 10, 20, 50, 0];
@@ -20,6 +29,20 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
       <p className="text-xs font-semibold text-mute">{label}</p>
       <div className="flex flex-wrap gap-2">{children}</div>
     </div>
+  );
+}
+
+/** 首頁把較少用的條件收起來；其他頁照常全部展開 */
+function MoreBox({ home, open, children }: { home: boolean; open: boolean; children: React.ReactNode }) {
+  if (!home) return <>{children}</>;
+  return (
+    <details open={open || undefined} className="group space-y-4">
+      <summary className="cursor-pointer list-none text-sm font-medium text-accent">
+        <span className="group-open:hidden">＋ 更多條件（優惠種類、送什麼、期間、葷素）</span>
+        <span className="hidden group-open:inline">－ 收起條件</span>
+      </summary>
+      <div className="mt-4 space-y-4">{children}</div>
+    </details>
   );
 }
 
@@ -40,7 +63,7 @@ function fromUrl(): Partial<F> {
   return out;
 }
 
-export default function OfferBrowser({ offers, party = false, initial = {}, lockCat = false }: Props) {
+export default function OfferBrowser({ offers, party = false, initial = {}, lockCat = false, home = false }: Props) {
   const base = useMemo<F>(() => ({ ...EMPTY, ...(party && { people: 6 }), ...initial }), [party, initial]);
   const [f, setF] = useState<F>(base);
   const set = (p: Partial<F>) => setF((x) => ({ ...x, ...p }));
@@ -63,6 +86,15 @@ export default function OfferBrowser({ offers, party = false, initial = {}, lock
     const have = new Set(offers.filter((o) => o.category === f.cat).flatMap((o) => o.styles ?? []));
     return (STYLES[f.cat] ?? []).filter((s) => have.has(s));
   }, [offers, f.cat]);
+  // 每個類別在「目前其他條件（地點距離、免費吃、葷素…）」下有幾家符合；0 家的類別藏起來
+  const catCount = useMemo(() => {
+    const m = new Map<Category, number>();
+    for (const o of filterOffers(offers, { ...f, cat: "", style: "" }, ctx)) m.set(o.category, (m.get(o.category) ?? 0) + 1);
+    return m;
+  }, [offers, f, ctx]);
+  const scrollToResults = () => setTimeout(() => document.getElementById("results")?.scrollIntoView({ behavior: "smooth", block: "start" }), 30);
+  // 首頁：「更多條件」裡有選東西時自動展開
+  const moreActive = Boolean(f.tag || f.gift || f.when || f.diet || f.noAdvance);
   const giftCount = useMemo(() => {
     const m = new Map<GiftKind, number>();
     for (const o of offers) for (const g of giftKinds(o)) m.set(g, (m.get(g) ?? 0) + 1);
@@ -80,9 +112,10 @@ export default function OfferBrowser({ offers, party = false, initial = {}, lock
   const shown = showAll ? list : list.slice(0, 30);
   const next = RADII[RADII.indexOf(f.radius) + 1];
 
-  return (
-    <div className="space-y-4">
-      <WhereBar />
+  // 地點與距離：一般頁面放最上面；首頁放在類別格子後面（先逛分類，想看附近再設定）
+  const whereBlock = (
+    <>
+      <WhereBar {...(home && { hint: "設定地點（可略過），附近的優惠由近到遠排" })} />
       {where.pos && (
         <Row label="距離">
           {RADII.map((r) => (
@@ -92,6 +125,42 @@ export default function OfferBrowser({ offers, party = false, initial = {}, lock
           ))}
         </Row>
       )}
+    </>
+  );
+
+  return (
+    <div className="space-y-4">
+      {!home && whereBlock}
+      {home && (
+        <section aria-label="依類別找" className="space-y-2">
+          <div className="grid grid-cols-4 gap-2 sm:grid-cols-6 lg:grid-cols-8">
+            {(Object.keys(CATEGORY_GROUPS) as (keyof typeof CATEGORY_GROUPS)[]).flatMap((g) =>
+              cats
+                .filter((c) => CATEGORIES[c].group === g && (catCount.get(c) || f.cat === c))
+                .map((c) => (
+                  // 是連結（搜尋引擎與沒有 JavaScript 時可以進類別頁），點了在這頁直接篩選
+                  <Link
+                    key={c}
+                    href={`/category/${c}`}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      set({ cat: f.cat === c ? "" : c, style: "" });
+                      if (f.cat !== c) scrollToResults();
+                    }}
+                    aria-pressed={f.cat === c}
+                    className={`tilt flex flex-col items-center gap-1 rounded-2xl border px-1 py-3 text-center text-[13px] transition hover:-translate-y-0.5 ${f.cat === c ? "border-accent bg-accent-50" : "border-oat-300/70 bg-card hover:border-accent"}`}
+                  >
+                    <span className="tilt-emoji text-2xl">{CATEGORIES[c].emoji}</span>
+                    <span className="font-medium leading-tight">{CATEGORIES[c].label}</span>
+                    <span className="text-[11px] text-mute">{catCount.get(c) ?? 0} 家</span>
+                  </Link>
+                )),
+            )}
+          </div>
+        </section>
+      )}
+
+      {home && whereBlock}
 
       <div className="space-y-4 rounded-3xl border border-oat-300/70 bg-card p-4">
         <input value={f.q} onChange={(e) => set({ q: e.target.value })} placeholder="搜尋品牌，例如：原燒、饗食天堂" className="w-full rounded-xl border border-oat-300 bg-card px-3 py-2 text-sm outline-none focus:border-accent" />
@@ -134,7 +203,7 @@ export default function OfferBrowser({ offers, party = false, initial = {}, lock
           </>
         )}
 
-        {!lockCat && (
+        {!lockCat && !home && (
           <Row label="類別">
             <button type="button" className={chip(!f.cat)} onClick={() => set({ cat: "", style: "" })}>全部類別</button>
             {(Object.keys(CATEGORY_GROUPS) as (keyof typeof CATEGORY_GROUPS)[]).flatMap((g) =>
@@ -156,6 +225,16 @@ export default function OfferBrowser({ offers, party = false, initial = {}, lock
           </Row>
         )}
 
+        {home && (
+          <div className="flex flex-wrap gap-2">
+            {/* 首頁常用的快速條件，其餘收在「更多條件」 */}
+            <button type="button" className={chip(f.tag === "free-meal")} onClick={() => set({ tag: f.tag === "free-meal" ? "" : "free-meal" })}>{TAGS["free-meal"].emoji} 壽星免費吃</button>
+            <button type="button" className={chip(f.when === "day")} onClick={() => set({ when: f.when === "day" ? "" : "day" })}>📅 生日當天</button>
+            <button type="button" className={chip(f.noAdvance)} onClick={() => set({ noAdvance: !f.noAdvance })}>不用先加入會員</button>
+            <button type="button" className={chip(f.diet === "veg")} onClick={() => set({ diet: f.diet === "veg" ? "" : "veg" })}>🥬 素食可</button>
+          </div>
+        )}
+        <MoreBox home={home} open={moreActive}>
         {!(party && !f.hasBirthday) && (
           <>
             <Row label="優惠種類">
@@ -193,6 +272,7 @@ export default function OfferBrowser({ offers, party = false, initial = {}, lock
           <button type="button" className={chip(f.diet === "veg")} onClick={() => set({ diet: f.diet === "veg" ? "" : "veg" })}>🥬 素食可</button>
           <button type="button" className={chip(f.noAdvance)} onClick={() => set({ noAdvance: !f.noAdvance })}>不用先加入會員</button>
         </Row>
+        </MoreBox>
         {f.diet === "veg" && <p className="text-xs text-mute">「素食可」包含純素／蔬食品牌，以及官網或報導寫到有素食餐點的店；素食種類請向店家確認。</p>}
       </div>
 

@@ -109,7 +109,7 @@ export default async function ArticlePage({ params }: { params: Promise<{ slug: 
             {a.brands.map((b) => (
               <Link
                 key={b.name}
-                href={b.slug ? `/brand/${b.slug}` : b.key ? `/drinks?view=menu&b=${encodeURIComponent(b.key)}` : `/offers?q=${encodeURIComponent(b.name)}`}
+                href={b.slug ? `/brand/${b.slug}` : b.key ? `/drinks?view=menu&b=${encodeURIComponent(b.key)}` : `/?q=${encodeURIComponent(b.name)}`}
                 className="rounded-full border border-oat-300 bg-card px-3 py-1 text-sm hover:border-accent"
               >
                 {b.name} →

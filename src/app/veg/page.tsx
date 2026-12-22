@@ -21,7 +21,7 @@ export default async function VegPage() {
         <h1 className="text-2xl font-bold">🥬 素食壽星優惠</h1>
         <p className="text-sm text-mute">純素／蔬食品牌，以及官網或報導寫到有素食餐點的餐廳。素食種類（全素、蛋奶素、五辛）各店不同，請出發前向店家確認。</p>
       </header>
-      {offers.length ? <OfferBrowser offers={offers} /> : <p className="text-sm text-mute">還在整理中，每天自動更新。也可以到<Link href="/offers" className="text-accent underline">找優惠</Link>看全部。</p>}
+      {offers.length ? <OfferBrowser offers={offers} /> : <p className="text-sm text-mute">還在整理中，每天自動更新。也可以到<Link href="/" className="text-accent underline">找優惠</Link>看全部。</p>}
     </div>
   );
 }

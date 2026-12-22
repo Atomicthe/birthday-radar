@@ -49,7 +49,7 @@ export default async function DistrictPage({ params }: { params: Promise<{ city:
       </nav>
       <header className="space-y-1">
         <h1 className="text-2xl font-bold">📍 {r.c.short}{r.d}壽星優惠</h1>
-        <p className="text-sm text-mute">{r.list.length} 個品牌、{r.here.length} 間分店。想用距離找？<Link href="/near" className="text-accent underline">打開定位</Link></p>
+        <p className="text-sm text-mute">{r.list.length} 個品牌、{r.here.length} 間分店。想用距離找？<Link href="/" className="text-accent underline">打開定位</Link></p>
       </header>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {r.list.map((o) => {

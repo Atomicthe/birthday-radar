@@ -30,8 +30,7 @@ export const viewport: Viewport = {
 };
 
 const NAV = [
-  { href: "/offers", label: "找優惠" },
-  { href: "/near", label: "附近" },
+  { href: "/", label: "找優惠" },
   { href: "/area", label: "依地區" },
   { href: "/drinks", label: "手搖" },
   { href: "/party", label: "聚餐" },
