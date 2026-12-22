@@ -1,5 +1,5 @@
 import type { MetadataRoute } from "next";
-import { getBranches, getOffers } from "@/lib/data";
+import { getArticleCards, getBranches, getOffers } from "@/lib/data";
 import { usedCategories, usedTags, type Offer } from "@/lib/offers";
 import { cityStats } from "@/lib/places";
 import { SITE_URL } from "@/lib/site";
@@ -10,7 +10,7 @@ export const revalidate = 86400;
 const touchedAt = (o: Offer) => [o.verifiedAt, o.lastSeen, o.createdAt].filter((d): d is string => Boolean(d)).sort().at(-1);
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const [OFFERS, BRANCHES] = await Promise.all([getOffers(), getBranches()]);
+  const [OFFERS, BRANCHES, ARTICLES] = await Promise.all([getOffers(), getBranches(), getArticleCards()]);
   const latest = OFFERS.map(touchedAt).filter((d): d is string => Boolean(d)).sort().at(-1);
   const latestOf = (list: Offer[]) => list.map(touchedAt).filter((d): d is string => Boolean(d)).sort().at(-1) ?? latest;
   const at = (d?: string) => (d ? new Date(d) : undefined);
@@ -21,6 +21,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     page("/", latest, 1),
     page("/offers", latest, 0.9),
     page("/drinks", latest, 0.9),
+    page("/news", ARTICLES[0]?.date ?? latest, 0.8),
     page("/party", latest, 0.7),
     page("/cake", latest, 0.7),
     page("/veg", latest, 0.6),
@@ -34,6 +35,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ...cities.map((c) => page(`/area/${c.id}`, latest, 0.6, "weekly")),
     // 行政區頁很多：只列 3 個品牌以上的，避免搜尋引擎爬大量冷門頁（每頁第一次被爬都算一次 ISR 寫入）
     ...cities.flatMap((c) => Object.entries(c.districts).filter(([, slugs]) => slugs.length >= 3).map(([d]) => page(`/area/${c.id}/${encodeURIComponent(d)}`, latest, 0.5, "weekly"))),
+    ...ARTICLES.map((a) => page(`/news/${a.slug}`, a.date, 0.7, "monthly")),
     ...OFFERS.filter((o) => !o.expired).map((o) => page(`/brand/${o.slug}`, touchedAt(o), 0.8, "weekly")),
   ];
 }

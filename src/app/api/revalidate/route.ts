@@ -15,9 +15,12 @@ export const dynamic = "force-dynamic";
 export async function POST(req: Request) {
   const secret = process.env.CRON_SECRET;
   if (!bearerOk(req, secret)) return Response.json({ error: "unauthorized" }, { status: 401 });
-  const body = (await req.json().catch(() => ({}))) as { slugs?: unknown; lists?: unknown };
+  const body = (await req.json().catch(() => ({}))) as { slugs?: unknown; lists?: unknown; articles?: unknown };
   const slugs = Array.isArray(body.slugs) ? body.slugs.filter((s): s is string => typeof s === "string" && /^[a-z0-9-]{1,80}$/.test(s)).slice(0, 200) : [];
   for (const s of slugs) revalidateTag(brandTag(s), "max");
+  // 新文章：文章列表和首頁的「最新文章」（一天 1～2 篇，不受 6 小時限制）
+  const articles = Array.isArray(body.articles) && body.articles.length > 0;
+  if (articles) revalidateTag("articles", "max");
   let lists: string = "不需要";
   if (body.lists !== false) {
     if (await mayRevalidate()) {
@@ -25,5 +28,5 @@ export async function POST(req: Request) {
       lists = "已更新";
     } else lists = "6 小時內更新過，略過";
   }
-  return Response.json({ ok: true, brands: slugs.length, lists });
+  return Response.json({ ok: true, brands: slugs.length, lists, articles });
 }

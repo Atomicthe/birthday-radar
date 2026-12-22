@@ -149,3 +149,22 @@ async function loadMenuMeta(): Promise<Record<string, MenuMeta>> {
   }
 }
 export const getMenuMeta = unstable_cache(loadMenuMeta, ["menu-meta-v2"], { revalidate: 86400, tags: [OFFERS_TAG] });
+
+/* ───────── 文章（寫文章 agent；tag "articles"：新文章發出時才更新） ───────── */
+export type ArticleCard = Pick<import("./agents/writer").Article, "slug" | "kind" | "title" | "desc" | "date" | "cover" | "image" | "prev">;
+async function loadArticles(): Promise<import("./agents/writer").Article[]> {
+  try {
+    return (await readJson<import("./agents/writer").ArticleState>("articles"))?.list ?? [];
+  } catch (e) {
+    if (e instanceof StorageError && process.env.NEXT_PHASE === "phase-production-build") return [];
+    throw e;
+  }
+}
+/** 列表用（不含內文） */
+export const getArticleCards = unstable_cache(
+  async (): Promise<ArticleCard[]> => (await loadArticles()).map(({ slug, kind, title, desc, date, cover, image, prev }) => ({ slug, kind, title, desc, date, cover, ...(image && { image }), ...(prev && { prev }) })),
+  ["article-cards-v1"],
+  { revalidate: 604800, tags: ["articles"] },
+);
+export const getArticle = (slug: string) =>
+  unstable_cache(async () => (await loadArticles()).find((a) => a.slug === slug) ?? null, ["article-v1", slug], { revalidate: 604800, tags: ["articles"] })();

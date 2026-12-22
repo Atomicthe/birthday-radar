@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { getBranches, getLastRun, getOffers, sortOffers } from "@/lib/data";
+import { getArticleCards, getBranches, getLastRun, getOffers, sortOffers } from "@/lib/data";
 import { CATEGORIES, CATEGORY_GROUPS, TAGS, usedTags, type Category } from "@/lib/offers";
 import { cityStats } from "@/lib/places";
 import HomeStart from "./HomeStart";
@@ -19,7 +19,7 @@ const fmtTime = (iso: string) =>
   new Intl.DateTimeFormat("zh-TW", { timeZone: "Asia/Taipei", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(iso));
 
 export default async function Home() {
-  const [OFFERS, BRANCHES, lastRun] = await Promise.all([getOffers(), getBranches(), getLastRun()]);
+  const [OFFERS, BRANCHES, lastRun, ARTICLES] = await Promise.all([getOffers(), getBranches(), getLastRun(), getArticleCards()]);
   const live = OFFERS.filter((o) => !o.expired);
   const counts = OFFERS.reduce<Record<string, number>>((a, o) => ((a[o.category] = (a[o.category] ?? 0) + 1), a), {});
   const freeMeal = sortOffers(OFFERS.filter((o) => o.tags.includes("free-meal"))).slice(0, 6);
@@ -76,6 +76,32 @@ export default async function Home() {
       </section>
 
       <MyBirthday offers={OFFERS} compact />
+
+      {ARTICLES.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-baseline justify-between">
+            <h2 className="text-lg font-bold">📰 壽星雷達報</h2>
+            <Link href="/news" className="text-sm text-accent">
+              全部文章 →
+            </Link>
+          </div>
+          <ul className="space-y-2">
+            {ARTICLES.slice(0, 3).map((a) => (
+              <li key={a.slug}>
+                <Link href={`/news/${a.slug}`} className="flex items-center gap-3 rounded-2xl border border-oat-300/70 bg-card p-3 transition hover:border-accent/40">
+                  <span className="text-2xl">{a.cover.emoji}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-semibold">{a.title}</span>
+                    <span className="block text-[11px] text-mute">
+                      {a.cover.kicker}・{a.date.slice(5).replace("-", "/")}
+                    </span>
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section className="space-y-4">
         <h2 className="text-lg font-bold">依類別找</h2>

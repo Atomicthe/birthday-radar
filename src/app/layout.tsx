@@ -35,6 +35,7 @@ const NAV = [
   { href: "/area", label: "依地區" },
   { href: "/drinks", label: "手搖" },
   { href: "/party", label: "聚餐" },
+  { href: "/news", label: "文章" },
   { href: "/me", label: "我的生日" },
 ];
 

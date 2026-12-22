@@ -42,9 +42,22 @@ export type DrinkBrand = {
   styleV?: number;
   osmAt?: string;
 };
+/** 品牌新品、聯名、限定、回歸（寫文章用；從同一篇文章一起讀出來，不多花 AI） */
+export type BrandNews = {
+  id: string;
+  brand: string;
+  what: string; // 一句話，例「草莓季新品：草莓鮮奶、草莓多多」
+  kind: "new" | "collab" | "limited" | "return";
+  from?: string;
+  until?: string;
+  price?: string; // 原文有寫才有，例「大杯 75 元」
+  src: { title: string; url: string; date: string; site: string };
+  at: string;
+};
 export type DrinkState = {
   brands: Record<string, DrinkBrand>;
   deals: DrinkDeal[];
+  news?: BrandNews[];
   listAt?: string;
   judged?: Record<string, boolean>; // 連鎖品牌名 → 是不是手搖飲品牌（AI 判斷過）
 };
@@ -75,6 +88,9 @@ const KEY_ALIAS: Record<string, string> = {
 };
 /** 顯示用的名稱（合併後用這個） */
 const DISPLAY: Record<string, string> = { "85度c": "85度C", "7eleven": "7-ELEVEN", "coco都可": "CoCo都可", okmart: "OK mart", "camacafé": "cama café" };
+/** 新品文章：標題有餐飲字樣＋新品字樣（跟手搖優惠文章走同一條路，一次讀出優惠和新品） */
+export const NEWS_KEYWORDS = /(手搖|飲料|飲品|茶飲|奶茶|咖啡|甜點|蛋糕|麵包|冰品|速食|漢堡|炸雞|火鍋|拉麵|餐廳|超商|星巴克|路易莎|麥當勞|肯德基|摩斯|漢堡王|85度C|可不可|迷客夏|50嵐|清心|CoCo|五桐號|得正|麻古|大苑子|龜記|鶴茶樓|萬波|一沐日|珍煮丹).{0,30}(新品|新口味|新菜單|限定|聯名|開賣|上市|回歸|首賣|登場)|(新品|新口味|聯名|期間限定).{0,20}(手搖|飲料|飲品|茶|咖啡|甜點|蛋糕)/i;
+
 export const keyOf = (s: string) => {
   const k = normalize(s).toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
   const bare = k.replace(/(便利商店|福利中心|手搖飲|飲料店|茶飲專賣店)$/u, "");
@@ -204,18 +220,35 @@ export async function extractDeals(ai: GeminiSession, a: { title: string; text: 
           required: ["brand", "text", "kind", "from", "until", "days", "channel", "conditions"],
         },
       },
+      news: {
+        type: "ARRAY",
+        description: "餐飲品牌的新品、聯名、期間限定、回歸商品（不限飲料）",
+        items: {
+          type: "OBJECT",
+          properties: {
+            brand: S("品牌名稱（連鎖品牌名）"),
+            what: S("一句話寫推出什麼，例如「草莓季新品：草莓鮮奶、草莓多多」"),
+            kind: { type: "STRING", enum: ["new", "collab", "limited", "return"] },
+            from: S("開賣日 YYYY-MM-DD，原文沒寫就空字串"),
+            until: S("結束日 YYYY-MM-DD，原文沒寫就空字串"),
+            price: S("原文寫的價錢，例如「大杯 75 元」，沒寫就空字串"),
+          },
+          required: ["brand", "what", "kind", "from", "until", "price"],
+        },
+      },
     },
-    required: ["items"],
+    required: ["items", "news"],
   };
   const prompt = `下面是一篇台灣的飲料優惠文章（文章日期 ${a.date}）。列出文中每個「手搖飲、茶飲、咖啡」品牌的優惠活動（不限壽星）：
 - kind：買一送一＝bogo；第二杯半價／折扣＝second；打折、特價、折價券＝off；免費招待＝free；集點、加購＝points；其他＝other
 - channel：只限門市＝store；只限外送平台（Uber Eats、foodpanda）＝delivery；只限品牌 App／會員＝app；沒限制或沒寫＝any
 - 日期要換成 YYYY-MM-DD（年份依文章日期推算）；原文沒寫就空字串，不要猜。
 - conditions：要是會員、要下載 App、要綁定 LINE、要先註冊的，一定要寫進去（例如「限會員」「需下載 App 領券」）。
-- 只抄原文有寫的優惠；已經結束的活動、只是介紹新品沒有優惠的，不要列。
+- 只抄原文有寫的優惠；已經結束的活動、只是介紹新品沒有優惠的，不要列在 items。
+- news：文中提到的餐飲品牌新品、聯名、期間限定、回歸商品（new＝新品、collab＝聯名、limited＝期間限定、return＝回歸），一個品牌一則；沒有就空陣列。價錢、日期只抄原文。
 標題：${a.title}
 ${a.text.slice(0, 12000)}`;
-  return ai.json<{ items: DealItem[] }>(prompt, schema);
+  return ai.json<{ items: DealItem[]; news?: NewsItem[] }>(prompt, schema);
 }
 
 const isDay = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
@@ -256,6 +289,37 @@ export function mergeDeals(
     else state.deals.push(deal);
     n++;
   }
+  return n;
+}
+
+export type NewsItem = { brand: string; what: string; kind: BrandNews["kind"]; from: string; until: string; price: string };
+/** 新品：品牌名稱要真的出現在原文；同品牌同內容只留一則；留 60 天、最多 300 則 */
+export function mergeNews(state: DrinkState, items: NewsItem[] = [], src: BrandNews["src"], text: string, today: string): number {
+  let n = 0;
+  const flat = text.replace(/\s+/g, "").toLowerCase();
+  state.news ??= [];
+  for (const e of items) {
+    const brand = normalize(e.brand).slice(0, 30);
+    if (brand.length < 2 || !flat.includes(brand.replace(/\s+/g, "").toLowerCase().slice(0, 4)) || e.what.trim().length < 4) continue;
+    if (isDay(e.until) && e.until < today) continue;
+    const id = createHash("sha1").update(`${keyOf(brand)}|${e.what.replace(/\s+/g, "")}`).digest("hex").slice(0, 12);
+    const item: BrandNews = {
+      id,
+      brand,
+      what: e.what.trim().slice(0, 80),
+      kind: e.kind,
+      ...(isDay(e.from) && { from: e.from }),
+      ...(isDay(e.until) && { until: e.until }),
+      ...(e.price?.trim() && { price: e.price.trim().slice(0, 30) }),
+      src,
+      at: today,
+    };
+    const same = state.news.findIndex((x) => x.id === id);
+    if (same >= 0) state.news[same] = { ...item, at: state.news[same].at };
+    else state.news.push(item);
+    n++;
+  }
+  state.news = state.news.filter((x) => (x.until ?? addDays(x.at, 60)) >= today && addDays(x.at, 60) >= today).slice(-300);
   return n;
 }
 
