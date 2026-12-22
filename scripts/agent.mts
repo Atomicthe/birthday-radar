@@ -5,6 +5,7 @@ import { makePlan } from "../src/lib/agents/governor.ts";
 import { collectTraffic } from "../src/lib/agents/traffic.ts";
 import { maybeBackup } from "../src/lib/agents/backup.ts";
 import { sendMail } from "../src/lib/agents/alert.ts";
+import { maybeMonthlyMail } from "../src/lib/agents/monthly.ts";
 import { readJson, writeJson } from "../src/lib/store.ts";
 
 // 在 GitHub 上沒有資料庫設定就直接失敗，避免跑了半天只存在暫存檔
@@ -65,7 +66,12 @@ for (let pass = 1; ; pass++) {
   const log = await runDaily({ force: pass === 1 && process.env.FORCE === "1", timeBudgetMs: minutes * 60_000, runner: "github", onSaved: revalidate, plan });
   console.log(JSON.stringify({ ...log, feeds: log.feeds.map((f) => `${f.id}:${f.ok ? f.hits : f.error}`) }, null, 2));
   if (log.errors.some((e) => e.startsWith("流程中斷"))) failed = true;
-  else await backup(); // 資料庫正醒著，順便備份（一天一次）
+  else {
+    await backup(); // 資料庫正醒著，順便備份（一天一次）
+    // 每月 1 號寄月報（也讓 Brevo 金鑰保持有效）
+    const m = await maybeMonthlyMail(site).catch((e) => `月報失敗：${(e as Error).message}`);
+    if (m) console.log(m);
+  }
   const next = passStart + 60 * 60_000;
   // 下一輪若會超過總時間（再留 50 分鐘給那一輪），就結束
   if (!loopMs || next + 50 * 60_000 > begun + loopMs) break;
