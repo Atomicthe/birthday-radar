@@ -12,7 +12,7 @@ const TABS = [
   { href: "/me", label: "我的生日", icon: "🎂" },
 ];
 /** 這些頁面也算在「找優惠」底下 */
-const UNDER_HOME = ["/category", "/tag", "/month", "/brand", "/area", "/near", "/offers", "/veg", "/cake"];
+const UNDER_HOME = ["/category", "/tag", "/month", "/brand", "/area", "/near", "/offers", "/veg", "/free", "/cake"];
 
 export default function BottomTabs() {
   const path = usePathname();

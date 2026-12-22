@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { CATEGORIES, CATEGORY_GROUPS, GIFTS, STYLES, TAGS, giftKinds, type Category, type GiftKind, type Offer, type Tag } from "@/lib/offers";
-import { EMPTY, filterOffers, hasRoomData, roomUnknown, type F, type When } from "@/lib/filter";
+import { EMPTY, filterOffers, hasRoomData, roomUnknown, SORT_LABEL, type F, type Sort, type When } from "@/lib/filter";
+import { useMembers } from "@/lib/mine";
 import { useCtx } from "@/lib/use-ctx";
 import { fmtDist } from "@/lib/where";
 import OfferCard from "./OfferCard";
@@ -60,6 +61,8 @@ function fromUrl(): Partial<F> {
   const diet = u.get("diet");
   if (diet === "veg" || diet === "meat") out.diet = diet;
   if (u.get("zero") === "1") out.zero = true;
+  const sort = u.get("sort");
+  if (sort === "free" || sort === "new") out.sort = sort;
   if (u.get("q")) out.q = u.get("q")!;
   return out;
 }
@@ -68,7 +71,9 @@ export default function OfferBrowser({ offers, party = false, initial = {}, lock
   const base = useMemo<F>(() => ({ ...EMPTY, ...(party && { people: 6 }), ...initial }), [party, initial]);
   const [f, setF] = useState<F>(base);
   const set = (p: Partial<F>) => setF((x) => ({ ...x, ...p }));
-  const { ctx, where, loading } = useCtx(offers, party);
+  const { ctx: ctx0, where, loading } = useCtx(offers, party);
+  const [members] = useMembers();
+  const ctx = useMemo(() => ({ ...ctx0, members }), [ctx0, members]);
   const [showAll, setShowAll] = useState(false);
 
   useEffect(() => {
@@ -271,6 +276,7 @@ export default function OfferBrowser({ offers, party = false, initial = {}, lock
             <button type="button" className={chip(f.when === "day")} onClick={() => set({ when: f.when === "day" ? "" : "day" })}>📅 生日當天</button>
             <button type="button" className={chip(f.zero)} onClick={() => set({ zero: !f.zero })}>🙌 零門檻</button>
             <button type="button" className={chip(f.noAdvance)} onClick={() => set({ noAdvance: !f.noAdvance })}>不用先加入會員</button>
+            {members.size > 0 && <button type="button" className={chip(f.mine)} onClick={() => set({ mine: !f.mine })}>🪪 我的會員能用</button>}
             <button type="button" className={chip(f.diet === "veg")} onClick={() => set({ diet: f.diet === "veg" ? "" : "veg" })}>🥬 素食可</button>
           </div>
         )}
@@ -312,16 +318,28 @@ export default function OfferBrowser({ offers, party = false, initial = {}, lock
           <button type="button" className={chip(f.diet === "veg")} onClick={() => set({ diet: f.diet === "veg" ? "" : "veg" })}>🥬 素食可</button>
           <button type="button" className={chip(f.noAdvance)} onClick={() => set({ noAdvance: !f.noAdvance })}>不用先加入會員</button>
           {!home && <button type="button" className={chip(f.zero)} onClick={() => set({ zero: !f.zero })}>🙌 零門檻</button>}
+          {!home && members.size > 0 && <button type="button" className={chip(f.mine)} onClick={() => set({ mine: !f.mine })}>🪪 我的會員能用</button>}
         </Row>
         </MoreBox>
         {f.zero && <p className="text-xs text-mute">「零門檻」＝條件裡沒有要消費、沒有要先加會員或下載 App、也不用預約，帶證件去就能拿。條件沒寫清楚的不算在內；出門前仍請看一下店家規定。</p>}
+        {f.mine && <p className="text-xs text-mute">「我的會員能用」＝不用加會員的優惠，加上你在「我的生日 → 我的會員」標記過的品牌。</p>}
         {f.diet === "veg" && <p className="text-xs text-mute">「素食可」包含純素／蔬食品牌，以及官網或報導寫到有素食餐點的店；素食種類請向店家確認。</p>}
       </div>
 
       <div id="results" className="flex scroll-mt-20 items-center justify-between">
         <p className="text-sm text-mute">
-          {loading ? "載入分店位置中…" : <>共 <b className="text-ink">{list.length}</b> 個品牌{ctx.hasPos ? "・由近到遠" : ""}</>}
+          {loading ? "載入分店位置中…" : <>共 <b className="text-ink">{list.length}</b> 個品牌</>}
         </p>
+        {!(party && !f.hasBirthday) && (
+          <label className="ml-auto mr-3 flex items-center gap-1 text-xs text-mute">
+            排序
+            <select value={f.sort} onChange={(e) => set({ sort: e.target.value as Sort })} className="rounded-lg border border-oat-300 bg-card px-1.5 py-1 text-xs text-ink">
+              {(Object.keys(SORT_LABEL) as Sort[]).map((k) => (
+                <option key={k} value={k}>{k === "" && ctx.hasPos ? "由近到遠" : SORT_LABEL[k]}</option>
+              ))}
+            </select>
+          </label>
+        )}
         {JSON.stringify(f) !== JSON.stringify(base) && (
           <button type="button" onClick={() => setF(base)} className="text-xs text-mute underline">清除條件</button>
         )}

@@ -3,8 +3,9 @@ import NearestBranches from "./NearestBranches";
 import PickButton from "./PickButton";
 import ReportBox from "./ReportBox";
 import ShareCard from "./ShareCard";
+import MemberRow from "./MemberRow";
 import { offerCardSpec } from "@/lib/share";
-import { CATEGORIES, DIET_LABEL, periodLabel, reqOf, trustOf, type Offer } from "@/lib/offers";
+import { agoLabel, CATEGORIES, CLAIM_WAYS, claimWays, costOf, COST_LABEL, daysAgo, DIET_LABEL, periodLabel, reqOf, trustOf, type Offer } from "@/lib/offers";
 
 export function mapsUrl(o: Offer, where = "") {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${o.brand.split("／")[0]} ${where}`.trim())}`;
@@ -62,6 +63,40 @@ export function VerifyBadge({ o }: { o: Offer }) {
   return <span className={`${cls} bg-warn-bg text-warn`} title={tip}>待查證</span>;
 }
 
+/** 需消費／折扣（免消費已經由 ReqChips 標了） */
+function CostChip({ o }: { o: Offer }) {
+  const c = costOf(o);
+  if (!c || c === "free") return null;
+  return <span className="rounded-lg bg-oat-200 px-2 py-0.5 text-[11px] font-medium text-mute">{COST_LABEL[c]}</span>;
+}
+
+/** 怎麼領（從條件文字判斷） */
+function ClaimWays({ o }: { o: Offer }) {
+  const ways = claimWays(o);
+  if (!ways.length) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span className="text-xs font-semibold text-mute">怎麼領</span>
+      {ways.map((w) => (
+        <span key={w} className="rounded-lg border border-oat-300 px-2 py-0.5 text-[11px]">{CLAIM_WAYS[w].label}</span>
+      ))}
+    </div>
+  );
+}
+
+/** 資料新不新：官網最後確認日，或最近一次有來源提到的日期 */
+function Freshness({ o }: { o: Offer }) {
+  const d = o.verifiedAt ?? o.lastSeen;
+  if (!d) return null;
+  const n = daysAgo(d);
+  return (
+    // 頁面每天重新產生，打開時「幾天前」可能跟產生時差一天：只有這行允許不同
+    <p suppressHydrationWarning className={`text-xs ${n > 180 ? "text-warn" : "text-mute"}`}>
+      {o.verifiedAt ? "🔎 官網最後確認" : "🗞️ 最近一次有來源提到"}：{d}（{agoLabel(n)}）{n > 180 ? "・資料比較舊，出發前請先確認" : ""}
+    </p>
+  );
+}
+
 const ADV = (a: NonNullable<Offer["advance"]>[number]) =>
   a.kind === "beforeMonth" ? "生日月前" : a.kind === "prevMonthDay" ? `前一個月 ${a.day} 日前` : `${a.days} 天前`;
 
@@ -102,6 +137,7 @@ export default function OfferCard({ o, branchCount, near, noBirthday = false }: 
         <div className="flex flex-wrap items-center gap-1.5">
           {o.diet && o.diet !== "normal" && <span className="rounded-lg bg-leaf/12 px-2 py-0.5 text-[11px] font-medium text-leaf">{DIET_LABEL[o.diet]}</span>}
           {!noBirthday && <ReqChips o={o} />}
+          {!noBirthday && <CostChip o={o} />}
           {!noBirthday && <PartyChips o={o} compact />}
         </div>
 
@@ -134,6 +170,8 @@ export default function OfferCard({ o, branchCount, near, noBirthday = false }: 
               </ul>
             </div>
           )}
+          {!noBirthday && <ClaimWays o={o} />}
+          {!noBirthday && reqOf(o)?.member && <MemberRow slug={o.slug} brand={o.brand} join={o.join} />}
           {o.advance?.length ? (
             <div className="rounded-2xl bg-accent-50 p-3">
               <p className="mb-1 text-xs font-semibold text-accent">⏰ 要先做</p>
@@ -179,6 +217,7 @@ export default function OfferCard({ o, branchCount, near, noBirthday = false }: 
           ) : null}
           {o.doubtAt && <p className="text-xs text-warn">⚠️ 有網友回報可能已經沒有了，正在重新查證，去之前請先向店家確認。</p>}
           {o.validUntil && <p className="text-xs text-mute">活動到 {o.validUntil}</p>}
+          <Freshness o={o} />
           <p className="text-xs text-mute">
             來源：
             {o.sources.slice(0, 2).map((s, i) => (

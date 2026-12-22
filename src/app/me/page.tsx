@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { getOffers } from "@/lib/data";
 import CalendarSubscribe from "../CalendarSubscribe";
 import MyBirthday from "../MyBirthday";
+import MyMembers from "../MyMembers";
 import MyPlan from "../MyPlan";
 
 // 平常每天最多重新產生一次（資料有變動時 agent 會另外通知，最多每 6 小時）；資料庫連不上時保留上一版
@@ -9,7 +10,7 @@ export const revalidate = 86400;
 
 
 export const metadata: Metadata = {
-  title: "我的生日：會員提前註冊提醒",
+  title: "我的生日：會員提前註冊提醒、生日月攻略",
   description: "輸入生日，自動列出哪些品牌要在生日前先加入會員、先下載 App 或先訂位，一鍵加到手機行事曆。",
   alternates: { canonical: "/me" },
 };
@@ -21,6 +22,7 @@ export default async function MePage() {
       <h1 className="text-xl font-bold">🎂 我的生日</h1>
       <MyBirthday offers={offers} />
       <MyPlan offers={offers} />
+      <MyMembers offers={offers} />
       <CalendarSubscribe />
       <div className="space-y-2 rounded-xl bg-oat-200/60 p-4 text-sm text-mute">
         <p className="font-semibold text-ink">為什麼要提前？</p>

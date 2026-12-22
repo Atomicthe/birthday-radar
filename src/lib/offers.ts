@@ -71,6 +71,8 @@ export type Offer = {
   doubtAt?: string;
   /** 網友回報、站長確認過的補充（例如「App 內另有壽星券」），標示為未查證 */
   tips?: { at: string; text: string }[];
+  /** 官網上的「加入會員」入口（官網 agent 從官網連結找到的，不是猜的；at＝找到的日期） */
+  join?: { url: string; label: string; at: string };
 };
 
 /** 門檻：spend＝要消費；member＝要先成為會員／下載 App／加 LINE；booking＝要先訂位 */
@@ -265,3 +267,47 @@ export function giftKinds(o: Offer): GiftKind[] {
   const text = o.perks.map((p) => p.text).join("；");
   return (Object.keys(GIFTS) as GiftKind[]).filter((k) => GIFTS[k].re.test(text));
 }
+
+/** 怎麼領：從條件文字判斷（不用 AI）；看不出來就不標 */
+export type ClaimWay = "app" | "line" | "store" | "online" | "msg";
+export const CLAIM_WAYS: Record<ClaimWay, { label: string; re: RegExp }> = {
+  app: { label: "📱 App 領券", re: /app|APP|應用程式/ },
+  line: { label: "💬 LINE 領取", re: /line|LINE|官方帳號/i },
+  store: { label: "🏪 門市出示證件", re: /證件|身分證|身份證|健保卡|駕照|出示|臨櫃|現場/ },
+  online: { label: "🌐 線上使用", re: /線上|官網購物|網購|電商|網路商店|online|折扣碼|優惠碼/i },
+  msg: { label: "✉️ 簡訊／Email 發券", re: /簡訊|email|e-mail|電子郵件|信箱/i },
+};
+export function claimWays(o: Pick<Offer, "conditions" | "perks" | "advance">): ClaimWay[] {
+  const text = [...o.conditions, ...o.perks.map((p) => p.text), ...(o.advance ?? []).map((a) => a.what)].join("；");
+  return (Object.keys(CLAIM_WAYS) as ClaimWay[]).filter((k) => CLAIM_WAYS[k].re.test(text));
+}
+
+/** 要花多少：free＝不用消費就拿得到；discount＝打折、點數；spend＝要先消費（例如滿額、同行） */
+export type Cost = "free" | "discount" | "spend";
+export const COST_LABEL: Record<Cost, string> = { free: "🆓 免消費", discount: "💸 折扣", spend: "🛒 需消費" };
+export function costOf(o: Offer): Cost | null {
+  const r = reqOf(o);
+  if (o.tags.includes("discount") || o.tags.includes("points")) return "discount";
+  if (!r) return null;
+  return r.spend ? "spend" : "free";
+}
+
+/** 推薦排序的分數：免消費、零門檻、官方查證、多來源在前；可能過期的放最後 */
+export function scoreOf(o: Offer, today = new Date()): number {
+  const t = trustOf(o, today);
+  if (t === "stale") return -10;
+  let s = 0;
+  if (t === "official") s += 3;
+  else if (t === "multi") s += 2;
+  if (isZeroBar(o)) s += 3;
+  else if (costOf(o) === "free") s += 2;
+  if (o.tags.includes("free-meal")) s += 1;
+  if (o.doubtAt) s -= 3;
+  return s;
+}
+
+/** 距今幾天（給「3 天前確認」用） */
+export function daysAgo(ymd: string, today = new Date()) {
+  return Math.max(0, Math.floor((today.getTime() - new Date(`${ymd}T00:00:00+08:00`).getTime()) / 86400000));
+}
+export const agoLabel = (n: number) => (n === 0 ? "今天" : n === 1 ? "昨天" : n < 31 ? `${n} 天前` : n < 365 ? `${Math.floor(n / 30)} 個月前` : `${Math.floor(n / 365)} 年前`);

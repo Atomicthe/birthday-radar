@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { daysBetween, fmt, loadBirthday, todosFor, type Birthday } from "@/lib/birthday";
 import { buildIcs, downloadIcs } from "@/lib/ics";
-import { periodLabel, type Offer } from "@/lib/offers";
+import { periodLabel, reqOf, type Offer } from "@/lib/offers";
+import { claimId, useClaimed, useMembers } from "@/lib/mine";
 import { fromKey, loadDates, planMonth, PLAN_DATES_KEY, saveDates, usePicks, ymdKey } from "@/lib/plan";
 
 const WD = "日一二三四五六";
@@ -12,6 +13,10 @@ const WD = "日一二三四五六";
 /** 我的生日月攻略：勾選的品牌自動排日子，可以手動改，一鍵把整個月加到行事曆 */
 export default function MyPlan({ offers }: { offers: Offer[] }) {
   const [picks, toggle, ready] = usePicks();
+  const [members, toggleMember] = useMembers();
+  const [claimed, toggleClaim] = useClaimed();
+  const [party, setParty] = useState(0);
+  const endParty = useCallback(() => setParty(0), []);
   const [b, setB] = useState<Birthday | null>(null);
   const [dates, setDates] = useState<Record<string, string>>({});
   useEffect(() => {
@@ -68,6 +73,17 @@ export default function MyPlan({ offers }: { offers: Offer[] }) {
     }));
     downloadIcs(buildIcs(upcomingTodos, plan.bd, events), "我的生日月攻略.ics");
   };
+  const year = plan.bd.getFullYear();
+  const isClaimed = (slug: string) => claimed.has(claimId(year, slug));
+  const got = ok.filter((i) => isClaimed(i.o.slug)).length;
+  const claim = (slug: string) => {
+    const on = !isClaimed(slug);
+    toggleClaim(claimId(year, slug), on);
+    // 領到了：放一下彩帶（全部領完放大一點）
+    if (on) setParty(got + 1 >= ok.length ? 2 : 1);
+  };
+  // 攻略裡要先當會員、但還沒標「我已經是會員」的
+  const notMember = picked.filter((o) => reqOf(o)?.member && !members.has(o.slug));
   const setDate = (slug: string, k: string) => {
     const next = { ...loadDates() };
     if (k) next[slug] = k;
@@ -82,6 +98,26 @@ export default function MyPlan({ offers }: { offers: Offer[] }) {
         <button type="button" onClick={exportIcs} className="rounded-full bg-accent px-3 py-1.5 text-xs font-medium text-white">📅 整個月加到行事曆</button>
       </div>
       <p className="text-xs text-mute">共 {picked.length} 家・一天最多排 2 家，離生日近的、週末優先。日子可以自己改（只能選優惠能用的日子）。</p>
+
+      {ok.length > 0 && <Progress got={got} total={ok.length} />}
+      {party > 0 && <Confetti big={party === 2} onDone={endParty} />}
+
+      {notMember.length > 0 && (
+        <div className="rounded-xl bg-oat-200/70 p-3">
+          <p className="mb-1.5 text-xs font-semibold">🪪 這些要先當會員（加入了就點「已加入」）</p>
+          <ul className="space-y-1.5">
+            {notMember.map((o) => (
+              <li key={o.slug} className="flex flex-wrap items-center gap-2">
+                <span className="min-w-0 flex-1">{o.brand}</span>
+                {o.join && (
+                  <a href={o.join.url} target="_blank" rel="noopener noreferrer" className="rounded-full bg-accent px-2.5 py-1 text-[11px] font-medium text-white">{o.join.label} ↗</a>
+                )}
+                <button type="button" onClick={() => toggleMember(o.slug, true)} className="rounded-full border border-oat-300 bg-card px-2.5 py-1 text-[11px]">已加入</button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {upcomingTodos.length > 0 && (
         <div className="rounded-xl bg-accent-50 p-3">
@@ -112,9 +148,18 @@ export default function MyPlan({ offers }: { offers: Offer[] }) {
                   const opts: string[] = [];
                   for (let x = i.start; x <= i.end && opts.length < 62; x = new Date(x.getFullYear(), x.getMonth(), x.getDate() + 1)) opts.push(ymdKey(x));
                   return (
-                    <li key={i.o.slug} className="flex flex-wrap items-start justify-between gap-2">
+                    <li key={i.o.slug} className={`flex flex-wrap items-start justify-between gap-2 ${isClaimed(i.o.slug) ? "opacity-60" : ""}`}>
+                      <button
+                        type="button"
+                        onClick={() => claim(i.o.slug)}
+                        aria-pressed={isClaimed(i.o.slug)}
+                        aria-label={`${i.o.brand} ${isClaimed(i.o.slug) ? "取消已領取" : "標記為已領取"}`}
+                        className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 text-xs transition ${isClaimed(i.o.slug) ? "claim-pop border-leaf bg-leaf text-white" : "border-oat-300 text-transparent hover:border-leaf"}`}
+                      >
+                        ✓
+                      </button>
                       <div className="min-w-0 flex-1">
-                        <Link href={`/brand/${i.o.slug}`} className="font-medium hover:text-accent">{i.o.brand}</Link>
+                        <Link href={`/brand/${i.o.slug}`} className={`font-medium hover:text-accent ${isClaimed(i.o.slug) ? "line-through" : ""}`}>{i.o.brand}</Link>
                         <p className="text-xs text-mute">{periodLabel(i.perk)}：{i.perk.text}</p>
                         {i.notes.map((n) => (
                           <p key={n} className="text-[11px] text-warn">{n}</p>
@@ -143,5 +188,48 @@ export default function MyPlan({ offers }: { offers: Offer[] }) {
         <p className="text-xs text-mute">這次生日已經過了可用期間：{missed.map((i) => i.o.brand).join("、")}（明年再排）。</p>
       )}
     </section>
+  );
+}
+
+/** 已領幾家：圓形進度＋一句話 */
+function Progress({ got, total }: { got: number; total: number }) {
+  const r = 22;
+  const c = 2 * Math.PI * r;
+  const done = got >= total;
+  return (
+    <div className="flex items-center gap-3 rounded-xl border border-oat-300/70 p-3">
+      <svg width="56" height="56" viewBox="0 0 56 56" aria-hidden className="shrink-0 -rotate-90">
+        <circle cx="28" cy="28" r={r} fill="none" strokeWidth="6" className="stroke-oat-200" />
+        <circle cx="28" cy="28" r={r} fill="none" strokeWidth="6" strokeLinecap="round" strokeDasharray={c} strokeDashoffset={c * (1 - got / total)} className={`transition-[stroke-dashoffset] duration-700 ${done ? "stroke-leaf" : "stroke-accent"}`} />
+      </svg>
+      <div className="min-w-0">
+        <p className="font-bold">{done ? "🎉 全部領完了！生日快樂！" : `已領 ${got} / ${total} 家`}</p>
+        <p className="text-xs text-mute">{done ? "明年生日會自動重新開始。" : "去過了就點店名左邊的圓圈打勾。"}</p>
+      </div>
+    </div>
+  );
+}
+
+/** 彩帶：幾十個 emoji 從上面灑下來，1.6 秒後消失（減少動態效果時不放） */
+function Confetti({ big, onDone }: { big: boolean; onDone: () => void }) {
+  const [bits] = useState(() =>
+    Array.from({ length: big ? 48 : 18 }, (_, i) => ({
+      e: ["🎉", "🎊", "✨", "🎂", "⭐", "🎈"][i % 6],
+      x: Math.random() * 100,
+      d: Math.random() * 0.4,
+      r: Math.random() * 360,
+      s: 0.8 + Math.random() * 0.8,
+    })),
+  );
+  useEffect(() => {
+    const t = setTimeout(onDone, 1900);
+    return () => clearTimeout(t);
+  }, [onDone]);
+  return (
+    <div aria-hidden className="confetti pointer-events-none fixed inset-0 z-50 overflow-hidden">
+      {bits.map((b, i) => (
+        <span key={i} style={{ left: `${b.x}%`, animationDelay: `${b.d}s`, fontSize: `${b.s * 22}px`, ["--r" as string]: `${b.r}deg` }}>{b.e}</span>
+      ))}
+    </div>
   );
 }

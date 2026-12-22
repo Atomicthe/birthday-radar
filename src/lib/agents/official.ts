@@ -202,6 +202,44 @@ export function pickLinks(links: { href: string; text: string }[], scores: [RegE
   return [...seen].sort((a, b) => b[1] - a[1]).slice(0, n).map(([href]) => href);
 }
 
+/**
+ * 官網上的「加入會員」入口（不花 AI）：只收官網自己的註冊頁、官方 LINE、App 商店、常見會員平台。
+ * 連結文字要寫明加入／註冊會員（或加好友、下載 App），不是就不收，寧可沒有也不要放錯。
+ */
+const JOIN_TEXT = /加入會員|會員註冊|註冊會員|立即加入|免費加入|成為會員|入會|加入我們的會員|join\s*(?:now|us|member)|sign\s*up|register/i;
+const JOIN_HOSTS = /(^|\.)(line\.me|lin\.ee|apps\.apple\.com|play\.google\.com|ocard\.co|9floor\.tw)$/;
+export function joinLink(links: { href: string; text: string }[], site: string): { url: string; label: string } | null {
+  let host = "";
+  try {
+    host = new URL(site).hostname.replace(/^www\./, "");
+  } catch {
+    return null;
+  }
+  // 主網域（brand.com.tw、brand.com）：子網域的會員頁也算官網
+  const parts = host.split(".");
+  const base = parts.slice(/\.(com|org|net|gov|edu|idv)\.\w{2}$/.test(host) ? -3 : -2).join(".");
+  let best: { url: string; label: string; score: number } | null = null;
+  for (const l of links) {
+    let u: URL;
+    try {
+      u = new URL(l.href);
+    } catch {
+      continue;
+    }
+    if (!/^https?:$/.test(u.protocol)) continue;
+    const h = u.hostname.replace(/^www\./, "");
+    const own = h === base || h.endsWith(`.${base}`);
+    const text = `${l.text} ${safeDecode(l.href)}`;
+    let c: { label: string; score: number } | null = null;
+    if (/分享|share/i.test(text)) continue; // 「分享到 LINE」之類的不是入會
+    if ((h === "lin.ee" || (/line\.me$/.test(h) && /\/ti\/p\/|@/.test(u.pathname))) && /line|加入|好友|會員/i.test(l.text)) c = { label: "加 LINE 好友", score: 2 };
+    else if (/apps\.apple\.com|play\.google\.com/.test(h) && /app|下載|會員/i.test(text)) c = { label: "下載 App", score: 1 };
+    else if ((own || JOIN_HOSTS.test(h)) && JOIN_TEXT.test(l.text)) c = { label: "加入會員", score: 3 };
+    if (c && (!best || c.score > best.score)) best = { url: u.href, ...c };
+  }
+  return best && { url: best.url, label: best.label };
+}
+
 /** 「壽星／生日」的連結比「會員中心」優先 */
 export const birthdayLinks = (links: { href: string; text: string }[]) => pickLinks(links, [[/壽星|生日|birthday|hbd/i, 3], [/會員權益|會員福利|會員制度|會員專屬/, 2], [BIRTHDAY_LINK, 1]], 3);
 
@@ -346,6 +384,9 @@ export async function crawlOfficial(
   const h0 = await openSite(site);
   if ("note" in h0) return { changes, branches: 0, note: (st.note = h0.note) };
   const { home, links } = h0;
+  // 加入會員入口：找到就記下來（換了才更新日期）
+  const j = joinLink(links, home.finalUrl);
+  if (j && j.url !== o.join?.url) o.join = { ...j, at: today };
   const bdLinks = [...new Set([...(st.birthdayUrl ? [st.birthdayUrl] : []), ...birthdayLinks(links)])].slice(0, 3);
   const storeLinks = st.storesUrl ? st.storesUrl.split(" ") : pickLinks(links, [[/門市|分店|據點|店鋪|店舖|門店|store|shop/i, 2], [STORE_LINK, 1]], 4);
 

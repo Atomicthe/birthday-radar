@@ -14,6 +14,7 @@ export const metadata = { alternates: { canonical: "/" } };
 
 /** 其他找法的捷徑（附近、找優惠已經合併在首頁） */
 const SHORTCUTS = [
+  { href: "/free", emoji: "🆓", label: "免消費" },
   { href: "/drinks", emoji: "🧋", label: "手搖優惠" },
   { href: "/cake", emoji: "🎂", label: "生日蛋糕" },
   { href: "/party", emoji: "🍻", label: "聚餐" },
