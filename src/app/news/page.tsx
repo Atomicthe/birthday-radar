@@ -3,6 +3,7 @@ import Link from "next/link";
 import { getArticleCards } from "@/lib/data";
 import { crumbsLd, JsonLd } from "@/lib/seo";
 import Cover from "./Cover";
+import { EndedBadge } from "./Ended";
 
 export const revalidate = 604800; // 新文章發出時 agent 會通知更新（tag "articles"）
 
@@ -31,6 +32,7 @@ export default async function NewsPage() {
             <div className="space-y-1 p-4">
               <p className="text-[11px] text-mute">
                 {LABEL[a.kind]}・{a.date.slice(5).replace("-", "/")}
+                <EndedBadge end={a.end} />
               </p>
               <h2 className="font-bold leading-snug">{a.title}</h2>
               <p className="line-clamp-2 text-sm text-mute">{a.desc}</p>

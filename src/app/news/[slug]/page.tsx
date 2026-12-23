@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { dealEnds } from "@/lib/article-dates";
 import { getArticle, getArticleCards } from "@/lib/data";
 import { crumbsLd, JsonLd } from "@/lib/seo";
 import { SITE_NAME, SITE_URL } from "@/lib/site";
@@ -8,6 +9,7 @@ import Cover, { TONE } from "../Cover";
 import ShareCard from "../../ShareCard";
 import { articleCardSpec } from "@/lib/share";
 import ArticleBody from "../ArticleBody";
+import { EndedNotice } from "../Ended";
 import OfficialImage from "../OfficialImage";
 
 // 文章發出後內容不變；有新文章時 agent 通知更新（tag "articles"）
@@ -70,6 +72,7 @@ export default async function ArticlePage({ params }: { params: Promise<{ slug: 
         {a.layout?.length ? <p className="leading-relaxed text-mute">{a.desc}</p> : <p className="rounded-2xl bg-accent-50 p-3 text-sm">💡 {a.desc}</p>}
         <ShareCard spec={articleCardSpec(a, TONE[a.kind] ?? TONE.daily)} label="🖼️ 分享這篇的字卡" className="rounded-full border border-oat-300 bg-card px-3 py-1.5 text-sm hover:border-accent" />
       </header>
+      <EndedNotice ends={dealEnds(a)} />
       {prev && (
         <p className="text-sm">
           📌 前情提要：

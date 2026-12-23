@@ -1,5 +1,7 @@
 import type { Article, Block } from "@/lib/agents/writer";
+import { endOf, isUntil, md, rawParts } from "@/lib/article-dates";
 import { splitEmoji } from "@/lib/share";
+import { UntilTag } from "./Ended";
 
 /**
  * 文章內文：有編輯排好的版面（layout）就照積木畫；
@@ -18,7 +20,6 @@ const HEAD_ICONS: [RegExp, string][] = [
   [/結論|總結|重點/, "💡"],
 ];
 const headIcon = (h: string) => splitEmoji(h).icon ?? HEAD_ICONS.find(([r]) => r.test(h))?.[1] ?? "✨";
-const md = (iso: string) => iso.replace(/(\d{4})-(\d{2})-(\d{2})/g, (_, _y, m, d) => `${Number(m)}/${Number(d)}`);
 
 function H({ text, id }: { text: string; id: string }) {
   return (
@@ -29,8 +30,8 @@ function H({ text, id }: { text: string; id: string }) {
   );
 }
 
-function Tag({ children, tone = "mute" }: { children: React.ReactNode; tone?: "mute" | "accent" }) {
-  return <span className={`rounded-lg px-2 py-0.5 text-[11px] font-medium ${tone === "accent" ? "bg-accent-50 text-accent" : "bg-oat-200 text-mute"}`}>{children}</span>;
+function Tag({ children }: { children: React.ReactNode }) {
+  return <span className="rounded-lg bg-oat-200 px-2 py-0.5 text-[11px] font-medium text-mute">{children}</span>;
 }
 
 function Items({ items, fallback = "✅" }: { items: string[]; fallback?: string }) {
@@ -49,7 +50,7 @@ function Items({ items, fallback = "✅" }: { items: string[]; fallback?: string
   );
 }
 
-function BlockView({ b, id }: { b: Block; id: string }) {
+function BlockView({ b, id, date }: { b: Block; id: string; date: string }) {
   switch (b.t) {
     case "tldr":
       return (
@@ -81,7 +82,7 @@ function BlockView({ b, id }: { b: Block; id: string }) {
               <p className="text-lg font-extrabold leading-snug text-accent">{md(d.offer)}</p>
               {(d.until || d.tags.length > 0) && (
                 <div className="flex flex-wrap gap-1.5">
-                  {d.until && <Tag tone="accent">⏰ {/^\d/.test(d.until) ? `到 ${md(d.until)}` : md(d.until)}</Tag>}
+                  {d.until && <UntilTag text={/^\d/.test(d.until) ? `到 ${md(d.until)}` : md(d.until)} end={endOf(d.until, date)} />}
                   {d.tags.map((t) => (
                     <Tag key={t}>{t}</Tag>
                   ))}
@@ -113,15 +114,9 @@ function BlockView({ b, id }: { b: Block; id: string }) {
 }
 
 /** 還沒編排的條列：「標籤：內容（活動至 2026-12-28，限門市）」→ 粗體標籤＋內容＋小標籤 */
-function RawItem({ x }: { x: string }) {
+function RawItem({ x, date }: { x: string; date: string }) {
   const e = splitEmoji(x);
-  let text = e.text;
-  const tags: string[] = [];
-  const paren = text.match(/[（(]([^（()）]+)[）)]\s*$/);
-  if (paren) {
-    text = text.slice(0, paren.index).trim();
-    for (const p of paren[1].split(/[，,、]/).map((s) => s.trim()).filter(Boolean)) tags.push(md(p.replace(/^活動至\s*/, "到 ").replace(/^活動限\s*/, "只有 ")));
-  }
+  const { text, tags } = rawParts(e.text);
   const label = text.match(/^([^：:]{2,14})[：:]\s*(.+)$/);
   return (
     <li className="flex flex-col gap-1.5 rounded-2xl border border-oat-300/70 bg-card p-3">
@@ -139,18 +134,14 @@ function RawItem({ x }: { x: string }) {
       </p>
       {tags.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
-          {tags.map((t) => (
-            <Tag key={t} tone={/^到 |^只有 /.test(t) ? "accent" : "mute"}>
-              {/^到 |^只有 /.test(t) ? `⏰ ${t}` : t}
-            </Tag>
-          ))}
+          {tags.map((t) => (isUntil(t) ? <UntilTag key={t} text={t} end={endOf(t, date)} /> : <Tag key={t}>{t}</Tag>))}
         </div>
       )}
     </li>
   );
 }
 
-export default function ArticleBody({ a }: { a: Pick<Article, "sections" | "layout"> }) {
+export default function ArticleBody({ a }: { a: Pick<Article, "date" | "sections" | "layout"> }) {
   if (a.layout?.length) {
     const heads = a.layout.flatMap((b) => (b.t === "h" ? [b.text] : []));
     let h = 0;
@@ -158,7 +149,7 @@ export default function ArticleBody({ a }: { a: Pick<Article, "sections" | "layo
       <div className="space-y-3.5">
         {a.layout.map((b, n) => {
           const id = b.t === "h" ? `s${h++}` : "";
-          const view = <BlockView key={n} b={b} id={id} />;
+          const view = <BlockView key={n} b={b} id={id} date={a.date} />;
           // 重點之後放目錄（3 段以上才放）
           if (n === 0 && b.t === "tldr" && heads.length >= 3)
             return (
@@ -191,7 +182,7 @@ export default function ArticleBody({ a }: { a: Pick<Article, "sections" | "layo
           {s.items.length > 0 && (
             <ul className="space-y-2">
               {s.items.map((x) => (
-                <RawItem key={x} x={x} />
+                <RawItem key={x} x={x} date={a.date} />
               ))}
             </ul>
           )}

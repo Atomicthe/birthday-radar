@@ -23,6 +23,11 @@ async function revalidate(body: PageRefresh) {
   const r = await fetch(`${site}/api/revalidate`, { method: "POST", headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" }, body: JSON.stringify(body) });
   if (!r.ok) throw new Error(`revalidate ${r.status}`);
   console.log("[revalidate]", await r.text());
+  // 更新後第一次打開拿到的還是舊頁面（背景才換新）→ 自己先開一次，讀者就會看到新的
+  if (body.articles?.length) {
+    const pages = ["/news", ...body.articles.map((s) => `/news/${s}`)];
+    await Promise.all(pages.map((p) => fetch(site + p, { signal: AbortSignal.timeout(20_000) }).then((x) => x.arrayBuffer()).catch(() => {})));
+  }
 }
 
 /**

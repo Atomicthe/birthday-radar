@@ -1,5 +1,6 @@
 import "server-only";
 import { unstable_cache } from "next/cache";
+import { dealEnds, fixArticleDays, lastEnd } from "./article-dates";
 import { trustOf, type Branch, type Offer } from "./offers";
 import { SEED_OFFERS } from "./seed";
 import { readJson, StorageError } from "./store";
@@ -151,10 +152,11 @@ async function loadMenuMeta(): Promise<Record<string, MenuMeta>> {
 export const getMenuMeta = unstable_cache(loadMenuMeta, ["menu-meta-v2"], { revalidate: 86400, tags: [OFFERS_TAG] });
 
 /* ───────── 文章（寫文章 agent；tag "articles"：新文章發出時才更新） ───────── */
-export type ArticleCard = Pick<import("./agents/writer").Article, "slug" | "kind" | "title" | "desc" | "date" | "cover" | "image" | "prev">;
+export type ArticleCard = Pick<import("./agents/writer").Article, "slug" | "kind" | "title" | "desc" | "date" | "cover" | "image" | "prev"> & { /** 全部優惠都結束的那一天 */ end?: string };
 async function loadArticles(): Promise<import("./agents/writer").Article[]> {
   try {
-    return (await readJson<import("./agents/writer").ArticleState>("articles"))?.list ?? [];
+    // 舊文章的「今天」也在讀取時換成實際日期（不用改資料庫）
+    return ((await readJson<import("./agents/writer").ArticleState>("articles"))?.list ?? []).map(fixArticleDays);
   } catch (e) {
     if (e instanceof StorageError && process.env.NEXT_PHASE === "phase-production-build") return [];
     throw e;
@@ -162,9 +164,13 @@ async function loadArticles(): Promise<import("./agents/writer").Article[]> {
 }
 /** 列表用（不含內文） */
 export const getArticleCards = unstable_cache(
-  async (): Promise<ArticleCard[]> => (await loadArticles()).map(({ slug, kind, title, desc, date, cover, image, prev }) => ({ slug, kind, title, desc, date, cover, ...(image && { image }), ...(prev && { prev }) })),
-  ["article-cards-v1"],
+  async (): Promise<ArticleCard[]> => (await loadArticles()).map((a) => {
+      const { slug, kind, title, desc, date, cover, image, prev } = a;
+      const end = lastEnd(dealEnds(a));
+      return { slug, kind, title, desc, date, cover, ...(image && { image }), ...(prev && { prev }), ...(end && { end }) };
+    }),
+  ["article-cards-v2"],
   { revalidate: 604800, tags: ["articles"] },
 );
 export const getArticle = (slug: string) =>
-  unstable_cache(async () => (await loadArticles()).find((a) => a.slug === slug) ?? null, ["article-v1", slug], { revalidate: 604800, tags: ["articles"] })();
+  unstable_cache(async () => (await loadArticles()).find((a) => a.slug === slug) ?? null, ["article-v2", slug], { revalidate: 604800, tags: ["articles"] })();

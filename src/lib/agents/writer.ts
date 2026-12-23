@@ -1,5 +1,6 @@
 import "server-only";
 import { createHash } from "node:crypto";
+import { fixArticleDays } from "../article-dates";
 import { CATEGORIES, periodLabel, type Offer } from "../offers";
 import { catOf } from "../menu";
 import type { BrandNews, DrinkDeal, DrinkState } from "./drinks";
@@ -343,6 +344,7 @@ const PROMPT = (t: Topic, today: string) => `你是台灣美食優惠部落格�
 - 不可以寫成親身體驗（不要寫「我喝過」「實測」「口感很棒」這類），也不要提到 AI 或資料是怎麼整理的。
 - 不要寫「出發前請以店家公告為準」以外的免責聲明（頁面已經有）。
 - 日期寫成「12/25」或「12 月 25 日」，價錢寫「75 元」。
+- 不要寫「今天」「明天」「昨天」「今日」，一律寫實際日期（文章之後還會有人看）。
 - 多用 emoji 提高可讀性（手機上一眼看到重點）：
   - 每個小標題開頭放一個貼切的 emoji（例如 🧋 💰 📅 ⏰ 📍 📱 ✅ ⚠️ 🎁 🆕 🎂）。
   - 條列每一點開頭放一個 emoji 當項目符號（同一個清單可以統一用一種，或依內容換）。
@@ -394,7 +396,7 @@ export async function writeArticle(ai: GeminiSession, t: Topic, today: string): 
   if (badHead.length) return { error: `標題或摘要有資料裡沒有的數字或名字：${badHead.join("、")}` };
   const slug = `${today}-${t.kind}-${sha(t.key).slice(0, 6)}`;
   return {
-    article: {
+    article: fixArticleDays({
       slug,
       kind: t.kind,
       topic: t.key,
@@ -409,7 +411,7 @@ export async function writeArticle(ai: GeminiSession, t: Topic, today: string): 
       sources: t.sources,
       ...(t.prev && { prev: t.prev.slug }),
       model: r.model,
-    },
+    }),
   };
 }
 
@@ -449,7 +451,8 @@ const EDIT_PROMPT = (draft: unknown) => `你是台灣美食優惠部落格「壽
 鐵則：
 - 只能用草稿裡的事實、數字、日期、名稱；不可以新增、推測或改動任何事實。重複的可以刪。
 - 不要一大段文字：每個 p 最多 2 句、60 字內。整篇讀起來要輕快。
-- 日期寫「12/28」，不要寫「2026-12-28」。
+- 日期寫「12/28」，不要寫「2026-12-28」，也不要寫「今天」「明天」。
+- 有寫結束日的優惠，until 一定要填（「到 12/28」；只有一天的寫「只有 12/22」）。
 
 版面積木（blocks，依閱讀順序排）：
 - tldr：第一個一定是它，「30 秒看重點」。items 放 2～4 點，每點 28 字內，開頭一個 emoji。
@@ -509,7 +512,7 @@ export async function editArticle(ai: GeminiSession, a: Article, facts?: unknown
 async function runEditor(ai: GeminiSession, a: Article, facts?: unknown) {
   const e = await editArticle(ai, a, facts);
   a.edit = { v: EDIT_V, tries: (a.edit?.v === EDIT_V ? a.edit.tries : 0) + 1, model: e.model, at: new Date().toISOString() };
-  if (e.layout) a.layout = e.layout;
+  if (e.layout) a.layout = fixArticleDays({ ...a, layout: e.layout }).layout;
   return e;
 }
 
