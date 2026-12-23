@@ -3,6 +3,7 @@
 // 使用者的「地點」：定位（br:pos）或手選的縣市、行政區（br:area），只存在這台裝置。
 // 所有頁面共用；改了會發出事件讓其他元件同步。
 import { useSyncExternalStore } from "react";
+import { local } from "./local";
 import { clearPos, loadPos, type Pos } from "./where";
 
 export type Area = { city: string; district?: string };
@@ -11,7 +12,7 @@ const ONBOARD_KEY = "br:onboarded";
 
 export function loadArea(): Area | null {
   try {
-    return JSON.parse(localStorage.getItem(AREA_KEY) ?? "null") as Area | null;
+    return JSON.parse(local.getItem(AREA_KEY) ?? "null") as Area | null;
   } catch {
     return null;
   }
@@ -19,8 +20,8 @@ export function loadArea(): Area | null {
 
 export function saveArea(a: Area | null) {
   try {
-    if (a) localStorage.setItem(AREA_KEY, JSON.stringify(a));
-    else localStorage.removeItem(AREA_KEY);
+    if (a) local.setItem(AREA_KEY, JSON.stringify(a));
+    else local.removeItem(AREA_KEY);
   } catch {}
   window.dispatchEvent(new Event("br:pos"));
 }
@@ -33,14 +34,14 @@ export function clearWhere() {
 
 export const onboarded = () => {
   try {
-    return localStorage.getItem(ONBOARD_KEY) === "1";
+    return local.getItem(ONBOARD_KEY) === "1";
   } catch {
     return true;
   }
 };
 export const markOnboarded = () => {
   try {
-    localStorage.setItem(ONBOARD_KEY, "1");
+    local.setItem(ONBOARD_KEY, "1");
   } catch {}
 };
 

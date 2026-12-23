@@ -1,8 +1,9 @@
+import { monthDeadline } from "@/lib/birthday";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getOffers, sortOffers } from "@/lib/data";
-import type { Offer } from "@/lib/offers";
+import { nextYm, trustOf, usableIn, type Offer } from "@/lib/offers";
 import CalendarSubscribe from "../../CalendarSubscribe";
 import OfferCard from "../../OfferCard";
 import { crumbsLd, itemListLd, JsonLd } from "@/lib/seo";
@@ -33,23 +34,27 @@ export async function generateMetadata({ params }: { params: Promise<{ m: string
 export default async function MonthPage({ params }: { params: Promise<{ m: string }> }) {
   const m = parse((await params).m);
   if (!m) notFound();
-  const OFFERS = sortOffers(await getOffers());
+  const ym = nextYm(m);
+  // 只限別的月份的不列；活動在那之前就結束的另外放（多半會換成新的一檔，但現在還不知道）
+  const all = sortOffers(await getOffers()).filter((o) => usableIn({ ...o, validUntil: undefined }, ym));
+  const OFFERS = all.filter((o) => trustOf(o) !== "stale" && usableIn(o, ym));
+  const EARLIER = all.filter((o) => trustOf(o) !== "stale" && !usableIn(o, ym));
   const prev = m === 1 ? 12 : m - 1;
-  const lastDay = new Date(2027, prev, 0).getDate();
+  const lastDay = new Date(m === 1 ? Number(ym.slice(0, 4)) - 1 : Number(ym.slice(0, 4)), prev, 0).getDate();
 
   // 依截止日分組（與年份無關，只看前一個月的幾號）
   const groups = new Map<string, { day: number; what: string; offers: Offer[] }>();
-  for (const o of OFFERS) {
+  for (const o of [...OFFERS, ...EARLIER]) {
     for (const a of o.advance ?? []) {
       if (a.kind === "daysBefore") continue;
-      const day = a.kind === "beforeMonth" ? lastDay : a.day - 1;
+      const day = monthDeadline(a, lastDay);
       const key = `${day}|${a.what}`;
       const g = groups.get(key) ?? { day, what: a.what, offers: [] };
       g.offers.push(o);
       groups.set(key, g);
     }
   }
-  const todo = [...groups.values()].sort((a, b) => a.day - b.day);
+  const todo = [...groups.values()].sort((a, b) => a.day - b.day || b.offers.length - a.offers.length);
 
   return (
     <div className="space-y-6">
@@ -74,6 +79,15 @@ export default async function MonthPage({ params }: { params: Promise<{ m: strin
           {OFFERS.map((o) => <OfferCard key={o.slug} o={o} />)}
         </div>
       </section>
+      {EARLIER.length > 0 && (
+        <section className="space-y-3">
+          <h2 className="font-bold">目前這一檔在 {m} 月前就結束（{EARLIER.length}）</h2>
+          <p className="text-sm text-mute">這些品牌常常換新的一檔再辦，公布後會自動更新；{m} 月要用之前再回來看一次。</p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {EARLIER.map((o) => <OfferCard key={o.slug} o={o} />)}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

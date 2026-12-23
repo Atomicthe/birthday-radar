@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { local } from "@/lib/local";
 
 /** 深淺色切換：系統 → 淺 → 深，存在 localStorage */
 type Mode = "system" | "light" | "dark";
@@ -19,9 +20,9 @@ export default function ThemeToggle() {
   const [mode, setMode] = useState<Mode>("system");
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setMode((localStorage.getItem(KEY) as Mode) || "system");
+    setMode((local.getItem(KEY) as Mode) || "system");
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const on = () => (localStorage.getItem(KEY) || "system") === "system" && applyTheme("system");
+    const on = () => (local.getItem(KEY) || "system") === "system" && applyTheme("system");
     mq.addEventListener("change", on);
     return () => mq.removeEventListener("change", on);
   }, []);
@@ -30,7 +31,7 @@ export default function ThemeToggle() {
     const m = order[(order.indexOf(mode) + 1) % 3];
     setMode(m);
     try {
-      localStorage.setItem(KEY, m);
+      local.setItem(KEY, m);
     } catch {}
     applyTheme(m);
   };

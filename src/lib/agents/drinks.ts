@@ -1,11 +1,13 @@
+import { isDrinkBrand, isDrinkDeal, sameDealText } from "../drink-rules";
 import "server-only";
 import { createHash } from "node:crypto";
-import type { Branch, Offer } from "../offers";
-import { STYLES } from "../offers";
+import type { Channel, Deal, DealCat, DealKind } from "../deals";
+import type { Branch, Category, Offer } from "../offers";
+import { CATEGORIES, STYLES } from "../offers";
 import type { ChainState } from "./chains";
 import type { GeminiSession } from "./gemini";
 import { normalize } from "./guard";
-import { osmBranches } from "./osm";
+import { OSM_BATCH, OSM_V, osmPlaces, syncBranches } from "./osm";
 
 /**
  * 手搖 agent：手搖分頁的「所有優惠」和「附近手搖」（不限壽星）。
@@ -16,22 +18,8 @@ import { osmBranches } from "./osm";
  * 資料：kv "drinks"（品牌＋優惠）、kv "drink-branches"（沒有壽星優惠的品牌分店）
  */
 
-export type DealKind = "bogo" | "second" | "off" | "free" | "points" | "other";
-export type Channel = "store" | "delivery" | "app" | "any";
-export type DrinkDeal = {
-  id: string;
-  brand: string;
-  key: string; // 品牌（對應 brands 的 key）
-  text: string; // 優惠內容（一句話）
-  kind: DealKind;
-  from?: string; // YYYY-MM-DD
-  until?: string; // YYYY-MM-DD；沒寫就用文章日期 + 10 天
-  days?: number[]; // 只限星期幾（0＝日）
-  channel: Channel;
-  conditions?: string;
-  src: { title: string; url: string; date: string; site: string };
-  at: string; // 收錄日期
-};
+export type { Channel, DealKind };
+export type DrinkDeal = Deal;
 export type DrinkBrand = {
   name: string;
   aliases?: string[];
@@ -41,6 +29,7 @@ export type DrinkBrand = {
   styles?: string[];
   styleV?: number;
   osmAt?: string;
+  osmV?: number;
 };
 /** 品牌新品、聯名、限定、回歸（寫文章用；從同一篇文章一起讀出來，不多花 AI） */
 export type BrandNews = {
@@ -85,7 +74,15 @@ const KEY_ALIAS: Record<string, string> = {
   "cama": "camacafé",
   "camacafe": "camacafé",
   "coco": "coco都可",
+  "都可": "coco都可",
+  "迷克夏": "迷客夏",
+  "大茗": "大茗本位製茶堂",
+  "手作功夫茶": "功夫茶",
+  "kungfutea": "功夫茶",
+  "cafereservetea不可思議茶bar": "不可思議茶bar",
 };
+/** 同一個品牌的其他寫法（查地圖用；太短的會抓到別家，不用） */
+const otherNames = (key: string) => Object.entries(KEY_ALIAS).filter(([a, k]) => k === key && (/^\p{Script=Han}{2,}$/u.test(a) || (a.length >= 3 && !/^\d+$/.test(a)))).map(([a]) => a);
 /** 顯示用的名稱（合併後用這個） */
 const DISPLAY: Record<string, string> = { "85度c": "85度C", "7eleven": "7-ELEVEN", "coco都可": "CoCo都可", okmart: "OK mart", "camacafé": "cama café" };
 /** 新品文章：標題有餐飲字樣＋新品字樣（跟手搖優惠文章走同一條路，一次讀出優惠和新品） */
@@ -130,18 +127,24 @@ export function canonDrinks(state: DrinkState, menus: Record<string, unknown>, b
       delete branches[k];
     }
   }
-  // 合併後同一則優惠可能重複
-  if (moved) {
-    const seen = new Set<string>();
-    state.deals = state.deals.filter((d) => {
-      const id = `${d.key}|${d.text}`;
-      return !seen.has(id) && seen.add(id);
-    });
-  }
+  // 不是品牌的（超商、LINE 禮物）和跟飲料無關的優惠拿掉
+  for (const [k, b] of Object.entries(state.brands))
+    if (!b.slug && !isDrinkBrand(b.name)) {
+      delete state.brands[k];
+      delete menus[k];
+      delete branches[k];
+      moved = true;
+    }
+  const n = state.deals.length;
+  state.deals = state.deals.filter((d) => state.brands[d.key] && isDrinkDeal(state.brands[d.key].name, d.text));
+  // 合併後同一則優惠可能重複（寫法不同也算）
+  if (moved) state.deals = state.deals.filter((d, i) => !state.deals.slice(0, i).some((x) => x.key === d.key && x.kind === d.kind && x.until === d.until && sameDealText(x.text, d.text)));
+  moved ||= state.deals.length !== n;
   return moved;
 }
-const daysSince = (d?: string) => (d ? (Date.now() - Date.parse(d)) / 86400_000 : Infinity);
-const addDays = (day: string, n: number) => new Date(Date.parse(day) + n * 86400_000).toISOString().slice(0, 10);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+export const daysSince = (d?: string) => (d ? (Date.now() - Date.parse(d)) / 86400_000 : Infinity);
+export const addDays = (day: string, n: number) => new Date(Date.parse(day) + n * 86400_000).toISOString().slice(0, 10);
 
 /** ① 品牌清單：連鎖清單裡判斷過是飲料的＋手搖壽星優惠品牌（每天整理一次，不花 AI） */
 export function refreshDrinkBrands(state: DrinkState, chains: ChainState, offers: Offer[], today: string) {
@@ -167,7 +170,7 @@ export function refreshDrinkBrands(state: DrinkState, chains: ChainState, offers
 }
 
 /** 名稱或別名相同；或一個是另一個的開頭（例：CoCo ↔ CoCo都可） */
-export function findBrand(state: DrinkState, name: string, aliases: string[] = []): string | undefined {
+export function findBrand(state: Pick<DrinkState, "brands">, name: string, aliases: string[] = []): string | undefined {
   const keys = [name, ...aliases].map(keyOf).filter((k) => k.length >= 2);
   for (const [k, b] of Object.entries(state.brands)) {
     const theirs = [k, ...(b.aliases ?? []).map(keyOf)];
@@ -195,9 +198,11 @@ export async function judgeDrinkChains(ai: GeminiSession, state: DrinkState, cha
   return { done: todo.length < 150, failed: false };
 }
 
-export type DealItem = { brand: string; text: string; kind: DealKind; from: string; until: string; days: number[]; channel: Channel; conditions: string };
+export type DealItem = { brand: string; cat: DealCat; text: string; kind: DealKind; from: string; until: string; days: number[]; channel: Channel; conditions: string };
 
-/** ② 從文章整理手搖優惠 */
+/** 一般優惠的類別：吃的喝的＋飯店（自助餐、下午茶）＋超商超市 */
+const DEAL_CATS = [...(Object.keys(CATEGORIES) as Category[]).filter((c) => CATEGORIES[c].group !== "life"), "hotel", "store"];
+/** ② 從文章整理餐飲優惠（不限壽星、不限飲料；手搖頁和「沒有壽星」頁共用，一次讀完） */
 export async function extractDeals(ai: GeminiSession, a: { title: string; text: string; date: string }) {
   const S = (d: string) => ({ type: "STRING", description: d });
   const schema = {
@@ -208,8 +213,9 @@ export async function extractDeals(ai: GeminiSession, a: { title: string; text: 
         items: {
           type: "OBJECT",
           properties: {
-            brand: S("飲料品牌名稱（連鎖品牌名，不要寫分店）"),
-            text: S("優惠內容一句話，例如「大杯珍珠奶茶買一送一」"),
+            brand: S("品牌名稱（連鎖品牌名，不要寫分店；飯店裡的餐廳寫「飯店名＋餐廳名」）"),
+            cat: { type: "STRING", enum: DEAL_CATS, description: "品牌的類別" },
+            text: S("優惠內容一句話，40 字內，例如「大杯珍珠奶茶買一送一」「平日午餐 4 人同行 1 人免費」"),
             kind: { type: "STRING", enum: ["bogo", "second", "off", "free", "points", "other"] },
             from: S("開始日 YYYY-MM-DD，原文沒寫就空字串"),
             until: S("結束日 YYYY-MM-DD，原文沒寫就空字串"),
@@ -217,7 +223,7 @@ export async function extractDeals(ai: GeminiSession, a: { title: string; text: 
             channel: { type: "STRING", enum: ["store", "delivery", "app", "any"] },
             conditions: S("條件，例如「限門市」「需出示會員」，沒有就空字串"),
           },
-          required: ["brand", "text", "kind", "from", "until", "days", "channel", "conditions"],
+          required: ["brand", "cat", "text", "kind", "from", "until", "days", "channel", "conditions"],
         },
       },
       news: {
@@ -239,19 +245,27 @@ export async function extractDeals(ai: GeminiSession, a: { title: string; text: 
     },
     required: ["items", "news"],
   };
-  const prompt = `下面是一篇台灣的飲料優惠文章（文章日期 ${a.date}）。列出文中每個「手搖飲、茶飲、咖啡」品牌的優惠活動（不限壽星）：
-- kind：買一送一＝bogo；第二杯半價／折扣＝second；打折、特價、折價券＝off；免費招待＝free；集點、加購＝points；其他＝other
+  const prompt = `下面是一篇台灣的餐飲文章（文章日期 ${a.date}）。列出文中每個「吃的、喝的」品牌目前的優惠活動（一般人都能用的，不用生日）：
+- 要收：餐廳、火鍋、燒肉、吃到飽、速食、早餐、甜點、咖啡、手搖飲、飯店的自助餐與下午茶，還有超商超市的現成餐點、飲料、冰品、甜點。
+- 不要收：只給壽星的優惠；要刷指定信用卡、聯名卡或指定銀行才有的；生活用品、生鮮食材、包裝零食餅乾、泡麵、家電；只在國外的店。
+- cat：${DEAL_CATS.map((c) => `${c}=${c === "store" ? "超商・超市" : CATEGORIES[c as Category].label}`).join("、")}。
+- 一則只寫一種優惠：買一送一、第二件折扣、特價、多件組合價要分開列，期間不同的也分開。同一種優惠、同一段期間適用好幾個品項時才合成一則（「大薯、薯餅、6 塊雞塊買一送一」是一則），品項很多就寫前 3 個加「等」。
+- 只看文章本身：文末「推薦閱讀」「延伸閱讀」的其他文章標題不要收。
+- kind：買一送一＝bogo；第二件（杯、份）半價或折扣＝second；打折、特價、折價券、幾人同行一人免費＝off；免費招待、贈送＝free；集點、加購＝points；其他＝other
 - channel：只限門市＝store；只限外送平台（Uber Eats、foodpanda）＝delivery；只限品牌 App／會員＝app；沒限制或沒寫＝any
 - 日期要換成 YYYY-MM-DD（年份依文章日期推算）；原文沒寫就空字串，不要猜。
 - conditions：要是會員、要下載 App、要綁定 LINE、要先註冊的，一定要寫進去（例如「限會員」「需下載 App 領券」）。
-- 只抄原文有寫的優惠；已經結束的活動、只是介紹新品沒有優惠的，不要列在 items。
+- 只抄原文有寫的優惠，數字照抄；已經結束的活動、只是介紹新品或平常定價沒有優惠的，不要列在 items。
 - news：文中提到的餐飲品牌新品、聯名、期間限定、回歸商品（new＝新品、collab＝聯名、limited＝期間限定、return＝回歸），一個品牌一則；沒有就空陣列。價錢、日期只抄原文。
 標題：${a.title}
-${a.text.slice(0, 12000)}`;
+${a.text.slice(0, 20_000)}`;
   return ai.json<{ items: DealItem[]; news?: NewsItem[] }>(prompt, schema);
 }
 
-const isDay = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
+/** 原文沒寫結束日：從報導那天（還沒開始的從開始那天）起算 10 天 */
+export const GUESS_DAYS = 10;
+export const guessUntil = (reported: string, from: string) => addDays(isDay(from) && from > reported ? from : reported, GUESS_DAYS);
+export const isDay = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
 
 /** 合併優惠：品牌名稱要真的出現在原文；同品牌、同內容的只留最新一則 */
 export function mergeDeals(
@@ -266,8 +280,8 @@ export function mergeDeals(
   for (const e of items) {
     const brand = normalize(e.brand).slice(0, 30);
     if (brand.length < 2 || !flat.toLowerCase().includes(brand.replace(/\s+/g, "").toLowerCase().slice(0, 4))) continue;
-    const until = isDay(e.until) ? e.until : addDays(src.date, 10);
-    if (until < today) continue;
+    const until = isDay(e.until) ? e.until : guessUntil(src.date, e.from);
+    if (until < today || !isDrinkDeal(brand, e.text)) continue;
     const key = findBrand(state, brand) ?? keyOf(brand);
     state.brands[key] ??= { name: brand };
     const deal: DrinkDeal = {
@@ -278,13 +292,14 @@ export function mergeDeals(
       kind: e.kind,
       ...(isDay(e.from) && { from: e.from }),
       until,
+      ...(!isDay(e.until) && { guess: true as const }),
       ...(e.days?.length && e.days.length < 7 && { days: [...new Set(e.days.filter((d) => d >= 0 && d <= 6))] }),
       channel: e.channel,
       ...(e.conditions && { conditions: e.conditions.slice(0, 60) }),
       src,
       at: today,
     };
-    const same = state.deals.findIndex((d) => d.id === deal.id || (d.key === key && d.kind === deal.kind && d.until === deal.until));
+    const same = state.deals.findIndex((d) => d.id === deal.id || (d.key === key && d.kind === deal.kind && d.until === deal.until && sameDealText(d.text, deal.text)));
     if (same >= 0) state.deals[same] = { ...deal, at: state.deals[same].at };
     else state.deals.push(deal);
     n++;
@@ -333,22 +348,35 @@ export function expireDeals(state: DrinkState, today: string): number {
   return before - state.deals.length;
 }
 
-/** ③ 沒有壽星優惠的品牌：用 OpenStreetMap 補分店（分店多的先；每個品牌 30 天一次） */
-export async function drinkBranches(state: DrinkState, branches: Record<string, Branch[]>, today: string, timeLeft: () => number, max: number): Promise<number> {
+/** ③ 沒有壽星優惠的品牌：用 OpenStreetMap 補分店（一次查 50 個品牌；沒有分店的每週、其他 30 天一次） */
+export async function drinkBranches(state: Pick<DrinkState, "brands">, branches: Record<string, Branch[]>, today: string, timeLeft: () => number, catOf: (key: string) => Category | null = () => "drinks"): Promise<number> {
+  const age = (b: DrinkBrand) => ((b.osmV ?? 1) >= OSM_V ? daysSince(b.osmAt) : Infinity);
   const due = Object.entries(state.brands)
-    .filter(([, b]) => !b.slug && daysSince(b.osmAt) >= 30)
-    .sort((a, b) => (b[1].count ?? 0) - (a[1].count ?? 0) || Number(state.deals.some((d) => d.key === b[0])) - Number(state.deals.some((d) => d.key === a[0])))
-    .slice(0, max);
+    .filter(([k, b]) => !b.slug && catOf(k) && age(b) >= (branches[k]?.length ? 30 : 7))
+    .sort((a, b) => (b[1].count ?? 0) - (a[1].count ?? 0));
   let n = 0;
-  for (const [k, b] of due) {
-    if (timeLeft() < 120_000) break;
-    b.osmAt = today;
-    const stub = { slug: k, brand: b.name, aliases: b.aliases } as Offer;
-    const found = await osmBranches(stub, branches[k] ?? [], today, timeLeft).catch(() => []);
-    if (found.length) {
-      branches[k] = [...(branches[k] ?? []), ...found];
-      n += found.length;
+  const budget = { roads: 30 };
+  let failed = 0;
+  for (let i = 0; i < due.length && timeLeft() > 70_000; i += OSM_BATCH) {
+    const batch = due.slice(i, i + OSM_BATCH).map(([slug, b]) => ({ b, o: { slug, brand: b.name, aliases: [...(b.aliases ?? []), ...otherNames(slug)], category: catOf(slug)! } }));
+    const { found, asked } = await osmPlaces(batch.map((x) => x.o));
+    const before = batch.reduce((c, x) => c + (branches[x.o.slug]?.length ?? 0), 0);
+    const after = [...found.values()].reduce((c, l) => c + l.length, 0);
+    if (before >= 30 && after < before * 0.3) throw new Error(`結果只有 ${after} 筆（原本 ${before} 筆），不採用`);
+    for (const { b, o } of batch) {
+      if (asked.has(o.slug)) {
+        const r = await syncBranches(o, found.get(o.slug) ?? [], branches, today, timeLeft, budget);
+        n += r.added;
+        if (r.error) {
+          if (++failed >= 3) throw new Error(r.error);
+          continue; // 只跳過這個品牌，下一輪再補
+        }
+        if (!r.complete) return n; // 時間不夠：不記日期，下一輪接著做
+      }
+      b.osmAt = today;
+      b.osmV = OSM_V;
     }
+    await sleep(2_000);
   }
   return n;
 }

@@ -24,10 +24,15 @@ export type Advance =
 /** before／after：生日前幾天、後幾天可以用（只有 window 才有；0 = 當天） */
 export type Perk = { period: Period; text: string; before?: number; after?: number };
 
-export type Source = { title: string; url: string; date: string; type: "media" | "official"; site?: string };
+export type Source = { title: string; url: string; date: string; type: "media" | "official"; site?: string; /** 網頁沒寫日期：date 是讀到的那天，不能當成最新 */ undated?: true };
+
+/** 來源排序：有日期的新的在前，日期不明的排最後 */
+export const bySourceDate = (a: Source, b: Source) => Number(Boolean(a.undated)) - Number(Boolean(b.undated)) || b.date.localeCompare(a.date);
 
 export type Offer = {
   slug: string;
+  /** 合併進來的重複品牌用過的網址代稱：舊網址轉到這裡，使用者存的清單也認得 */
+  oldSlugs?: string[];
   brand: string;
   group?: string;
   category: Category;
@@ -64,11 +69,19 @@ export type Offer = {
   roomAt?: string;
   /** OpenStreetMap 分店補齊查過了沒（日期） */
   osmAt?: string;
+  osmV?: number;
   /** 門檻（AI 對照條件判斷；true＝需要）：要不要消費、要不要先當會員、要不要預約。reqV＝判斷過了沒 */
   req?: Req;
   reqV?: number;
+  untilV?: number; // 期限已經對照過原文
   /** 網友回報「好像沒有了」且還沒重新查證（日期）；重新查證或有新來源時清掉 */
   doubtAt?: string;
+  /** 內容來自日期判斷錯誤的舊文章，等著重讀：記下已經試過的來源；下一篇讀到的直接取代，不沿用舊條件 */
+  rewrite?: string[];
+  /** 官方這一檔快結束時，媒體先報的下一檔（期限更晚）：這一檔到期那天自動換上 */
+  next?: Pick<Offer, "tags" | "perks" | "conditions" | "advance" | "details"> & { validUntil: string; source: Source };
+  /** 平常就有的優惠：被限時活動（週年慶、某月限定）蓋掉時先記著，活動結束自動換回來 */
+  base?: Pick<Offer, "tags" | "perks" | "conditions" | "advance" | "details"> & { source: Source };
   /** 網友回報、站長確認過的補充（例如「App 內另有壽星券」），標示為未查證 */
   tips?: { at: string; text: string }[];
   /** 官網上的「加入會員」入口（官網 agent 從官網連結找到的，不是猜的；at＝找到的日期） */
@@ -76,29 +89,50 @@ export type Offer = {
 };
 
 /** 門檻：spend＝要消費；member＝要先成為會員／下載 App／加 LINE；booking＝要先訂位 */
+/** 事先要做的事是「加會員、領券」（不是訂位）。「生日前 7 天完成註冊」也算 */
+export const isJoinStep = (a: Advance) => a.kind !== "daysBefore" || /註冊|會員|下載|加入/.test(a.what);
 export type Req = { spend: boolean; member: boolean; booking: boolean; /** 要達到某個會員等級（金卡、VIP、累積消費）才有：新加入的一般會員拿不到 */ tier?: boolean };
-export const REQ_V = 1;
+/** 門檻判斷版本：2＝多了「原文真的有寫嗎」的第二次確認 */
+export const REQ_V = 2;
+/** 期限對照原文的版本（agents/recheck.ts） */
+export const UNTIL_V = 1;
 // 打折、特價、加價購、升級、購票……都要先花錢
-const SPEND_RE = /消費|低消|滿\s?\d|點(?:購|套餐|主餐|任一|餐|一)|點.{0,4}(?:杯|份|客|套)|購買|加購|用餐|內用|同行|陪同|付費|原價|結帳|入住|訂房|單筆|\d+(?:\.\d)?\s?折|折扣|打折|優惠價|特價|\d+\s?元|購票|升級|半價|加價|換購|製作|帳單|全單|專案|\d+\s?人以上|開場/;
-const MEMBER_RE = /會員|app|line|註冊|加入|綁定|官方帳號|點數卡|集點卡/i;
+const SPEND_RE = /消費|低消|滿\s?\d+(?![\d\s]*[天日歲個])|購物(?!金|車|袋|網)|點(?:購|套餐|主餐|任一|餐|一)|點.{0,4}(?:杯|份|客|套)|購買|加購|用餐|內用|同行|陪同|付費|原價|結帳|入住|訂房|單筆|\d+(?:\.\d)?\s?折|折扣|打折|優惠價|特價|\d+\s?元|購票|升級|半價|加價|換購|製作|帳單|全單|專案|\d+\s?人以上|開場/;
+const MEMBER_RE = /會員|卡友|\bapp\b|\bline\b|註冊|加入|綁定|官方帳號|點數卡|集點卡/i;
 // 「限金卡／紅卡會員」「依會員等級」「限 VIP 會員」「過去一年消費滿…」：新會員拿不到（飯店「視房況升等」不算）
-export const TIER_RE = /(?:金|紅|黑|銀|白金|鑽石|鑽|尊爵|頂級)卡(?:會員|以上|等級)|會員等級|依.{0,4}等級|(?:限|需為?|需是)\s?vip|vip會員|(?:累積|累計|年度|前一年|去年|過去.{0,6}(?:個月|年)).{0,6}消費(?:滿|達|金額)|等級(?:以上|會員)/i;
+// 「年度消費門檻」「期間內消費門檻」「限黑鑽會員」也是
+export const TIER_RE = /(?:年度|期間).{0,4}消費門檻|(?:黑鑽|鑽石|白金|尊榮|黑卡|紅卡|金卡)會員主?卡?|(?:金|紅|黑|銀|白金|鑽石|鑽|尊爵|頂級)卡(?:會員|以上|等級|友)|會員等級|依.{0,4}等級|(?:限|需為?|需是)\s?vip|vip會員|(?:累積|累計|年度|前一年|去年|過去.{0,6}(?:個月|年)).{0,6}消費(?:滿|達|金額)|等級(?:以上|會員)/i;
+// 「免預約」「不用加會員」「無低消」不能因為有那幾個字就算要
+const NOT_NEEDED_RE = /(?:免|無需|無須|毋須|不需要?|不須|不用|不必|不限|無)(?:要)?(?:先|事先|提前)?(?:加入?)?(?:會員|消費|低消|預約|訂位|註冊|下載\s?app)|非會員(?:也|亦|皆|都)?(?:可以?|適用|享有?)/gi;
+// 店家寫明白是白送的（免費、兌換、招待）才算不用消費；餐廳只寫「送○○」多半要先用餐
+const FREE_RE = /免費|免消費|兌換|招待|免低消/;
+// 火鍋、燒肉店送的生肉片、肉盤：一定是用餐時才拿得到
+const DINE_GIFT_RE = /肉盤|肉片|肉品|火鍋料|海鮮|蛤蜊|蝦/;
+const DINE_CATS: Category[] = ["hotpot", "bbq", "buffet"];
+/** 文字裡有沒有要求會員／App（「非會員也可以」不算） */
+export const mentionsMember = (text: string) => MEMBER_RE.test(text.replace(NOT_NEEDED_RE, ""));
 const BOOK_RE = /訂位|預約|預訂|事先告知|提前.{0,4}(?:告知|通知)/;
 /** 條件文字一看就知道需要的（AI 判斷「不用」也以這個為準：寧可說要，不要讓人白跑） */
 export function reqByText(o: Pick<Offer, "conditions" | "perks" | "advance" | "tags" | "category">): Req {
-  const text = [...o.conditions, ...o.perks.map((p) => p.text), ...(o.advance ?? []).map((a) => a.what)].join("；");
+  const raw = [...o.conditions, ...o.perks.map((p) => p.text), ...(o.advance ?? []).map((a) => a.what)].join("；");
+  const text = raw.replace(NOT_NEEDED_RE, "");
+  const freeStuff = /(?:不需|不用|免|無).{0,2}(?:消費|低消)/.test(raw);
+  const perks = o.perks.map((p) => p.text).join("；");
+  // 吃到飽、火鍋、燒肉寫「壽星免費」：是跟大家一起用餐時免費，不是走進去就白吃
+  const dineIn = !freeStuff && isFood(o) && (!FREE_RE.test(perks) || (DINE_CATS.includes(o.category) && (DINE_GIFT_RE.test(perks) || /壽星(?:本人)?免費/.test(perks))));
   return {
     // 住宿一定要訂房、付房錢
-    spend: SPEND_RE.test(text) || o.tags.some((t) => t === "discount" || t === "points") || o.category === "hotel",
-    member: MEMBER_RE.test(text) || TIER_RE.test(text) || (o.advance ?? []).some((a) => a.kind !== "daysBefore"),
-    booking: BOOK_RE.test(text) || (o.advance ?? []).some((a) => a.kind === "daysBefore") || o.category === "hotel",
+    spend: SPEND_RE.test(text) || dineIn || o.tags.some((t) => t === "discount" || t === "points") || o.category === "hotel",
+    // 點數一定記在會員帳號裡
+    member: MEMBER_RE.test(text) || TIER_RE.test(text) || o.tags.includes("points") || (o.advance ?? []).some(isJoinStep),
+    booking: BOOK_RE.test(text) || (o.advance ?? []).some((a) => !isJoinStep(a)) || o.category === "hotel",
     tier: TIER_RE.test(text),
   };
 }
-/** 門檻；條件一條都沒寫的看不出來 → null（不算零門檻） */
+/** 門檻；條件一條都沒寫、優惠文字也看不出要什麼 → null（不算零門檻） */
 export function reqOf(o: Offer): Req | null {
-  if (!o.conditions.length && !o.advance?.length) return null;
   const t = reqByText(o);
+  if (!o.conditions.length && !o.advance?.length) return t.spend || t.member || t.booking ? t : null;
   if (!o.req) return t;
   return { spend: o.req.spend || t.spend, member: o.req.member || t.member || Boolean(t.tier), booking: o.req.booking || t.booking, tier: t.tier };
 }
@@ -123,6 +157,7 @@ export type Branch = {
   source: string; // 來源網址
   at: string; // 收錄日期
   tried?: string; // 上次嘗試換算座標的日期
+  tries?: number; // 換算失敗幾次（3 次以後 30 天才再試）
 };
 
 export type Party = {
@@ -195,17 +230,23 @@ export function periodLabel(p: Pick<Perk, "period" | "before" | "after">) {
 /** 從文字判斷期間（舊資料不花 AI 補上天數；也用來檢查 AI 的結果） */
 export function periodFromText(text: string): Pick<Perk, "period" | "before" | "after"> | null {
   const t = text.replace(/[\s　]/g, "").replace(/[一二三四五六七八九十]+/g, (m) => String(zhNum(m)));
-  let m = t.match(/(?:生日)?前後(\d{1,2})[天日]/);
+  let m = t.match(/前後各?(\d)(?:週|周|個?星期)/);
+  if (m) return { period: "window", before: +m[1] * 7, after: +m[1] * 7 };
+  m = t.match(/(?:生日)?前後各?(\d{1,2})[天日]/);
   if (m) return { period: "window", before: +m[1], after: +m[1] };
+  m = t.match(/前後各?(\d)個月/);
+  if (m) return { period: "window", before: +m[1] * 30, after: +m[1] * 30 };
+  m = t.match(/生日(?:當天|當日)?(?:起|後)(\d)(?:週|周|個?星期)內/);
+  if (m) return { period: "window", before: 0, after: +m[1] * 7 };
   m = t.match(/生日前(\d{1,2})[天日].{0,4}?後(\d{1,2})[天日]/);
   if (m) return { period: "window", before: +m[1], after: +m[2] };
   m = t.match(/生日(?:當天|當日)?(?:起|後)(\d{1,2})[天日]內/);
   if (m) return { period: "window", before: 0, after: +m[1] };
   m = t.match(/生日前(\d{1,2})[天日]內/);
   if (m) return { period: "window", before: +m[1], after: 0 };
-  if (/生日當週|生日那週|生日週/.test(t)) return { period: "week" };
-  if (/生日當天|生日當日|生日那天/.test(t)) return { period: "day" };
-  if (/生日當月|生日月|當月壽星/.test(t)) return { period: "month" };
+  if (/生日當週|生日那週|生日週(?!年)/.test(t)) return { period: "week" };
+  if (/生日當天|生日當日|生日那天|當[天日]壽星|當[天日]生日/.test(t)) return { period: "day" };
+  if (/生日當月|生日月|當月壽星|壽星[當]?月/.test(t)) return { period: "month" };
   return null;
 }
 
@@ -220,19 +261,30 @@ function zhNum(s: string) {
 export const usedCategories = (offers: Offer[]) => [...new Set(offers.map((o) => o.category))];
 export const usedTags = (offers: Offer[]) => [...new Set(offers.flatMap((o) => o.tags))];
 
+/** 活動已經過了公布的截止日（跟「太久沒人提到」不同：這是確定結束） */
+export const ended = (o: Offer, today = new Date()) => Boolean(o.validUntil && o.validUntil < new Date(today.getTime() + 8 * 3600_000).toISOString().slice(0, 10));
+
 /** 可信度：官方查證 > 多個網站都這樣寫 > 只有一個來源 ；太久沒人提到 → 可能過期 */
 export type Trust = "official" | "multi" | "single" | "stale";
 export const STALE_DAYS = 400;
+/**
+ * 官網每個月會重看一次；連續 4 個月都沒再看到（頁面拿掉、改版）就不能再說「官方查證」，也不能擋住新的媒體報導。
+ */
+export const OFFICIAL_DAYS = 120;
+export const officialFresh = (o: Pick<Offer, "verifiedAt">, today = new Date()) => Boolean(o.verifiedAt && (today.getTime() - Date.parse(o.verifiedAt)) / 86400000 <= OFFICIAL_DAYS);
+
 export function trustOf(o: Offer, today = new Date()): Trust {
   const age = (today.getTime() - new Date(o.lastSeen).getTime()) / 86400000;
-  if (o.expired || (o.validUntil && o.validUntil < today.toISOString().slice(0, 10))) return "stale";
-  if (o.verifiedAt && (today.getTime() - new Date(o.verifiedAt).getTime()) / 86400000 <= STALE_DAYS) return "official";
+  if (o.expired || ended(o, today)) return "stale";
+  if (officialFresh(o, today)) return "official";
   if (age > STALE_DAYS) return "stale";
-  const sites = new Set(o.sources.filter((s) => (today.getTime() - new Date(s.date).getTime()) / 86400000 <= STALE_DAYS).map((s) => s.site ?? new URL(s.url).hostname));
+  const sites = new Set(o.sources.filter((s) => !s.undated && (today.getTime() - new Date(s.date).getTime()) / 86400000 <= STALE_DAYS).map((s) => s.site ?? new URL(s.url).hostname));
   return sites.size >= 2 ? "multi" : "single";
 }
 
-export const needsAdvance = (o: Offer) => (o.advance ?? []).some((a) => a.kind !== "daysBefore");
+/** 要先加入會員、下載 App 才拿得到（「不用先加入會員」篩選用）：事先準備的步驟或條件裡任一處寫到都算 */
+export const needsJoin = (o: Offer) => needsAdvance(o) || Boolean(reqOf(o)?.member);
+export const needsAdvance = (o: Offer) => (o.advance ?? []).some(isJoinStep);
 
 /** 各類別的「類型」選項（給幫我選與篩選用；AI 只能從這裡挑） */
 /** 類型選項改版時，那個類別的品牌要重新標一次（手搖飲 2026-12-21 改成口味分類） */
@@ -257,27 +309,46 @@ export const STYLES: Partial<Record<Category, string[]>> = {
 /** 贈品種類（從優惠文字判斷，不用 AI） */
 export type GiftKind = "cake" | "dessert" | "drink" | "dish" | "meat" | "voucher" | "goods" | "photo";
 export const GIFTS: Record<GiftKind, { label: string; emoji: string; re: RegExp }> = {
-  cake: { label: "蛋糕", emoji: "🎂", re: /蛋糕|慶生蛋糕|生日蛋糕|cake/i },
-  dessert: { label: "甜點・冰品", emoji: "🍨", re: /甜點|冰淇淋|霜淇淋|布丁|鬆餅|冰品|甜湯|麻糬|聖代|蛋塔/ },
-  drink: { label: "飲料・酒", emoji: "🥤", re: /飲料|飲品|咖啡|紅茶|奶茶|果汁|啤酒|調酒|紅酒|香檳|氣泡|梅酒|茶飲/ },
-  dish: { label: "招待菜", emoji: "🍽️", re: /招待|小菜|前菜|主餐|套餐|義大利麵|披薩|壽司|拉麵|炸物|點心|湯品|料理/ },
-  meat: { label: "肉盤・海鮮", emoji: "🥩", re: /肉盤|牛肉|和牛|豬肉|羊肉|雞肉|牛排|海鮮|龍蝦|蝦|干貝|帝王蟹|生魚片/ },
-  voucher: { label: "折價券・點數", emoji: "🎟️", re: /折價券|優惠券|抵用券|禮券|兌換券|點數|購物金|回饋金/ },
-  goods: { label: "禮品・周邊", emoji: "🎁", re: /禮物|禮品|贈品|周邊|公仔|杯|袋|卡片|帽|徽章|玩偶|小禮/ },
-  photo: { label: "慶生服務", emoji: "📸", re: /拍照|拍立得|唱生日歌|慶生服務|生日歌|布置|氣球/ },
+  cake: { label: "蛋糕", emoji: "🎂", re: /(?<!肉)蛋糕|cake/i },
+  dessert: { label: "甜點・冰品", emoji: "🍨", re: /甜點|冰淇淋|米淇淋|霜淇淋|布丁|布蕾|鬆餅|冰品|雪冰|甜湯|麻糬|聖代|蛋塔|提拉米蘇|馬卡龍|瑪德蓮|司康|貝果|比司吉|巧克力|生乳捲|吐司|餅乾|核桃|摩摩喳喳/ },
+  drink: { label: "飲料・酒", emoji: "🥤", re: /飲料|飲品|咖啡|紅茶|奶茶|果汁|啤酒|調酒|紅酒|香檳|氣泡|梅酒|茶飲|多多君/ },
+  dish: { label: "招待菜", emoji: "🍽️", re: /小菜|前菜|主餐|主食|套餐|義大利麵|披薩|壽司|拉麵|麵線|炸物|炸雞|雞翅|鴨翅|雞柳|薯條|脆薯|烘蛋|壽桃|點心|湯品|鮮湯|辣湯|味噌湯|料理|贈菜|小.拼/ },
+  meat: { label: "肉盤・海鮮", emoji: "🥩", re: /肉盤|肉片|肉品|肉丸|肉蛋糕|肉肉山|牛肉|牛肋|和牛|豬肉|松阪豚|羊肉|雞肉|牛排|海鮮|龍蝦|蝦|干貝|鮑魚|蛤蜊(?!鮮?湯)|帝王蟹|生魚片/ },
+  voucher: { label: "折價券・點數", emoji: "🎟️", re: /折價券|折券|優惠券|抵用券|禮券|好禮券|禮物券|兌換券|禮金|點數|POINTS|購物金|回饋金/i },
+  goods: { label: "禮品・周邊", emoji: "🎁", re: /禮物|禮品|贈品|禮盒|生日禮(?!金|券|遇)|周邊|公仔|馬克杯|保溫杯|隨行杯|杯子|提袋|禮袋|購物袋|卡片|貼紙|相框|帽|徽章|玩偶|頸枕|小禮/ },
+  photo: { label: "慶生服務", emoji: "📸", re: /拍照|拍立得|慶生照|合照|唱生日歌|慶生服務|生日歌|布置|氣球/ },
 };
-export function giftKinds(o: Offer): GiftKind[] {
-  const text = o.perks.map((p) => p.text).join("；");
-  return (Object.keys(GIFTS) as GiftKind[]).filter((k) => GIFTS[k].re.test(text));
+// 「送、贈、招待、兌換」後面的才是贈品；「套餐 9 折」「蛋糕優惠價」是打折，不是送
+const GIVE_RE = /送|贈|招待|免費|兌換|領取|獲得?/;
+const PRICE_CUT_RE = /折|半價|優惠價|特價|換購|體驗優惠/;
+/** 優惠文字裡「真的會拿到的東西」 */
+export function giftText(perk: string): string {
+  return perk
+    .replace(/禮物券/g, "券")
+    .split(/[，；。！!;,]|(?<=\S)或(?=.{0,12}(?:升級|折|換購))/)
+    .map((c) => {
+      const m = c.match(GIVE_RE);
+      // 「享 9 折及專屬甜點」：折扣後面用「及、並」接的才是贈品
+      if (!m) return PRICE_CUT_RE.test(c) ? (c.match(/(?:折|半價)(?!價?券)\s*(?:及|並|和|與|加)(.+)/)?.[1] ?? "") : c;
+      const after = c.slice(m.index! + m[0].length);
+      // 「A 或 B 二選一免費兌換」「馬卡龍買 12 送 6」：東西寫在前面
+      return after.replace(/免費|兌換|送|贈|招待|領取|[\d\s一二兩三四五六七八九十份個張杯隻顆次乙入]/g, "").length < 1 ? c.slice(0, m.index) : after;
+    })
+    .join("；");
+}
+export function giftKinds(o: Pick<Offer, "perks">): GiftKind[] {
+  const got = o.perks.map((p) => giftText(p.text)).join("；");
+  const all = o.perks.map((p) => p.text).join("；");
+  return (Object.keys(GIFTS) as GiftKind[]).filter((k) => GIFTS[k].re.test(k === "voucher" ? all : got)); // 券和點數常寫成「96 折券一張」「點數 2 倍送」，看整句
 }
 
 /** 怎麼領：從條件文字判斷（不用 AI）；看不出來就不標 */
 export type ClaimWay = "app" | "line" | "store" | "online" | "msg";
 export const CLAIM_WAYS: Record<ClaimWay, { label: string; re: RegExp }> = {
-  app: { label: "📱 App 領券", re: /app|APP|應用程式/ },
-  line: { label: "💬 LINE 領取", re: /line|LINE|官方帳號/i },
-  store: { label: "🏪 門市出示證件", re: /證件|身分證|身份證|健保卡|駕照|出示|臨櫃|現場/ },
-  online: { label: "🌐 線上使用", re: /線上|官網購物|網購|電商|網路商店|online|折扣碼|優惠碼/i },
+  app: { label: "📱 App 領券", re: /\bapp\b|應用程式/i },
+  line: { label: "💬 LINE 領取", re: /\bline\b|官方帳號/i },
+  store: { label: "🏪 門市出示證件", re: /證件|身分證|身份證|證明文件|健保卡|駕照|臨櫃/ },
+  online: { label: "🌐 線上使用", re: /線上(?!.{0,2}(?:訂位|預約|登記|預訂|填))|官網購物|網購|電商|網路商店|online|折扣碼|優惠碼/i },
   msg: { label: "✉️ 簡訊／Email 發券", re: /簡訊|email|e-mail|電子郵件|信箱/i },
 };
 export function claimWays(o: Pick<Offer, "conditions" | "perks" | "advance">): ClaimWay[] {
@@ -315,3 +386,36 @@ export function daysAgo(ymd: string, today = new Date()) {
   return Math.max(0, Math.floor((today.getTime() - new Date(`${ymd}T00:00:00+08:00`).getTime()) / 86400000));
 }
 export const agoLabel = (n: number) => (n === 0 ? "今天" : n === 1 ? "昨天" : n < 31 ? `${n} 天前` : n < 365 ? `${Math.floor(n / 30)} 個月前` : `${Math.floor(n / 365)} 年前`);
+
+/** 只給某幾個月生日的人（「10 月壽星」「生日為 8/8～8/10」）；沒限制回傳空陣列。2 月 29 日這種只限某天的也算那個月 */
+export function birthMonths(o: Pick<Offer, "perks" | "conditions">): number[] {
+  const find = (t: string) => {
+    const out: number[] = [];
+    // 12月及1月壽星、10月10日當天生日者、10月份壽星；「10 月生日」後面不能是「前」（預約期限）
+    for (const m of t.matchAll(/((?:\d{1,2}\s*月份?\s*[及、和與,~～-]\s*)*)(\d{1,2})\s*月(?:份|\s*\d{1,2}\s*[日號])?(?:當[天日])?(?:出生|生日者?|之?壽星)/g)) out.push(...(m[1].match(/\d{1,2}(?=\s*月)/g) ?? []).map(Number), Number(m[2]));
+    for (const m of t.matchAll(/生日為?\s*(\d{1,2})\/\d{1,2}(?:\s*[-~～至]\s*(\d{1,2})\/\d{1,2})?/g)) out.push(Number(m[1]), ...(m[2] ? [Number(m[2])] : []));
+    return out.filter((n) => n >= 1 && n <= 12);
+  };
+  const cond = o.conditions.flatMap(find);
+  const perks = o.perks.map((p) => find(p.text));
+  // 寫在條件裡＝整個優惠都限；寫在優惠裡要每一則都限才算（只有加碼那則限定的不算）
+  return [...new Set(cond.length ? cond : perks.length && perks.every((x) => x.length) ? perks.flat() : [])].sort((a, b) => a - b);
+}
+
+/** 這個月（YYYY-MM）生日的人用得到：活動到那個月還沒結束，也不是只限別的月份的壽星 */
+export function usableIn(o: Pick<Offer, "perks" | "conditions" | "validUntil">, ym: string): boolean {
+  const only = birthMonths(o);
+  return (!o.validUntil || o.validUntil >= `${ym}-01`) && (!only.length || only.includes(Number(ym.slice(5, 7))));
+}
+/** 下一個「m 月」是哪一年的（這個月還沒過完就算今年；台灣時間） */
+export function nextYm(m: number, now = new Date()): string {
+  const d = new Date(now.getTime() + 8 * 3600_000);
+  return `${m >= d.getUTCMonth() + 1 ? d.getUTCFullYear() : d.getUTCFullYear() + 1}-${String(m).padStart(2, "0")}`;
+}
+
+/**
+ * 文章或官網說這個縣市有店，但分店資料裡沒有：連鎖店可能只是還沒收齊，先算進來；
+ * 飯店只有一個地點，已經知道在哪就以分店資料為準（「福容福隆」不會在花蓮）。
+ */
+export const mayBeIn = (o: Pick<Offer, "cities" | "category">, city: string, hasBranches: boolean) =>
+  !(hasBranches && o.category === "hotel") && Boolean(o.cities?.some((c) => c.replace(/台/g, "臺") === city));

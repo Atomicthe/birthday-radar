@@ -2,11 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { messageOf } from "@/lib/share";
+import { chip } from "./FilterParts";
 import { Sheet } from "./WhereSheet";
 
 /**
- * 字卡分享：在手機上直接畫成一張 4:5 的圖（不經過伺服器、不花流量），
- * 可以用手機的分享選單傳到 LINE 或存成圖片。
+ * 分享：可以選「字卡」或「文字」。
+ * 字卡在手機上直接畫成一張 4:5 的圖（不經過伺服器、不花流量），用手機的分享選單傳出去或存成圖片。
+ * 文字是排好版的 LINE 訊息，先看到內容再傳。
  */
 export type CardSpec = {
   /** 漸層兩色 */
@@ -17,6 +20,8 @@ export type CardSpec = {
   lines: { icon: string; text: string }[];
   /** 網址路徑，例如 /brand/xxx */
   path: string;
+  /** 文字訊息另外寫（沒寫就用標題＋重點組成），不含連結 */
+  message?: string[];
 };
 
 const W = 1080;
@@ -168,13 +173,17 @@ async function draw(spec: CardSpec, origin: string): Promise<Blob | null> {
 
 export default function ShareCard({
   spec,
-  label = "🖼️ 分享字卡",
+  label = "📤 分享",
   className,
+  mode = "card",
 }: {
   spec: CardSpec;
   label?: string;
   className?: string;
+  /** 打開時先看哪一種 */
+  mode?: "card" | "text";
 }) {
+  const [as, setAs] = useState(mode);
   const [open, setOpen] = useState(false);
   const [img, setImg] = useState<{ url: string; blob: Blob } | null>(null);
   const [msg, setMsg] = useState("");
@@ -184,7 +193,7 @@ export default function ShareCard({
   // 用內容當依據（每次畫面更新都會產生新的 spec 物件，內容沒變就不用重畫）
   const key = JSON.stringify(spec);
   useEffect(() => {
-    if (!open) return;
+    if (!open || as !== "card") return;
     let live = true;
     draw(JSON.parse(key) as CardSpec, location.origin).then((blob) => {
       if (!live || !blob) return;
@@ -199,32 +208,42 @@ export default function ShareCard({
       if (made.current) URL.revokeObjectURL(made.current);
       made.current = null;
       setImg(null);
-      setMsg("");
     };
-  }, [open, key]);
+  }, [open, as, key]);
 
-  const link = () => `${location.origin}${spec.path}`;
-  const text = () => `${spec.emoji} ${spec.title}｜壽星雷達`;
+  // 網址裡的中文要編碼，貼到 LINE 才會整段都能點
+  const link = () => new URL(spec.path, location.origin).href;
+  const text = () => messageOf(spec, link());
   const shareImage = async () => {
     if (!img) return;
     try {
       await navigator.share({
         files: [new File([img.blob], "壽星雷達.png", { type: "image/png" })],
         title: spec.title,
-        text: `${text()}\n${link()}`,
+        text: text(),
       });
     } catch {
       /* 使用者取消 */
     }
   };
-  const copy = async () => {
+  const copy = async (what: string, ok: string) => {
     try {
-      await navigator.clipboard.writeText(`${text()}\n${link()}`);
-      setMsg("✅ 已複製，可以貼給朋友");
+      await navigator.clipboard.writeText(what);
+      setMsg(ok);
     } catch {
-      setMsg("複製失敗，請長按網址列複製");
+      setMsg("複製失敗，請長按文字自己複製");
     }
   };
+  // 手機：LINE 官方的「分享文字」網址；電腦版 LINE 不支援，改用官方分享按鈕的網頁
+  const lineUrl = () =>
+    matchMedia("(pointer: coarse)").matches
+      ? `https://line.me/R/share?text=${encodeURIComponent(text())}`
+      : `https://social-plugins.line.me/lineit/share?url=${encodeURIComponent(link())}&text=${encodeURIComponent(text())}`;
+  const tab = (t: "card" | "text", name: string) => (
+    <button type="button" aria-pressed={as === t} onClick={() => { setAs(t); setMsg(""); }} className={`${chip(as === t)} py-2 text-center font-medium`}>
+      {name}
+    </button>
+  );
 
   return (
     <>
@@ -233,6 +252,7 @@ export default function ShareCard({
         onClick={(e) => {
           e.preventDefault();
           e.stopPropagation();
+          setMsg("");
           setOpen(true);
         }}
         className={
@@ -244,60 +264,53 @@ export default function ShareCard({
       {open &&
         // 卡片有模糊效果，固定位置的面板放在卡片裡會被框住，所以直接放到頁面最外層
         createPortal(
-          <Sheet open={open} onClose={() => setOpen(false)} title="分享字卡">
+          <Sheet open={open} onClose={() => setOpen(false)} title="分享">
             <div className="space-y-3">
-              <div className="mx-auto aspect-[4/5] w-full max-w-[300px] overflow-hidden rounded-2xl bg-oat-200 shadow-lg">
-                {img ? (
-                  // eslint-disable-next-line @next/next/no-img-element -- 手機上剛畫好的圖（blob 網址），不經過圖片最佳化
-                  <img
-                    src={img.url}
-                    alt={`${spec.title} 字卡`}
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <div className="flex h-full items-center justify-center text-sm text-mute">
-                    字卡製作中…
+              <div className="grid grid-cols-2 gap-2">
+                {tab("text", "💬 文字")}
+                {tab("card", "🖼️ 字卡")}
+              </div>
+              {as === "text" ? (
+                <>
+                  <p className="max-h-[50dvh] select-text overflow-y-auto whitespace-pre-wrap rounded-2xl border border-oat-300/70 bg-card px-4 py-3 text-sm leading-relaxed [overflow-wrap:anywhere]" tabIndex={0} aria-label="訊息內容">
+                    {text()}
+                  </p>
+                  <div className="grid grid-cols-2 gap-2 text-sm">
+                    <a href={lineUrl()} target="_blank" rel="noopener noreferrer" className="rounded-full bg-accent px-4 py-2.5 text-center font-semibold text-on-accent">
+                      傳到 LINE
+                    </a>
+                    <button type="button" onClick={() => copy(text(), "✅ 已複製，貼到聊天室就可以")} className="rounded-full border border-oat-300 px-4 py-2.5">
+                      📋 複製文字
+                    </button>
                   </div>
-                )}
-              </div>
-              <p className="text-center text-xs text-mute">
-                手機上可以長按圖片存起來
-              </p>
-              <div className="grid grid-cols-2 gap-2 text-sm">
-                {canShareFile ? (
-                  <button
-                    type="button"
-                    onClick={shareImage}
-                    disabled={!img}
-                    className="col-span-2 rounded-full bg-accent px-4 py-2.5 font-semibold text-white disabled:opacity-50"
-                  >
-                    📤 分享圖片
-                  </button>
-                ) : null}
-                <a
-                  href={img?.url}
-                  download="壽星雷達.png"
-                  className={`rounded-full border border-oat-300 px-4 py-2.5 text-center ${img ? "" : "pointer-events-none opacity-50"}`}
-                >
-                  ⬇️ 下載圖片
-                </a>
-                <a
-                  href={`https://social-plugins.line.me/lineit/share?url=${encodeURIComponent(typeof location === "undefined" ? spec.path : link())}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="rounded-full bg-[#06c755] px-4 py-2.5 text-center font-semibold text-white"
-                >
-                  💬 傳到 LINE
-                </a>
-                <button
-                  type="button"
-                  onClick={copy}
-                  className="col-span-2 rounded-full border border-oat-300 px-4 py-2.5"
-                >
-                  🔗 複製連結
-                </button>
-              </div>
-              {msg && <p className="text-center text-xs text-leaf">{msg}</p>}
+                </>
+              ) : (
+                <>
+                  <div className="mx-auto aspect-[4/5] w-full max-w-[300px] overflow-hidden rounded-2xl bg-oat-200 shadow-lg">
+                    {img ? (
+                      // eslint-disable-next-line @next/next/no-img-element -- 手機上剛畫好的圖（blob 網址），不經過圖片最佳化
+                      <img src={img.url} alt={`${spec.title} 字卡`} className="h-full w-full object-cover" />
+                    ) : (
+                      <div className="flex h-full items-center justify-center text-sm text-mute">字卡製作中…</div>
+                    )}
+                  </div>
+                  <p className="text-center text-xs text-mute">手機上可以長按圖片存起來</p>
+                  <div className="grid grid-cols-2 gap-2 text-sm">
+                    {canShareFile ? (
+                      <button type="button" onClick={shareImage} disabled={!img} className="col-span-2 rounded-full bg-accent px-4 py-2.5 font-semibold text-on-accent disabled:opacity-50">
+                        📤 分享圖片
+                      </button>
+                    ) : null}
+                    <a href={img?.url} download="壽星雷達.png" className={`rounded-full border border-oat-300 px-4 py-2.5 text-center ${img ? "" : "pointer-events-none opacity-50"}`}>
+                      ⬇️ 下載圖片
+                    </a>
+                    <button type="button" onClick={() => copy(link(), "✅ 已複製連結")} className="rounded-full border border-oat-300 px-4 py-2.5">
+                      🔗 複製連結
+                    </button>
+                  </div>
+                </>
+              )}
+              <p role="status" className="min-h-4 text-center text-xs text-leaf">{msg}</p>
             </div>
           </Sheet>,
           document.body,

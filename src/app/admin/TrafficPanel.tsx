@@ -15,6 +15,7 @@ const PAGE_NAME: Record<string, string> = {
   "/": "首頁",
   "/offers": "找優惠",
   "/drinks": "手搖雷達",
+  "/deals": "餐廳優惠（不用生日）",
   "/party": "聚餐",
   "/near": "附近",
   "/area": "依地區",
@@ -155,7 +156,7 @@ export default function TrafficPanel({
   offers: Offer[];
   articles: { slug: string; title: string; date: string }[];
   history: Change[];
-  counts: { deals: number; news: number; menus: number; drinkBrands: number };
+  counts: { deals: number; news: number; menus: number; drinkBrands: number; general: number; generalBrands: number };
 }) {
   const brandName = new Map(offers.map((o) => [o.slug, o.brand]));
   const articleName = new Map(articles.map((a) => [a.slug, a.title]));
@@ -232,6 +233,7 @@ export default function TrafficPanel({
           <h3 className="mb-2 font-semibold">內容數量</h3>
           <ul className="grid grid-cols-2 gap-1 text-[13px]">
             <li>壽星優惠品牌：<b>{offers.filter((o) => !o.expired).length}</b></li>
+            <li>餐廳一般優惠（不用生日）：<b>{counts.general}</b> 則、{counts.generalBrands} 個品牌</li>
             <li>手搖品牌：<b>{counts.drinkBrands}</b></li>
             <li>本週手搖優惠：<b>{counts.deals}</b></li>
             <li>品牌新品（60 天）：<b>{counts.news}</b></li>

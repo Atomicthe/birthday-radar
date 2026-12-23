@@ -17,7 +17,8 @@ const WINDOW_MS = 10 * 60_000;
 export async function POST(req: Request) {
   const origin = req.headers.get("origin") ?? "";
   const host = req.headers.get("host") ?? "";
-  if (!origin || new URL(origin).host !== host) return Response.json({ error: "forbidden" }, { status: 403 });
+  // Origin 可能是字串 "null"（隱私模式、內嵌頁）：當成不是本站，不要噴錯
+  if (!URL.canParse(origin) || new URL(origin).host !== host) return Response.json({ error: "forbidden" }, { status: 403 });
   if (Number(req.headers.get("content-length") ?? 0) > 2_000) return Response.json({ error: "too large" }, { status: 413 });
 
   const body = (await req.json().catch(() => null)) as { slug?: unknown; kind?: unknown; text?: unknown; website?: unknown } | null;
@@ -38,7 +39,8 @@ export async function POST(req: Request) {
   if (recent.size > 5_000) recent.clear();
 
   // 品牌要真的存在（讀的是快取，不會叫醒資料庫）
-  if (!(await getOffers()).some((o) => o.slug === slug)) return Response.json({ error: "unknown brand" }, { status: 404 });
+  // 合併過的舊網址也算（還停在舊頁面的人），agent 統計時會對應到新的品牌
+  if (!(await getOffers()).some((o) => o.slug === slug || o.oldSlugs?.includes(slug))) return Response.json({ error: "unknown brand" }, { status: 404 });
   try {
     await addReport({ slug, kind, text: kind === "app" ? text : "", who });
   } catch {

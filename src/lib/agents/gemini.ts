@@ -38,6 +38,52 @@ export async function usedToday() {
   return u ? Object.values(u.calls).reduce((a, b) => a + b, 0) : 0;
 }
 
+type Schema = { type?: string; properties?: Record<string, Schema>; items?: Schema; required?: string[]; enum?: string[] };
+class ShapeError extends Error {}
+/**
+ * 把 AI 的回答整理成說好的格式：少欄位補空值、型別不對的項目丟掉、最外層就不對則算失敗（換模型再試）。
+ * 所有 agent 都從這裡拿資料，後面的程式就不會因為少一個陣列而整篇當掉。
+ */
+export function fitSchema(v: unknown, schema: Schema, top = true): unknown {
+  const bad = () => {
+    if (top) throw new ShapeError("回答的格式不對");
+    return undefined;
+  };
+  switch (schema.type) {
+    case "OBJECT": {
+      if (!v || typeof v !== "object" || Array.isArray(v)) return bad();
+      const src = v as Record<string, unknown>;
+      if (top && Object.keys(schema.properties ?? {}).every((k) => src[k] === undefined)) return bad();
+      const out: Record<string, unknown> = {};
+      for (const [k, s] of Object.entries(schema.properties ?? {})) {
+        const x = src[k] === undefined || src[k] === null ? undefined : fitSchema(src[k], s, false);
+        if (x !== undefined) out[k] = x;
+        else if (s.enum && schema.required?.includes(k)) {
+          // 選項以外的答案：有「不確定」這種選項就用它，沒有就整項不要
+          const neutral = ["unknown", "none", "other", "restaurant"].find((n) => s.enum!.includes(n));
+          if (!neutral) return bad();
+          out[k] = neutral;
+        } else if (schema.required?.includes(k)) out[k] = s.type === "ARRAY" ? [] : s.type === "BOOLEAN" ? false : s.type === "INTEGER" || s.type === "NUMBER" ? 0 : s.type === "OBJECT" ? fitSchema({}, s, false) : "";
+      }
+      return out;
+    }
+    case "ARRAY":
+      return Array.isArray(v) ? v.map((x) => fitSchema(x, schema.items ?? {}, false)).filter((x) => x !== undefined) : bad();
+    case "STRING":
+      if (schema.enum) return typeof v === "string" && schema.enum.includes(v) ? v : bad();
+      return typeof v === "string" ? v.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "") : typeof v === "number" ? String(v) : bad();
+    case "INTEGER":
+    case "NUMBER": {
+      const n = typeof v === "string" && v.trim() ? Number(v) : v;
+      return typeof n === "number" && Number.isFinite(n) ? (schema.type === "INTEGER" ? Math.round(n) : n) : bad();
+    }
+    case "BOOLEAN":
+      return typeof v === "boolean" ? v : v === "true" ? true : v === "false" ? false : bad();
+    default:
+      return v;
+  }
+}
+
 /** 這次執行的用量先存在記憶體，結束時一次寫回（省資料庫指令） */
 export class GeminiSession {
   private usage: Usage = {};
@@ -206,9 +252,9 @@ export class GeminiSession {
             break;
           }
           try {
-            return { data: JSON.parse(text) as T, model };
-          } catch {
-            errors.push(`${model}: JSON 格式錯誤`);
+            return { data: fitSchema(JSON.parse(text), schema) as T, model };
+          } catch (e) {
+            errors.push(`${model}: ${e instanceof ShapeError ? e.message : "JSON 格式錯誤"}`);
             break;
           }
         } catch (e) {

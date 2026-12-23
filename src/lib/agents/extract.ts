@@ -117,8 +117,8 @@ export const RULES = `你是台灣「壽星優惠」資料整理員，用繁體�
 - 同一集團的多個品牌要分開列，每個品牌一筆。
 - 文章不是在講壽星優惠，offers 回空陣列。`;
 
-export async function extractOffers(ai: GeminiSession, article: { title: string; text: string; date: string }, opts: { preferFlash?: boolean } = {}) {
-  const prompt = `${RULES}\n\n文章標題：${article.title}\n文章日期：${article.date}\n\n文章內文：\n${article.text}`;
+export async function extractOffers(ai: GeminiSession, article: { title: string; text: string; date: string }, { only, ...opts }: { preferFlash?: boolean; /** 只整理這些品牌（漏網複查） */ only?: string[] } = {}) {
+  const prompt = `${RULES}\n\n文章標題：${article.title}\n文章日期：${article.date}${only?.length ? `\n\n這篇第一次整理時漏了幾個品牌。這次只整理下面這些品牌，其他都不要列；文章沒有寫到它給壽星的優惠就不要列：${only.join("、")}` : ""}\n\n文章內文：\n${article.text}`;
   return ai.json<{ taiwan: boolean; offers: Extracted[] }>(prompt, SCHEMA, opts);
 }
 

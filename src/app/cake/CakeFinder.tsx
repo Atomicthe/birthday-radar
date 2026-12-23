@@ -75,6 +75,7 @@ export default function CakeFinder({ sweet }: { sweet: Offer[] }) {
   const w = useWhere();
   const [point, setPoint] = useState<{ lat: number; lon: number; from: string } | null>(null);
   const [rows, setRows] = useState<Row[] | null>(null);
+  const [rowsErr, setRowsErr] = useState(false);
   const [radius, setRadius] = useState(3);
   const [shops, setShops] = useState<Shop[] | null>(null);
   const [searching, setSearching] = useState(false);
@@ -88,7 +89,7 @@ export default function CakeFinder({ sweet }: { sweet: Offer[] }) {
     // 網址參數只在打開頁面時讀一次
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (lat && lon) setPoint({ lat, lon, from: u.get("from") ?? "這裡" });
-    loadRows().then(setRows).catch(() => setRows([]));
+    loadRows().then(setRows).catch(() => setRowsErr(true));
   }, []);
 
   const center = point ?? w.pos;
@@ -150,7 +151,7 @@ export default function CakeFinder({ sweet }: { sweet: Offer[] }) {
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span className="text-mute">範圍</span>
           {RADII.map((r) => (
-            <button key={r} type="button" onClick={() => setRadius(r)} className={`rounded-full border px-3 py-1 transition ${radius === r ? "border-accent bg-accent text-white" : "border-oat-300 bg-card"}`}>
+            <button key={r} type="button" onClick={() => setRadius(r)} className={`rounded-full border px-3 py-1 transition ${radius === r ? "border-accent bg-accent text-on-accent" : "border-oat-300 bg-card"}`}>
               {r} 公里
             </button>
           ))}
@@ -167,7 +168,7 @@ export default function CakeFinder({ sweet }: { sweet: Offer[] }) {
               ))}
             </div>
           ) : (
-            <p className="text-sm text-mute">{rows ? "附近還沒有已知分店的甜點品牌。" : "載入中…"}</p>
+            <p className="text-sm text-mute">{rowsErr ? "分店資料載入失敗，請重新整理再試。" : rows ? "附近還沒有已知分店的甜點品牌。" : "載入中…"}</p>
           )
         ) : (
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -188,13 +189,13 @@ export default function CakeFinder({ sweet }: { sweet: Offer[] }) {
           </div>
           {shops && shops.length > 0 && (
             <div className="flex flex-wrap gap-2">
-              <button type="button" onClick={() => setKind("")} className={`rounded-full border px-3 py-1 text-sm transition ${!kind ? "border-accent bg-accent text-white" : "border-oat-300 bg-card"}`}>
+              <button type="button" onClick={() => setKind("")} className={`rounded-full border px-3 py-1 text-sm transition ${!kind ? "border-accent bg-accent text-on-accent" : "border-oat-300 bg-card"}`}>
                 全部 {shops.length}
               </button>
               {(Object.keys(KIND_LABEL) as Kind[])
                 .filter((k) => shops.some((s) => s.kind === k))
                 .map((k) => (
-                  <button key={k} type="button" onClick={() => setKind(kind === k ? "" : k)} className={`rounded-full border px-3 py-1 text-sm transition ${kind === k ? "border-accent bg-accent text-white" : "border-oat-300 bg-card"}`}>
+                  <button key={k} type="button" onClick={() => setKind(kind === k ? "" : k)} className={`rounded-full border px-3 py-1 text-sm transition ${kind === k ? "border-accent bg-accent text-on-accent" : "border-oat-300 bg-card"}`}>
                     {KIND_LABEL[k].emoji} {KIND_LABEL[k].label} {shops.filter((s) => s.kind === k).length}
                   </button>
                 ))}

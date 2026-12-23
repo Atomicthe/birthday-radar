@@ -42,7 +42,7 @@ export function WherePicker({ onDone, skipLabel = "先略過" }: { onDone: () =>
 
   return (
     <div className="space-y-4">
-      <button type="button" onClick={locate} className="w-full rounded-2xl bg-accent px-4 py-3 text-sm font-semibold text-white shadow-sm shadow-accent/30 transition hover:brightness-110">
+      <button type="button" onClick={locate} className="w-full rounded-2xl bg-accent px-4 py-3 text-sm font-semibold text-on-accent shadow-sm shadow-accent/30 transition hover:brightness-110">
         📍 用我現在的位置
       </button>
       {msg && <p className="text-sm text-mute">{msg}</p>}
@@ -57,7 +57,7 @@ export function WherePicker({ onDone, skipLabel = "先略過" }: { onDone: () =>
                 setCity(c.name);
                 setDistrict("");
               }}
-              className={`rounded-full border px-2.5 py-1 text-xs transition ${city === c.name ? "border-accent bg-accent text-white" : "border-oat-300 bg-card"}`}
+              className={`rounded-full border px-2.5 py-1 text-xs transition ${city === c.name ? "border-accent bg-accent text-on-accent" : "border-oat-300 bg-card"}`}
             >
               {c.short}
             </button>

@@ -17,12 +17,13 @@ export const metadata: Metadata = {
 
 export default async function MePage() {
   const offers = await getOffers();
+  const live = offers.filter((o) => !o.expired); // 攻略要看得到之前挑過的，所以給全部
   return (
     <div className="space-y-4">
       <h1 className="text-xl font-bold">🎂 我的生日</h1>
-      <MyBirthday offers={offers} />
+      <MyBirthday offers={live} />
       <MyPlan offers={offers} />
-      <MyMembers offers={offers} />
+      <MyMembers offers={live} />
       <CalendarSubscribe />
       <div className="space-y-2 rounded-xl bg-oat-200/60 p-4 text-sm text-mute">
         <p className="font-semibold text-ink">為什麼要提前？</p>

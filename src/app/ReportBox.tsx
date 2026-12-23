@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { local } from "@/lib/local";
 
 const KEY = "br:reported";
 const loadDone = (): Record<string, string> => {
   try {
-    return JSON.parse(localStorage.getItem(KEY) ?? "{}");
+    return JSON.parse(local.getItem(KEY) ?? "{}");
   } catch {
     return {};
   }
@@ -35,7 +36,7 @@ export default function ReportBox({ slug, brand }: { slug: string; brand: string
       if (!r.ok) throw new Error(r.status === 429 ? "回報太多次了，晚點再試" : "暫時送不出去，請稍後再試");
       const all = { ...loadDone(), [slug]: kind };
       try {
-        localStorage.setItem(KEY, JSON.stringify(all));
+        local.setItem(KEY, JSON.stringify(all));
       } catch {}
       setDone(kind);
       setOpen(false);
@@ -64,7 +65,7 @@ export default function ReportBox({ slug, brand }: { slug: string; brand: string
           <input value={hp} onChange={(e) => setHp(e.target.value)} tabIndex={-1} autoComplete="off" aria-hidden="true" className="hidden" name="website" />
           <div className="flex items-center justify-between gap-2">
             <p className="text-[11px] text-mute">站長確認後才會顯示，並標示「網友回報、未查證」。請不要留個資。</p>
-            <button type="button" disabled={busy || text.trim().length < 4} onClick={(e) => send("app", e)} className="shrink-0 rounded-full bg-accent px-3 py-1 text-xs font-medium text-white disabled:opacity-50">送出</button>
+            <button type="button" disabled={busy || text.trim().length < 4} onClick={(e) => send("app", e)} className="shrink-0 rounded-full bg-accent px-3 py-1 text-xs font-medium text-on-accent disabled:opacity-50">送出</button>
           </div>
         </div>
       )}

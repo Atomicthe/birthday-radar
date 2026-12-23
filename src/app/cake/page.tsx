@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 };
 
 export default async function CakePage() {
-  const offers = sortOffers(await getOffers());
+  const offers = sortOffers(await getOffers()).filter((o) => !o.expired);
   const sweet = offers.filter((o) => o.category === "dessert" || o.category === "bakery" || (o.category === "cafe" && o.perks.some((p) => /蛋糕/.test(p.text))));
   return (
     <div className="space-y-5">

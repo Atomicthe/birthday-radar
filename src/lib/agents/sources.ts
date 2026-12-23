@@ -24,12 +24,14 @@ export const SOURCES: FeedSource[] = [
   { id: "storm", name: "風傳媒", url: "https://www.storm.mg/sitemaps/1/sitemap.xml", index: 2 },
   { id: "moonvoke", name: "Moonvoke", url: "https://moonvoke.com/rss.xml" },
   // 2026-12-21 加入（實測 200 可讀；robots.txt 每次執行時仍會檢查）
-  { id: "ettoday", name: "ETtoday", url: "https://www.ettoday.net/news-sitemap.xml" },
-  { id: "ettoday-travel", name: "ETtoday 旅遊雲", url: "https://travel.ettoday.net/news-sitemap.xml" },
+  // 2026-12-23：兩個 news-sitemap 從 7/21 起停更，改用官方 RSS（消費線約涵蓋兩週）
+  { id: "ettoday", name: "ETtoday 消費", url: "https://www.ettoday.net/rssfeed/consuming.xml" },
+  { id: "ettoday-travel", name: "ETtoday 旅遊雲", url: "https://www.ettoday.net/rssfeed/travel.xml" },
   { id: "ettoday-life", name: "ETtoday 生活", url: "https://feeds.feedburner.com/ettoday/lifestyle" },
   { id: "cna", name: "中央社", url: "https://www.cna.com.tw/googlenewssitemap_fromremote_cfp.xml" },
   { id: "ltn-life", name: "自由時報生活", url: "https://news.ltn.com.tw/rss/life.xml" },
-  { id: "udn-life", name: "聯合新聞網生活", url: "https://udn.com/rssfeed/news/2/6649" },
+  // 2026-12-23：原本的生活 RSS 變成空的，改用 robots.txt 公開的新聞 sitemap
+  { id: "udn-life", name: "聯合新聞網", url: "https://udn.com/sitemap/gnews/2", index: 2 },
   { id: "mirrormedia", name: "鏡週刊", url: "https://www.mirrormedia.mg/rss/rss.xml" },
   { id: "yahoo-life", name: "Yahoo 生活", url: "https://tw.news.yahoo.com/rss/lifestyle" },
   { id: "yahoo-money", name: "Yahoo 消費", url: "https://tw.news.yahoo.com/rss/consumption" },
@@ -59,6 +61,11 @@ export const SIGNAL_QUERIES = [
   // 聚餐
   "聚餐 壽星 優惠", "生日 聚餐 餐廳", "家庭 慶生 餐廳", "公司 慶生 餐廳",
 ];
+
+/** 標題有「生日禮」但不是店家優惠：縣市、鄉鎮公所發的生日禮金 */
+const NOT_OFFER = /生日禮金|每人領\s?\d|政府發錢|(?:鄉|鎮|市|區)公所|[縣市鄉鎮]長(?!榮)|議員/;
+/** 標題像不像壽星優惠文章 */
+export const isBirthdayTitle = (t: string) => TITLE_KEYWORDS.test(t) && !NOT_OFFER.test(t);
 
 /** 不收的網域（香港、中國等非台灣媒體） */
 export const FOREIGN = /\.hk$|\.hk\/|hk01|ulifestyle|am730|stheadline|hket|mingpao|on\.cc|\.cn$|\.cn\/|\.sg$|\.my$/;

@@ -13,7 +13,7 @@ export const metadata: Metadata = {
 };
 
 export default async function VegPage() {
-  const offers = sortOffers(await getOffers()).filter((o) => o.diet === "veg" || o.diet === "veg-option");
+  const offers = sortOffers(await getOffers()).filter((o) => !o.expired && (o.diet === "veg" || o.diet === "veg-option"));
   return (
     <div className="space-y-5">
       <header className="space-y-1">

@@ -1,7 +1,8 @@
 import "server-only";
+import { normalizeOffer, unifyGroups } from "../normalize";
 import { createHash } from "node:crypto";
 import { fixArticleDays } from "../article-dates";
-import { CATEGORIES, periodLabel, type Offer } from "../offers";
+import { CATEGORIES, periodLabel, usableIn, type Offer } from "../offers";
 import { catOf } from "../menu";
 import type { BrandNews, DrinkDeal, DrinkState } from "./drinks";
 import { findBrand } from "./drinks";
@@ -76,6 +77,7 @@ function offerFact(o: Offer) {
     ...(o.advance?.length && { 要先準備: o.advance.map((a) => (a.kind === "beforeMonth" ? `${a.what}（生日月開始前）` : a.kind === "prevMonthDay" ? `${a.what}（生日前一個月 ${a.day} 日前）` : `${a.what}（${a.days} 天前）`)) }),
     ...(o.party?.minSpend && { 低消: `${o.party.minSpend} 元` }),
     ...(o.party?.minPeople && { 人數: `${o.party.minPeople} 人以上` }),
+    ...(o.validUntil && { 活動到: o.validUntil }),
     ...(o.verifiedAt && { 官網查證: o.verifiedAt }),
   };
 }
@@ -93,7 +95,8 @@ const keywordsOf = (s: string) => [...new Set((s.match(/[\p{Script=Han}]{2,6}/gu
 
 export function candidates({ drinks, offers, menus, state, today, hour }: { drinks: DrinkState; offers: Offer[]; menus: MenuState; state: ArticleState; today: string; hour: number }): Topic[] {
   const out: Topic[] = [];
-  const live = offers.filter((o) => !o.expired);
+  // 跟網站顯示的一樣：先用規則校正（標籤、只限某幾月的活動過期），再挑還有效的
+  const live = unifyGroups(offers.map((o) => normalizeOffer(o, today))).filter((o) => !o.expired);
   const written = new Map<string, Article>();
   for (const a of state.list) if (!written.has(a.topic)) written.set(a.topic, a);
   const dealsActive = (from: string, to: string) => drinks.deals.filter((d) => (!d.from || d.from <= to) && (!d.until || d.until >= from));
@@ -121,7 +124,7 @@ export function candidates({ drinks, offers, menus, state, today, hour }: { drin
   const ym = today.slice(0, 7);
   const month = Number(today.slice(5, 7));
   if (!written.has(`monthly:${ym}`) && Number(today.slice(8, 10)) <= 3 && hour >= 7) {
-    const top = live.filter((o) => o.perks.some((p) => /免費|招待|送|贈/.test(p.text))).sort((a, b) => Number(Boolean(b.verifiedAt)) - Number(Boolean(a.verifiedAt)) || b.sources.length - a.sources.length).slice(0, 18);
+    const top = live.filter((o) => usableIn(o, ym) && o.perks.some((p) => /免費|招待|送|贈/.test(p.text))).sort((a, b) => Number(Boolean(b.verifiedAt)) - Number(Boolean(a.verifiedAt)) || b.sources.length - a.sources.length).slice(0, 18);
     const deals = dealsActive(today, addDays(today, 30)).sort(byPop).slice(0, 8);
     if (top.length >= 6)
       out.push({
@@ -137,7 +140,7 @@ export function candidates({ drinks, offers, menus, state, today, hour }: { drin
   // 每月 24 日後：下個月壽星，月底前要先做的事
   const next = new Date(Date.UTC(Number(today.slice(0, 4)), month, 1)).toISOString().slice(0, 7);
   if (!written.has(`prep:${next}`) && Number(today.slice(8, 10)) >= 24 && hour >= 7) {
-    const prep = live.filter((o) => o.advance?.some((a) => a.kind !== "daysBefore")).slice(0, 20);
+    const prep = live.filter((o) => usableIn(o, next) && o.advance?.some((a) => a.kind !== "daysBefore")).slice(0, 20);
     if (prep.length >= 5)
       out.push({
         key: `prep:${next}`,

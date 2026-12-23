@@ -27,7 +27,7 @@ export default async function TagPage({ params }: { params: Promise<{ t: string 
   const t = (await params).t as Tag;
   const tag = TAGS[t];
   if (!tag) notFound();
-  const list = sortOffers((await getOffers()).filter((o) => o.tags.includes(t)));
+  const list = sortOffers((await getOffers()).filter((o) => !o.expired && o.tags.includes(t)));
   return (
     <div className="space-y-4">
       <JsonLd data={[itemListLd(`${tag.label}的壽星優惠`, list), crumbsLd([[tag.label, `/tag/${t}`]])]} />

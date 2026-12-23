@@ -1,14 +1,15 @@
 // 我的生日月攻略：使用者勾選的品牌（只存在這台裝置），依每則優惠能用的期間自動排日子
 import { useEffect, useState } from "react";
+import { local } from "./local";
 import { nextBirthday, type Birthday } from "./birthday";
-import { CATEGORIES, PERIOD_LABEL, type Offer, type Perk } from "./offers";
+import { birthMonths, CATEGORIES, PERIOD_LABEL, type Offer, type Perk } from "./offers";
 
 export const PICKS_KEY = "br:picks";
 export const PLAN_DATES_KEY = "br:plan-dates";
 
 function read<T>(key: string, fallback: T): T {
   try {
-    const raw = localStorage.getItem(key);
+    const raw = local.getItem(key);
     return raw ? (JSON.parse(raw) as T) : fallback;
   } catch {
     return fallback;
@@ -16,7 +17,7 @@ function read<T>(key: string, fallback: T): T {
 }
 function write(key: string, v: unknown) {
   try {
-    localStorage.setItem(key, JSON.stringify(v));
+    local.setItem(key, JSON.stringify(v));
   } catch {
     // 無痕模式存不了，不影響頁面
   }
@@ -107,11 +108,20 @@ export function planMonth(b: Birthday, picked: Offer[], manual: Record<string, s
   const load = new Map<string, number>();
   const bump = (d: Date) => load.set(ymdKey(d), (load.get(ymdKey(d)) ?? 0) + 1);
   const prepared = picked.map((o) => {
-    const ranges = (o.perks.length ? o.perks : [{ period: "unknown" as const, text: "" }]).map((p) => ({ p, ...rangeOf(p, bd) }));
+    // 活動在生日月中間就結束：只能排到結束那天；整段都在結束之後：照排，但要提醒再確認
+    const until = o.validUntil ? fromKey(o.validUntil) : null;
+    const ranges = (o.perks.length ? o.perks : [{ period: "unknown" as const, text: "" }]).map((p) => {
+      const r = rangeOf(p, bd);
+      return { p, ...r, ...(until && until < r.end && until >= (r.start < t ? t : r.start) && { end: until }) };
+    });
     ranges.sort((x, y) => y.end.getTime() - y.start.getTime() - (x.end.getTime() - x.start.getTime()));
     const best = ranges[0];
     const start = best.start < t ? t : best.start;
     const notes = best.note ? [best.note] : [];
+    const only = birthMonths(o);
+    if (only.length && !only.includes(b.m)) notes.push(`這個活動只給 ${only.join("、")} 月生日的人，你可能不能用`);
+    if (o.expired || (until && until < t)) notes.push("這個活動可能已經結束，出發前請先確認");
+    else if (until && until < best.start) notes.push(`目前查到的活動只到 ${o.validUntil!.replace(/-/g, "/")}，你生日時可能換成新的一檔，去之前再確認一次`);
     // 有「只限生日當天」的另一則優惠：提醒生日當天去更划算
     const dayBonus = best.p.period !== "day" && ranges.some((r) => r.p.period === "day");
     return { o, perk: best.p, start, end: best.end, notes, missed: best.end < t, dayBonus };
@@ -137,9 +147,9 @@ export function planMonth(b: Birthday, picked: Offer[], manual: Record<string, s
     let score = Infinity;
     for (let d = x.start; d <= x.end; d = addDays(d, 1)) {
       const n = load.get(ymdKey(d)) ?? 0;
-      // 已排滿的日子分數很高；同樣空的挑離生日近的；吃的偏好週末（少一點點分數）
+      // 已排滿的日子分數很高（每天都滿時，平均分散，不要全擠在同一天）；同樣空的挑離生日近的；吃的偏好週末（少一點點分數）
       // 生日當天另有優惠的品牌：盡量排在生日當天
-      const s = (n >= MAX_PER_DAY ? 100 : n * 10) - (x.dayBonus && d.getTime() === bd.getTime() ? 15 : 0) + Math.abs(d.getTime() - bd.getTime()) / 86400000 / 100 - (CATEGORIES[x.o.category]?.group !== "life" && (d.getDay() === 0 || d.getDay() === 6) ? 0.05 : 0);
+      const s = (n >= MAX_PER_DAY ? 100 : 0) + n * 10 - (x.dayBonus && d.getTime() === bd.getTime() ? 15 : 0) + Math.abs(d.getTime() - bd.getTime()) / 86400000 / 100 - (CATEGORIES[x.o.category]?.group !== "life" && (d.getDay() === 0 || d.getDay() === 6) ? 0.05 : 0);
       if (s < score) {
         score = s;
         pick = d;

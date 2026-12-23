@@ -15,6 +15,8 @@ export default async function HealthPanel() {
   const c = linkSummary(h);
   const a = h.audit;
   const j = h.join;
+  const dups = Object.entries(h.dups ?? {});
+  const joined = dups.filter(([, d]) => d.merged).sort((x, y) => y[1].at.localeCompare(x[1].at));
   return (
     <section className={`${box} space-y-3`}>
       <h2 className="font-semibold">🩺 健檢</h2>
@@ -29,6 +31,15 @@ export default async function HealthPanel() {
               <p>{a.nameMismatch.join("、")}</p>
             </details>
           )}
+        </div>
+      )}
+      {dups.length > 0 && (
+        <div>
+          <p className="text-xs text-mute">品管 agent：疑似重複的品牌（每一組只問 AI 一次）</p>
+          <p>
+            比對過 {dups.length} 組，合併 <b>{joined.length}</b> 組
+          </p>
+          {joined.length > 0 && <p className="text-xs text-mute">{joined.slice(0, 10).map(([k, d]) => `${d.at} ${k.replace("|", " ＋ ")}（${Math.round(d.p * 100)}%）`).join("；")}</p>}
         </div>
       )}
       {j && (

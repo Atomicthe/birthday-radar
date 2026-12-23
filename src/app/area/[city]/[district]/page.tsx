@@ -19,10 +19,13 @@ async function load(city: string, district: string) {
   const d = decodeURIComponent(district);
   if (!c || !/^.{1,4}[區鄉鎮市]$/.test(d)) return null;
   const [offers, branches] = await Promise.all([getOffers(), getBranches()]);
-  const here = Object.values(branches)
+  const all = Object.values(branches)
     .flat()
     .filter((b) => b.city === c.name && b.district === d);
-  if (!here.length) return null;
+  if (!all.length) return null;
+  // 活動已結束的品牌不列；整區剛好都結束時頁面還在（不是 404），等新的一檔
+  const live = new Set(offers.filter((o) => !o.expired).map((o) => o.slug));
+  const here = all.filter((b) => live.has(b.slug));
   const slugs = new Set(here.map((b) => b.slug));
   return { c, d, here, list: sortOffers(offers.filter((o) => slugs.has(o.slug))) };
 }
@@ -44,13 +47,14 @@ export default async function DistrictPage({ params }: { params: Promise<{ city:
   if (!r) notFound();
   return (
     <div className="space-y-6">
-      <nav className="text-xs text-mute">
+      <nav aria-label="目前位置" className="text-xs text-mute">
         <Link href="/area" className="underline">地區</Link> › <Link href={`/area/${city}`} className="underline">{r.c.name}</Link> › {r.d}
       </nav>
       <header className="space-y-1">
         <h1 className="text-2xl font-bold">📍 {r.c.short}{r.d}壽星優惠</h1>
         <p className="text-sm text-mute">{r.list.length} 個品牌、{r.here.length} 間分店。想用距離找？<Link href="/" className="text-accent underline">打開定位</Link></p>
       </header>
+      {!r.list.length && <p className="rounded-2xl border border-dashed border-oat-300 p-4 text-sm text-mute">這一區品牌的活動剛好都結束了，公布新的一檔後會自動更新。可以先看 <Link href={`/area/${city}`} className="text-accent underline">{r.c.name}全部</Link>。</p>}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {r.list.map((o) => {
           const mine = r.here.filter((b) => b.slug === o.slug);

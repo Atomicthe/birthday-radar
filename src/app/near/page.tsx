@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 };
 
 export default async function NearPage() {
-  const offers = sortOffers(await getOffers());
+  const offers = sortOffers(await getOffers()).filter((o) => !o.expired);
   return (
     <div className="space-y-5">
       <header className="space-y-1">

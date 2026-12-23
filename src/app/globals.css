@@ -12,6 +12,7 @@
   --color-mute: var(--c-mute);
   --color-accent: var(--c-accent);
   --color-accent-50: var(--c-accent-soft);
+  --color-on-accent: var(--c-on-accent);
   --color-leaf: var(--c-leaf);
   --color-sky: var(--c-sky);
   --color-warn: var(--c-warn);
@@ -24,8 +25,10 @@
   --c-line: #e0d9cc;
   --c-card: rgb(255 255 255 / 0.78);
   --c-ink: #23211d;
-  --c-mute: #776f63;
-  --c-accent: #c4603a;
+  /* 對比度：小字要 4.5 以上（WCAG AA），改顏色前先算過 */
+  --c-mute: #6a6357;
+  --c-accent: #ad4e2a;
+  --c-on-accent: #ffffff; /* 放在 accent 色塊上的字 */
   --c-chart: #c4603a; /* 圖表單色（已過色彩檢查：亮度、對比） */
   --c-accent-soft: #fbeee7;
   --c-leaf: #4b7752;
@@ -47,6 +50,7 @@
   --c-ink: #eee8de;
   --c-mute: #a1988a;
   --c-accent: #e9845b;
+  --c-on-accent: #1d1713; /* 深色模式的橘比較亮，白字看不清楚，用深色字 */
   --c-chart: #e07a52; /* 深色模式的圖表色：#e9845b 太亮，降一階 */
   --c-accent-soft: #34221a;
   --c-leaf: #8fbf92;
@@ -249,6 +253,15 @@ details.expand[open] .chev {
   from { opacity: 1; transform: none; }
   to { opacity: 0; transform: translateY(6px) scale(0.98); }
 }
+/* 點完之後停在這一步的倒數條 */
+.tour-wait {
+  transform-origin: left;
+  animation: tour-wait linear both;
+}
+@keyframes tour-wait {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
 .tour-invite {
   animation: tour-card-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
@@ -265,7 +278,7 @@ details.expand[open] .chev {
 }
 @media (prefers-reduced-motion: reduce) {
   .tour-glide { transition: none; }
-  .tour-spot, .tour-ring, .tour-hand, .tour-card, .tour-card-out, .tour-invite, .pick-hint, .pick-hint-arrow { animation: none; }
+  .tour-spot, .tour-ring, .tour-hand, .tour-card, .tour-card-out, .tour-wait, .tour-invite, .pick-hint, .pick-hint-arrow { animation: none; }
 }
 /* 生日月攻略：打勾彈一下＋彩帶 */
 .claim-pop {

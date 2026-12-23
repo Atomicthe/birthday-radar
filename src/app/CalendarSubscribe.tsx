@@ -36,7 +36,7 @@ export default function CalendarSubscribe({ month }: { month?: number }) {
       <p className="text-xs text-mute">訂一次就好：之後有品牌新增「要提前註冊」，會自動出現在你的手機日曆（每年重複）。只用月份，不需要生日。</p>
       {host && (
         <div className="flex flex-wrap gap-2">
-          <a href={webcal} className={`${btn} bg-accent text-white`}>iPhone／Mac 訂閱</a>
+          <a href={webcal} className={`${btn} bg-accent text-on-accent`}>iPhone／Mac 訂閱</a>
           <a href={`https://calendar.google.com/calendar/r?cid=${encodeURIComponent(webcal)}`} target="_blank" rel="noopener noreferrer" className={`${btn} border border-oat-300`}>Google 日曆訂閱</a>
           <button
             type="button"

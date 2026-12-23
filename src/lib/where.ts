@@ -2,6 +2,7 @@
 
 // 使用者位置（只存在這台裝置的瀏覽器，7 天後失效）＋分店清單（整個頁面共用一份）
 import { distance } from "./geo";
+import { local } from "./local";
 
 export type Pos = { lat: number; lon: number; at: number };
 // [品牌, 店名, 縣市, 行政區, 緯度, 經度, 精度(1 官網座標 2 路段推算 3 OpenStreetMap 0 無), 地址]
@@ -12,7 +13,7 @@ const TTL = 7 * 86400_000;
 
 export function loadPos(): Pos | null {
   try {
-    const p = JSON.parse(localStorage.getItem(KEY) ?? "null") as Pos | null;
+    const p = JSON.parse(local.getItem(KEY) ?? "null") as Pos | null;
     return p && Date.now() - p.at < TTL ? p : null;
   } catch {
     return null;
@@ -22,7 +23,7 @@ export function loadPos(): Pos | null {
 export function savePos(lat: number, lon: number) {
   const p = { lat, lon, at: Date.now() };
   try {
-    localStorage.setItem(KEY, JSON.stringify(p));
+    local.setItem(KEY, JSON.stringify(p));
   } catch {}
   window.dispatchEvent(new Event("br:pos"));
   return p;
@@ -30,7 +31,7 @@ export function savePos(lat: number, lon: number) {
 
 export function clearPos() {
   try {
-    localStorage.removeItem(KEY);
+    local.removeItem(KEY);
   } catch {}
   window.dispatchEvent(new Event("br:pos"));
 }

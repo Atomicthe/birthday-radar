@@ -21,9 +21,47 @@ export function normalize(s: string) {
 }
 
 const canon = (n: string) => String(Number(n)); // 01 → 1
-const numbersIn = (s: string) => (normalize(s).match(/\d+(?:\.\d+)?/g) ?? []).map(canon);
+export const numbersIn = (s: string) => (normalize(s).match(/\d+(?:\.\d+)?/g) ?? []).map(canon);
 
-const CARD = /持卡|信用卡|聯名卡|簽帳卡|刷卡(?:享|即)|卡友|銀行/;
+/**
+ * 截止日要「月和日寫在一起」才算原文有寫：12/31、12月31日、12.31、12/1～31、12月底、年底。
+ * （只看數字有沒有出現不夠：別家的 12 折和 31 號會湊成一個假的 12/31。）
+ */
+export function dateInText(ymd: string, articleText: string): boolean {
+  const [y, m, d] = ymd.split("-").map(Number);
+  if (!y || !m || !d || m > 12 || d > new Date(Date.UTC(y, m, 0)).getUTCDate()) return false;
+  const t = normalize(articleText);
+  const M = `(?:^|[^\\d])0?${m}`;
+  const last = d === new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return (
+    new RegExp(`${M}[/月.-]0?${d}(?!\\d)`).test(t) ||
+    new RegExp(`${M}[/月.-]\\d{1,2}[日號]?(?:\\([^)]{1,4}\\))?[~～至到–—-]0?${d}(?![\\d/月.])`).test(t) ||
+    (last && (new RegExp(`${M}月底`).test(t) || (m === 12 && /年底/.test(t))))
+  );
+}
+
+/** 優惠裡的數字，在原文提到這個品牌的附近（後面 500 字內）找不找得到；找不到可能是別家的，要請審核員看仔細 */
+export function numbersNear(names: string[], perk: string, articleText: string): boolean {
+  const want = numbersIn(perk);
+  if (!want.length) return true;
+  const t = normalize(articleText);
+  const near = new Set<string>();
+  for (const n of new Set(names.map((x) => normalize(x)).filter((x) => x.length >= 2)))
+    for (let i = t.indexOf(n); i >= 0; i = t.indexOf(n, i + n.length)) for (const x of numbersIn(t.slice(Math.max(0, i - 60), i + n.length + 500))) near.add(x);
+  return want.every((n) => near.has(n));
+}
+
+/**
+ * 一個字的品牌（王品的「聚」）：直接找一定會碰到「聚餐、聚會」。要單獨寫（「聚」、聚：）或後面接餐廳種類（聚日式鍋物）才算有寫到。
+ */
+export function soloNames(brand: string, raw: string): string[] {
+  const b = brand.trim();
+  if (!/^\p{Script=Han}$/u.test(b)) return [];
+  const re = new RegExp(`[「『《【]${b}[」』》】]|(?<!\\p{L})${b}\\s*(?:[：:]|日式|韓式|泰式|火?鍋|燒肉|餐廳)`, "gu");
+  return [...new Set([...raw.matchAll(re)].map((m) => normalize(m[0])))];
+}
+
+export const CARD = /持卡|信用卡|聯名卡|簽帳卡|刷卡(?:享|即)|卡友|銀行/;
 
 export function guardOffer(e: Extracted, articleText: string, rawHtml = ""): { offer?: Extracted; dropped: string[] } {
   const text = normalize(articleText);
@@ -31,7 +69,8 @@ export function guardOffer(e: Extracted, articleText: string, rawHtml = ""): { o
   const has = (s: string) => numbersIn(s).every((n) => nums.has(n));
   const dropped: string[] = [];
 
-  const names = [e.brand, ...e.brand.split(/[／/、]/), ...e.aliases].map((n) => normalize(n)).filter((n) => n.length >= 2);
+  if (!/[\p{L}\p{N}]/u.test(e.brand)) return { dropped: [`沒有品牌名（${e.aliases[0] ?? "空白"}）`] };
+  const names = [...[e.brand, ...e.brand.split(/[／/、]/), ...e.aliases].map((n) => normalize(n)).filter((n) => n.length >= 2), ...soloNames(e.brand, articleText)];
   if (!names.some((n) => text.includes(n))) return { dropped: [`品牌「${e.brand}」原文找不到`] };
   if (e.ended) return { dropped: [`${e.brand}：文中說已結束`] };
   // 信用卡、聯名卡、銀行的持卡人優惠不是品牌自己的壽星優惠，不收
@@ -56,7 +95,7 @@ export function guardOffer(e: Extracted, articleText: string, rawHtml = ""): { o
   const advance = e.advance.filter((a) => a.kind !== "none" && has(a.what) && (a.kind !== "prevMonthDay" || nums.has(String(a.day))) && (a.kind !== "daysBefore" || nums.has(String(a.days))));
   const num = (n: number, label: string) => (n > 0 && !nums.has(String(n)) ? (dropped.push(`${label} ${n} 對不上`), 0) : n);
   const str = (s: string, label: string) => (s && !has(s) ? (dropped.push(`${label} 對不上`), "") : s);
-  const validUntil = /^\d{4}-\d{2}-\d{2}$/.test(e.validUntil) && e.validUntil.split("-").slice(1).every((n) => nums.has(canon(n))) ? e.validUntil : "";
+  const validUntil = /^\d{4}-\d{2}-\d{2}$/.test(e.validUntil) && dateInText(e.validUntil, articleText) ? e.validUntil : "";
 
   const details = (e.details ?? []).filter((d) => d.k.trim() && d.v.trim() && has(d.v) && d.v.length <= 60).slice(0, 12);
   // 官網：必須真的出現在原始 HTML 裡，而且不是媒體網站本身

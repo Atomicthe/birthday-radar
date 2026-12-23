@@ -17,7 +17,7 @@ export default function MemberRow({ slug, brand, join, tier }: { slug: string; b
         )}
       </p>
       {!on && join && (
-        <a href={join.url} target="_blank" rel="noopener noreferrer" className="rounded-full bg-accent px-3 py-1.5 text-xs font-medium text-white">
+        <a href={join.url} target="_blank" rel="noopener noreferrer" className="rounded-full bg-accent px-3 py-1.5 text-xs font-medium text-on-accent">
           {join.label} ↗
         </a>
       )}

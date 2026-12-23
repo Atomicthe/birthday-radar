@@ -60,7 +60,7 @@ export default async function SafetyPanel({ offers }: { offers: Offer[] }) {
       <section className={box}>
         <h2 className="mb-2 font-semibold">網友回報</h2>
         <p className="text-xs text-mute">
-          收到 {reports?.lastId ?? 0} 則以內・自動擋掉 {reports?.dropped ?? 0} 則・標示「可能沒有了」{doubted.length} 個品牌{doubted.length ? `（${doubted.map((o) => o.brand).join("、")}）` : ""}
+          處理到第 {reports?.lastId ?? 0} 則・自動擋掉 {reports?.dropped ?? 0} 則・標示「可能沒有了」{doubted.length} 個品牌{doubted.length ? `（${doubted.map((o) => o.brand).join("、")}）` : ""}
         </p>
         {votes.length > 0 && (
           <p className="mt-1 text-xs">
@@ -81,7 +81,7 @@ export default async function SafetyPanel({ offers }: { offers: Offer[] }) {
                   <p className="text-mute">原文：{p.text}</p>
                   <input name="text" defaultValue={p.text.slice(0, 120)} className="w-full rounded-lg border border-oat-300 bg-card px-2 py-1" aria-label="公開的文字（可以修改）" />
                   <div className="flex gap-2">
-                    <button name="ok" value="1" className="rounded-full bg-leaf px-3 py-1 text-white">通過（公開，標未查證）</button>
+                    <button name="ok" value="1" className="rounded-full bg-leaf px-3 py-1 text-on-accent">通過（公開，標未查證）</button>
                     <button name="ok" value="0" className="rounded-full border border-oat-300 px-3 py-1">不通過</button>
                   </div>
                 </form>

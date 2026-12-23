@@ -1,6 +1,6 @@
 import "server-only";
 import { createHash } from "node:crypto";
-import { parseAddress } from "../geo";
+import { distance, parseAddress } from "../geo";
 import type { Branch, Offer, Source } from "../offers";
 import { extractOffers } from "./extract";
 import { offerImages, readOfferImages } from "./offer-images";
@@ -9,6 +9,7 @@ import type { GeminiSession } from "./gemini";
 import { guardOffer, normalize } from "./guard";
 import { findSame, mergeOffers, type Change } from "./merge";
 import { reviewOffers } from "./review";
+import { mergeTwins } from "./osm";
 import { UA } from "./sources";
 import { allowedByRobots, coordsHints, getText, htmlToText, linksOf } from "./web";
 
@@ -41,7 +42,7 @@ export type OfficialState = Record<
  * 什麼時候該再讀一次官網（優先順序越小越先做）：
  * - 待查證（還沒有官方確認）：最優先；前 4 次每週讀，之後每月追蹤
  * - 活動 14 天內到期：每週確認有沒有延長
- * - 已過期：90 天內每 2 週看有沒有續辦，之後每月
+ * - 已過期：剛結束的 2 週每 3 天看一次（新的一檔多半這時公布），90 天內每 2 週，之後每月
  * - 已官方查證、還在期限內：每月確認一次
  */
 export function crawlPlan(o: Offer, st: OfficialState[string] | undefined, today: string): { due: boolean; priority: number; every: number } {
@@ -60,6 +61,11 @@ export function crawlPlan(o: Offer, st: OfficialState[string] | undefined, today
   } else if (until && days(today, until) <= 14) {
     priority = 2;
     every = 7;
+  }
+  // 剛結束兩週內：不管之前查過幾次，都每 3 天看一次有沒有新的一檔
+  if (until && until < today && days(until, today) <= 14) {
+    priority = Math.min(priority, 2);
+    every = Math.min(every, 3);
   }
   if (!st?.crawlAt) return { due: true, priority: priority - 0.5, every };
   return { due: days(st.crawlAt, today) >= every, priority, every };
@@ -431,10 +437,12 @@ export async function crawlOfficial(
     // 同地址只留一筆；保留舊資料裡已經算好的座標
     const old = new Map((branches[o.slug] ?? []).map((b) => [normalize(b.address), b]));
     const uniq = new Map(found.map((b) => [normalize(b.address), b]));
-    branches[o.slug] = [...uniq.values()].map((b) => {
+    const fresh = [...uniq.values()].map((b) => {
       const prev = old.get(normalize(b.address));
       return b.lat || !prev?.lat ? b : { ...b, lat: prev.lat, lon: prev.lon, precision: prev.precision };
     });
+    // 地圖補的分店留著（官網門市頁常只列部分縣市），跟官網同一間的合併
+    branches[o.slug] = mergeTwins([...fresh, ...(branches[o.slug] ?? []).filter((b) => b.precision === "osm" && !fresh.some((x) => x.precision === "exact" && x.lat != null && distance({ lat: x.lat, lon: x.lon! }, { lat: b.lat!, lon: b.lon! }) < 150))]).list;
     o.cities = [...new Set([...(o.cities ?? []), ...found.map((b) => b.city)])];
     branchCount = uniq.size;
     st.storesUrl = okUrls.join(" ");
@@ -444,24 +452,4 @@ export async function crawlOfficial(
   // AI 失敗的話不要等 14 天，下次再試
   if (aiError && !st.birthdayUrl && !branchCount) delete st.crawlAt;
   return { changes, branches: branchCount, note: st.note, aiFailed: Boolean(aiError) && !st.birthdayUrl && !branchCount };
-}
-
-/**
- * 地址 → 約略座標（OpenStreetMap Nominatim，每秒最多 1 次，算過就存起來）
- * 中文門牌查不到，所以用「路名＋段、行政區、縣市」查，精度是「這條路附近」。
- */
-export async function geocodeRoad(b: Branch): Promise<{ lat: number; lon: number } | null> {
-  const rest = b.address.replace(/台/g, "臺").replace(/^\s*\d{3,6}/, "").split(b.district)[1] ?? "";
-  const road = rest.match(/^(.+?(?:大道|路|街|道)(?:[一二三四五六七八九十\d]+段)?)/)?.[1];
-  if (!road) return null;
-  const q = `${road}, ${b.district}, ${b.city}`;
-  try {
-    const r = await fetch(`https://nominatim.openstreetmap.org/search?format=json&countrycodes=tw&limit=1&q=${encodeURIComponent(q)}`, { headers: { "user-agent": UA }, signal: AbortSignal.timeout(15_000), cache: "no-store" });
-    if (!r.ok) return null;
-    const j = await r.json();
-    if (!j?.[0]) return null;
-    return { lat: Number(j[0].lat), lon: Number(j[0].lon) };
-  } catch {
-    return null;
-  }
 }

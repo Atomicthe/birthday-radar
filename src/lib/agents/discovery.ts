@@ -1,8 +1,9 @@
 import "server-only";
 import type { GeminiSession } from "./gemini";
-import { FOREIGN, ROOM_KEYWORDS, SOURCES, TITLE_KEYWORDS, type FeedSource } from "./sources";
+import { siteName } from "../normalize";
+import { FOREIGN, isBirthdayTitle, ROOM_KEYWORDS, SOURCES, TITLE_KEYWORDS, type FeedSource } from "./sources";
 import { DEAL_KEYWORDS } from "./drinks";
-import { allowedByRobots, getText, htmlToText, linksOf, parseFeed } from "./web";
+import { allowedByRobots, getText, htmlToText, isListing, linksOf, newestDay, parseFeed } from "./web";
 
 /**
  * 自動發現新來源（學 DTA）：
@@ -13,7 +14,7 @@ import { allowedByRobots, getText, htmlToText, linksOf, parseFeed } from "./web"
  * 一律遵守 robots.txt；只讀標題找線索，內容一樣經過查核、改寫、附來源。
  */
 
-export type ExtraSource = FeedSource & { addedAt: string; reason: string; fails: number; hits: number; lastHit?: string };
+export type ExtraSource = FeedSource & { addedAt: string; reason: string; fails: number; hits: number; lastHit?: string; failSince?: string /* 從哪天開始連續讀不到 */ };
 export type DiscoveryState = {
   extra: ExtraSource[];
   candidates: Record<string, { mentions: number; firstSeen: string; triedAt?: string }>;
@@ -21,6 +22,8 @@ export type DiscoveryState = {
   /** 每個來源的品質統計（近況）：讀到幾則、幾則是壽星文章、整理出幾筆優惠 */
   stats: Record<string, { items: number; hits: number; offers: number; since: string }>;
   /** 媒體的「#壽星優惠」標籤頁（從文章裡的標籤連結自動收集）：定期翻頁回補舊文章 */
+  /** 內建來源從哪天開始連續讀不到（恢復就刪掉） */
+  down?: Record<string, { since: string; why: string }>;
   tagPages: Record<string, { source: string; firstSeen: string; lastAt?: string; found: number; empty: number; kind?: "room" | "deal" }>;
 };
 
@@ -30,7 +33,44 @@ export const emptyDiscovery = (): DiscoveryState => ({ extra: [], candidates: {}
 const NEVER =
   /dcard|ptt\.cc|mobile01|facebook|instagram|threads|youtube|tiktok|line\.me|google\.|bing\.|yahoo\.com$|shopee|momo|pchome|coupon|discount|deal|優惠|birthday|shouxing|wikipedia|gov\.tw/i;
 
-const knownHosts = (extra: ExtraSource[]) => new Set([...SOURCES, ...extra].map((s) => new URL(s.url).hostname.replace(/^www\./, "")));
+// 自動加入的來源，RSS 可能放在別的網域（travel.ettoday.net 的在 www.ettoday.net），原本的網域也要算「已經有了」，不然會一直重複加
+const knownHosts = (extra: ExtraSource[]) => new Set([...[...SOURCES, ...extra].map((s) => new URL(s.url).hostname.replace(/^www\./, "")), ...extra.map((s) => s.id.replace(/^auto-/, ""))]);
+
+/** 最新一篇超過這麼多天＝這個來源停更了（檔案還在、照樣回 200，不看日期不會發現） */
+export const STALE_DAYS = 21;
+const days = (from: string, today: string) => (Date.parse(today) - Date.parse(from)) / 86400_000;
+/** 來源的健康判斷：沒文章、停更都算壞掉；回傳原因，正常就空字串 */
+export function feedTrouble(items: number, newest: string | undefined, today: string): string {
+  if (!items) return "讀不到文章（格式可能改了）";
+  return newest && days(newest, today) > STALE_DAYS ? `停更：最新一篇是 ${newest}` : "";
+}
+
+/** 記下來源這次好不好：自動來源壞滿 7 天會剔除，內建來源壞 3 天會寄信提醒 */
+export function markSource(state: DiscoveryState, src: FeedSource, why: string, today: string) {
+  const extra = state.extra.find((x) => x.id === src.id);
+  if (extra) {
+    extra.fails = why ? extra.fails + 1 : 0;
+    if (why) extra.failSince ??= today;
+    else delete extra.failSince;
+    return;
+  }
+  const down = (state.down ??= {});
+  if (why) down[src.id] = { since: down[src.id]?.since ?? today, why };
+  else delete down[src.id];
+}
+export const downSources = (state: DiscoveryState, today: string) =>
+  SOURCES.flatMap((s) => {
+    const d = state.down?.[s.id];
+    return d && days(d.since, today) >= 3 ? [{ id: s.id, name: s.name, ...d }] : [];
+  });
+
+/** 同一個網址只讀一次：跟內建來源或前面的重複就拿掉 */
+export function dedupeSources(state: DiscoveryState): number {
+  const seen = new Set(SOURCES.map((s) => s.url));
+  const n = state.extra.length;
+  state.extra = state.extra.filter((s) => !seen.has(s.url) && seen.add(s.url));
+  return n - state.extra.length;
+}
 
 /** ① 把 Google 新聞統計到的網站累積成候選 */
 export function addCandidates(state: DiscoveryState, signals: { site: string; count: number }[], today: string) {
@@ -44,13 +84,14 @@ export function addCandidates(state: DiscoveryState, signals: { site: string; co
 }
 
 /** ② 找網站公開的 RSS／Atom／新聞 sitemap */
-async function findFeed(host: string): Promise<{ url: string; titles: string[]; index?: number } | null> {
+async function findFeed(host: string, today: string): Promise<{ url: string; titles: string[]; index?: number } | null> {
   const base = `https://${host}`;
   const tryFeed = async (url: string) => {
     if (!(await allowedByRobots(url))) return null;
     const r = await getText(url).catch(() => null);
     if (!r || r.status !== 200) return null;
     const f = parseFeed(r.text);
+    if (feedTrouble(1, newestDay(f.items), today)) return null; // 停更的不收，換下一個
     if (f.items.filter((i) => i.title).length >= 5) return { url, titles: f.items.map((i) => i.title).filter(Boolean) };
     // sitemap 索引：讀最新的子 sitemap 看看有沒有標題
     if (f.children.length) {
@@ -88,7 +129,7 @@ export async function reviewCandidates(ai: GeminiSession, state: DiscoveryState,
   for (const [host, c] of todo) {
     if (timeLeft() < 90_000) break;
     c.triedAt = today;
-    const feed = await findFeed(host);
+    const feed = await findFeed(host, today);
     if (!feed) {
       state.rejected[host] = { at: today, why: "找不到公開的 RSS／新聞 sitemap" };
       delete state.candidates[host];
@@ -104,18 +145,28 @@ export async function reviewCandidates(ai: GeminiSession, state: DiscoveryState,
       },
     });
     const score = a?.media?.noul;
-    if (score === undefined) continue; // 判斷服務暫時不能用，下次再審（triedAt 已記錄，隔天會重試）
+    if (score === undefined) {
+      delete c.triedAt; // 判斷服務暫時不能用：不算審過，下次再審
+      break;
+    }
     if (score < 0.6) {
       state.rejected[host] = { at: today, why: `審核未通過（${score.toFixed(2)}）` };
       delete state.candidates[host];
       continue;
     }
+    if ([...SOURCES, ...state.extra].some((s) => s.url === feed.url)) {
+      state.rejected[host] = { at: today, why: "RSS 已經在來源清單裡" };
+      delete state.candidates[host];
+      continue;
+    }
     const hits = feed.titles.filter((t) => TITLE_KEYWORDS.test(t)).length;
-    state.extra.push({ id: `auto-${host}`, name: title.slice(0, 20) || host, url: feed.url, ...(feed.index && { index: feed.index }), addedAt: today, reason: `Google 新聞提到 ${c.mentions} 次，審核 ${score.toFixed(2)}`, fails: 0, hits });
+    state.extra.push({ id: `auto-${host}`, name: siteName(title).slice(0, 20) || host, url: feed.url, ...(feed.index && { index: feed.index }), addedAt: today, reason: `Google 新聞提到 ${c.mentions} 次，審核 ${score.toFixed(2)}`, fails: 0, hits });
     delete state.candidates[host];
     added.push(host);
   }
   // 審過沒結果的候選 30 天後可以再審
+  // 被剔除的 90 天後也可以重來（網站可能只是那陣子掛掉）
+  for (const [host, r] of Object.entries(state.rejected)) if (days(r.at, today) > 90) delete state.rejected[host];
   for (const c of Object.values(state.candidates)) if (c.triedAt && Date.parse(today) - Date.parse(c.triedAt) > 30 * 86400_000) delete c.triedAt;
   return added;
 }
@@ -125,7 +176,8 @@ export function pruneSources(state: DiscoveryState, today: string): string[] {
   const removed: string[] = [];
   state.extra = state.extra.filter((s) => {
     const age = (Date.parse(today) - Date.parse(s.addedAt)) / 86400_000;
-    const why = s.fails >= 7 ? "連續 7 天讀不到" : age >= 21 && !s.hits ? "21 天沒有壽星文章" : "";
+    // 每小時掃一次，不能數次數（7 次＝7 小時）：要看從哪天開始連續讀不到
+    const why = s.failSince && days(s.failSince, today) >= 7 ? "連續 7 天讀不到" : age >= 21 && !s.hits ? "21 天沒有壽星文章" : "";
     if (why) {
       removed.push(`${s.name}（${why}）`);
       state.rejected[new URL(s.url).hostname.replace(/^www\./, "")] = { at: today, why };
@@ -197,7 +249,7 @@ export async function backfillFromTags(
       const links = linksOf(p.text, p.finalUrl);
       for (const l of links) {
         const want = t.kind === "room" ? ROOM_KEYWORDS : t.kind === "deal" ? DEAL_KEYWORDS : TITLE_KEYWORDS;
-        if (new URL(l.href).hostname !== host || !want.test(l.text) || l.text.length < (t.kind === "room" ? 12 : 8) || isKnown(l.href)) continue;
+        if (new URL(l.href).hostname !== host || !want.test(l.text) || (!t.kind && !isBirthdayTitle(l.text)) || l.text.length < (t.kind === "room" ? 12 : 8) || isKnown(l.href) || isListing(l.href)) continue;
         push({ url: l.href, title: l.text, source: t.source, ...(t.kind && { kind: t.kind }) });
         newHere++;
       }

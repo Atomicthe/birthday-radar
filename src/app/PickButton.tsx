@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { local } from "@/lib/local";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { usePicks } from "@/lib/plan";
@@ -71,7 +72,7 @@ function FirstHint({ onClose, atTop }: { onClose: () => void; atTop: boolean }) 
         <button type="button" onClick={onClose} className="rounded-full px-3 py-1.5 text-mute">
           知道了
         </button>
-        <Link href="/me" onClick={onClose} className="rounded-full bg-accent px-4 py-1.5 font-semibold text-white">
+        <Link href="/me" onClick={onClose} className="rounded-full bg-accent px-4 py-1.5 font-semibold text-on-accent">
           去排行程 →
         </Link>
       </div>
@@ -101,13 +102,13 @@ export default function PickButton({ slug, className = "" }: { slug: string; cla
           toggle(slug);
           if (on) return;
           const to = fly(e.currentTarget);
-          if (localStorage.getItem(HINTED) !== "1") {
-            localStorage.setItem(HINTED, "1");
+          if (local.getItem(HINTED) !== "1") {
+            local.setItem(HINTED, "1");
             const atTop = to ? to.getBoundingClientRect().top < window.innerHeight / 2 : false;
             setTimeout(() => setHint({ atTop }), 700);
           }
         }}
-        className={`rounded-full px-3 py-1.5 font-medium transition ${on ? "bg-accent text-white" : "border border-accent/50 text-accent"} ${className}`}
+        className={`rounded-full px-3 py-1.5 font-medium transition ${on ? "bg-accent text-on-accent" : "border border-accent/50 text-accent"} ${className}`}
       >
         {on ? "✓ 已加入生日攻略" : "⭐ 加入生日攻略"}
       </button>

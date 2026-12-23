@@ -37,7 +37,7 @@ export default async function CityPage({ params }: { params: Promise<{ city: str
   const districts = Object.entries(stat.districts);
   return (
     <div className="space-y-6">
-      <nav className="text-xs text-mute">
+      <nav aria-label="目前位置" className="text-xs text-mute">
         <Link href="/area" className="underline">地區</Link> › {c.name}
       </nav>
       <header className="space-y-1">
@@ -67,7 +67,7 @@ export default async function CityPage({ params }: { params: Promise<{ city: str
           })}
         </div>
       ) : (
-        <p className="rounded-2xl border border-dashed border-oat-300 p-4 text-sm text-mute">{c.name}的分店資料還在整理中，每天自動更新。全台連鎖品牌可以先看<Link href="/offers" className="text-accent underline">全部優惠</Link>。</p>
+        <p className="rounded-2xl border border-dashed border-oat-300 p-4 text-sm text-mute">{c.name}的分店資料還在整理中，每天自動更新。全台連鎖品牌可以先看<Link href="/" className="text-accent underline">全部優惠</Link>。</p>
       )}
     </div>
   );

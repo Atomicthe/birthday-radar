@@ -59,3 +59,64 @@ test("健檢：重複品牌、台灣外座標清掉、分店名對不起來", ()
   const isl = { a: [br("一蘭金門店", 24.43, 118.32)] };
   assert.equal(auditData([o("a", "一蘭")], [isl], "x").fixedCoords, 0);
 });
+
+test("AI 回答整理成說好的格式：少欄位補空、壞項目丟掉、最外層不對算失敗", async () => {
+  const { fitSchema } = await import("../src/lib/agents/gemini");
+  const S = { type: "OBJECT", properties: { ok: { type: "BOOLEAN" }, offers: { type: "ARRAY", items: { type: "OBJECT", properties: { brand: { type: "STRING" }, n: { type: "INTEGER" }, tags: { type: "ARRAY", items: { type: "STRING" } } }, required: ["brand", "n", "tags"] } } }, required: ["ok", "offers"] };
+  assert.deepEqual(fitSchema({ ok: "true", offers: [{ brand: "A\u0000B", n: "3" }, null, "x", { brand: 85, n: "abc", tags: ["a", null, { x: 1 }] }] }, S), {
+    ok: true,
+    offers: [{ brand: "AB", n: 3, tags: [] }, { brand: "85", n: 0, tags: ["a"] }],
+  });
+  assert.deepEqual(fitSchema({ ok: false }, S), { ok: false, offers: [] });
+  for (const bad of [null, [], "x", 5, {}]) assert.throws(() => fitSchema(bad, S));
+  // 選項以外的答案：標籤丟掉、有「不確定」就用它、沒有就整項不要
+  const E = { type: "OBJECT", properties: { l: { type: "ARRAY", items: { type: "OBJECT", properties: { room: { type: "STRING", enum: ["yes", "unknown"] }, tags: { type: "ARRAY", items: { type: "STRING", enum: ["gift"] } } }, required: ["room", "tags"] } }, b: { type: "ARRAY", items: { type: "OBJECT", properties: { t: { type: "STRING", enum: ["h", "p"] } }, required: ["t"] } } } };
+  assert.deepEqual(fitSchema({ l: [{ room: "亂寫", tags: ["gift", "亂寫"] }], b: [{ t: "p" }, { t: "x" }] }, E), { l: [{ room: "unknown", tags: ["gift"] }], b: [{ t: "p" }] });
+});
+
+test("資料庫：連線閃斷會重試（讀、覆寫），新增與額度用完不重試；沒有表格會自己建", async () => {
+  const store = await import("../src/lib/store");
+  let fail = 0;
+  let msg = "fetch failed";
+  const calls: string[] = [];
+  store.setRunnerForTest(async (t) => {
+    calls.push(t);
+    if (fail-- > 0) throw new Error(msg);
+    return t.startsWith("SELECT value") ? [{ value: "1" }] : [];
+  });
+  try {
+    fail = 1;
+    assert.equal(await store.readJson("a"), 1);
+    fail = 1;
+    await store.writeJson("a", 1);
+    fail = 1;
+    await assert.rejects(store.addReport({ slug: "a", kind: "ok", text: "", who: "w" }));
+    msg = "Your project has exceeded the compute time quota";
+    fail = 1;
+    calls.length = 0;
+    await assert.rejects(store.readJson("a"));
+    assert.equal(calls.length, 1);
+    msg = 'relation "kv" does not exist';
+    fail = 1;
+    calls.length = 0;
+    assert.equal(await store.readJson("a"), 1);
+    assert.equal(calls.filter((c) => c.startsWith("CREATE TABLE")).length, 3);
+  } finally {
+    delete (globalThis as { __brDb?: unknown }).__brDb;
+  }
+});
+
+test("警告信：偶爾一輪失敗不吵人；流程連續中斷、AI 連續失敗滿一天才寄", async () => {
+  const { problem } = await import("../src/lib/agents/alert");
+  const run = (hoursAgo: number, p: object = {}) => ({ at: new Date(Date.UTC(2026, 11, 23, 12) - hoursAgo * 3600_000).toISOString(), errors: [], feeds: [{ ok: true }], queueLeft: 0, offersFound: 3, ...p }) as never;
+  const cut = { errors: ["流程中斷：connection terminated"] };
+  const ai = { errors: ["AI：429"], queueLeft: 5, offersFound: 0 };
+  assert.equal(problem(run(0), [run(1)]), null);
+  assert.equal(problem(run(0, cut), [run(1)]), null, "中斷一輪，下一輪會補");
+  assert.ok(problem(run(0, cut), [run(1, cut)]));
+  assert.ok(problem(run(0, cut), []), "讀不到以前的紀錄：資料庫可能掛了");
+  assert.equal(problem(run(0, ai), [run(1, ai), run(2, ai), run(3)]), null, "額度用完幾小時，隔天會重置");
+  assert.ok(problem(run(0, ai), [run(10, ai), run(25, ai)]));
+  assert.equal(problem(run(0, ai), [run(10), run(25, ai)]), null, "中間成功過就重新算");
+  assert.ok(problem(run(0, { feeds: [{ ok: false }, { ok: false }] }), [run(1)]));
+});

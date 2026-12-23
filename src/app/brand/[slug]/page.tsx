@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, permanentRedirect } from "next/navigation";
+import BrandDeals from "@/app/BrandDeals";
+import { taipeiToday } from "@/lib/article-dates";
 import { getBrand } from "@/lib/data";
 import { CITIES } from "@/lib/geo";
 import { CATEGORIES, DIET_LABEL, periodLabel, TAGS } from "@/lib/offers";
@@ -35,9 +37,11 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 }
 
 export default async function BrandPage({ params }: { params: Promise<{ slug: string }> }) {
-  const data = await getBrand((await params).slug);
+  const { slug } = await params;
+  const data = await getBrand(slug);
   if (!data) notFound();
-  const { o, branches, related } = data;
+  if (data.o.slug !== slug) permanentRedirect(`/brand/${data.o.slug}`);
+  const { o, branches, related, relatedBy } = data;
   // 舊快取沒有 history 欄位
   const history = data.history ?? [];
   const year = taipeiYear();
@@ -66,7 +70,7 @@ export default async function BrandPage({ params }: { params: Promise<{ slug: st
   return (
     <article className="space-y-6">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify([faq, crumbs]).replace(/</g, "\\u003c") }} />
-      <nav className="text-xs text-mute">
+      <nav aria-label="目前位置" className="text-xs text-mute">
         <Link href="/">首頁</Link> / <Link href={`/category/${o.category}`}>{cat.label}</Link> / {o.brand}
       </nav>
       <header className="space-y-2">
@@ -95,6 +99,8 @@ export default async function BrandPage({ params }: { params: Promise<{ slug: st
           ))}
         </ul>
       </section>
+
+      <BrandDeals deals={data.deals ?? []} day={taipeiToday()} title="🍽️ 現在的其他優惠（不用生日）" box="rounded-2xl border border-oat-300/70 bg-card p-5" />
 
       {o.tips?.length ? (
         <section className="space-y-1 rounded-2xl border border-dashed border-oat-300 p-5">
@@ -227,7 +233,7 @@ export default async function BrandPage({ params }: { params: Promise<{ slug: st
         <ul className="space-y-0.5">
           {o.sources.slice(0, 8).map((s) => (
             <li key={s.url}>
-              {s.date}・<a href={s.url} target="_blank" rel="noopener noreferrer" className="underline">{s.title}</a>
+              {s.undated ? "日期不明" : s.date}・<a href={s.url} target="_blank" rel="noopener noreferrer" className="underline">{s.title}</a>
             </li>
           ))}
         </ul>
@@ -236,7 +242,7 @@ export default async function BrandPage({ params }: { params: Promise<{ slug: st
 
       {related.length > 0 && (
         <section className="space-y-3">
-          <h2 className="font-bold">{o.group ? `${o.group}其他品牌` : `其他${cat.label}壽星優惠`}</h2>
+          <h2 className="font-bold">{relatedBy === "group" ? `${o.group}其他品牌` : `其他${cat.label}壽星優惠`}</h2>
           <div className="grid gap-3 sm:grid-cols-2">
             {related.map((x) => <OfferCard key={x.slug} o={x} />)}
           </div>

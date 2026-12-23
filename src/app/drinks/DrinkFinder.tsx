@@ -4,9 +4,11 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import type { DrinkData, MenuMeta } from "@/lib/data";
 import { distance } from "@/lib/geo";
 import { catOf, MENU_CATS, pickRegion, priceOf, REGION_LABEL, regionOfCity, type MenuRow, type Region } from "@/lib/menu";
-import { periodLabel, STYLES, type Offer, type Period } from "@/lib/offers";
+import { dealNeedsMember, menuHits, regionalKeys, searchKey } from "@/lib/drink-rules";
+import { isJoinStep, needsJoin, periodLabel, STYLES, type Offer, type Period } from "@/lib/offers";
 import { useWhere } from "@/lib/prefs";
 import { fmtDist } from "@/lib/where";
+import DealLine from "../DealLine";
 import WhereBar from "../WhereSheet";
 
 /**
@@ -40,17 +42,13 @@ const KIND: Record<Deal["kind"], { label: string; emoji: string }> = {
   points: { label: "集點・加購", emoji: "🎟️" },
   other: { label: "其他", emoji: "✨" },
 };
-const CHANNEL: Record<Deal["channel"], string> = { store: "限門市", delivery: "限外送平台", app: "限 App／會員", any: "" };
 const BDAY_WHEN: { key: string; label: string; periods: Period[] }[] = [
   { key: "day", label: "只限生日當天", periods: ["day"] },
   { key: "window", label: "生日前後幾天", periods: ["window", "week"] },
 ];
 const RADII = [1, 3, 5, 10, 0];
-/** 本週優惠要不要會員／App：限 App 通路，或條件寫到會員、註冊、綁定 */
-const MEMBER = /會員|註冊|加入|綁定|App|APP|app|集點卡|LINE/;
-const needsMember = (d: Deal) => d.channel === "app" || MEMBER.test(d.conditions ?? "") || MEMBER.test(d.text);
 /** 壽星優惠要「提前」做的事（訂位幾天前不算） */
-const earlySteps = (o: Offer) => (o.advance ?? []).filter((a) => a.kind !== "daysBefore");
+const earlySteps = (o: Offer) => (o.advance ?? []).filter(isJoinStep);
 const ADV = (a: NonNullable<Offer["advance"]>[number]) => (a.kind === "beforeMonth" ? "生日月開始前" : a.kind === "prevMonthDay" ? `生日前一個月 ${a.day} 日前` : `${a.days} 天前`);
 // 預算拉桿：$25～$100，拉到最右邊＝不限
 const PRICE_MIN = 25;
@@ -58,7 +56,7 @@ const PRICE_MAX = 100;
 const WEEK = "日一二三四五六";
 const PAGE = 40;
 
-const chip = (on: boolean) => `rounded-full border px-3 py-1.5 text-sm transition ${on ? "border-accent bg-accent text-white" : "border-oat-300 bg-card hover:bg-oat-200"}`;
+const chip = (on: boolean) => `rounded-full border px-3 py-1.5 text-sm transition ${on ? "border-accent bg-accent text-on-accent" : "border-oat-300 bg-card hover:bg-oat-200"}`;
 const md = (day: string) => `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}`;
 function taipeiToday() {
   const d = new Date(Date.now() + 8 * 3600_000);
@@ -89,12 +87,17 @@ function loadMenus() {
   return menusPromise;
 }
 
+/** 最近的分店超過這個距離：多半是附近的分店還沒收錄，不拿來顯示距離、也不拿來判斷價格分區 */
+const FAR = 50_000;
+const priceCity = (n: { m: number; city: string } | undefined, area?: string) => (n && n.m <= FAR ? n.city : (area ?? n?.city ?? ""));
+
 /** 每個品牌離你最近的分店（有定位用距離；只選縣市就看那個縣市有沒有） */
 function useNearest() {
   const w = useWhere();
   const [rows, setRows] = useState<DrinkRow[] | null>(null);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
-    loadDrinkRows().then(setRows).catch(() => setRows([]));
+    loadDrinkRows().then(setRows).catch(() => setFailed(true)); // 載不到 ≠ 沒有分店
   }, []);
   const nearest = useMemo(() => {
     const out = new Map<string, { name: string; m: number; lat: number; lon: number; city: string }>();
@@ -107,7 +110,7 @@ function useNearest() {
     }
     return out;
   }, [rows, w.pos, w.area]);
-  return { w, rows, nearest, hasWhere: Boolean(w.pos || w.area) };
+  return { w, rows, failed, nearest, hasWhere: Boolean(w.pos || w.area) };
 }
 
 function useMenus() {
@@ -137,9 +140,9 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 
 const fmtPrice = (r: MenuRow) => (r[3] && r[4] ? `中 $${r[3]}・大 $${r[4]}` : `$${priceOf(r)}`);
 /** 卡片收合時顯示的價錢：符合搜尋／預算的品項先列，沒篩選就列最便宜的 3 項 */
-function priceHighlights(p: { rows: MenuRow[] } | undefined, query: string, cap: number) {
+function priceHighlights(p: { rows: MenuRow[] } | undefined, query: string, cap: number, brandHit: boolean) {
   if (!p?.rows.length) return [];
-  return query || cap ? p.rows.filter((r) => (!query || r[2].includes(query)) && (!cap || priceOf(r) <= cap)).slice(0, 3) : [...p.rows].sort((a, b) => priceOf(a) - priceOf(b)).slice(0, 3);
+  return (query && !brandHit) || cap ? menuHits(p.rows, query, cap, brandHit).slice(0, 3) : [...p.rows].sort((a, b) => priceOf(a) - priceOf(b)).slice(0, 3);
 }
 /** AI 的分類為準；AI 放「其他」的再用品名規則補一次（咖啡豆名、茶名、點心常被丟進其他） */
 const catOfRow = (r: MenuRow) => (r[7] && r[7] !== "其他" ? r[7] : catOf(r[2]));
@@ -250,28 +253,6 @@ function PriceTable({ p, meta, onOpen }: { p?: { rows: MenuRow[]; region: Region
   );
 }
 
-function DealLine({ d, day, dow }: { d: Deal; day: string; dow: number }) {
-  const ok = (!d.from || d.from <= day) && (!d.until || d.until >= day) && (!d.days?.length || d.days.includes(dow));
-  return (
-    <li className={`min-w-0 break-words rounded-2xl px-3 py-2 [overflow-wrap:anywhere] ${ok ? "bg-accent-50" : "bg-oat-200/60 opacity-80"}`}>
-      <p className="text-sm">
-        {KIND[d.kind].emoji} <b>{d.text}</b>
-      </p>
-      <p className="text-[11px] text-mute">
-        {d.from && d.from > day ? `${md(d.from)} 開始` : ok ? "今天能用" : "今天不適用"}
-        {d.until ? `・到 ${md(d.until)}` : ""}
-        {d.days?.length ? `・限星期${d.days.map((x) => WEEK[x]).join("、")}` : ""}
-        {needsMember(d) ? "・📱 要會員／App" : ""}
-        {CHANNEL[d.channel] && d.channel !== "app" ? `・${CHANNEL[d.channel]}` : ""}
-        {d.conditions ? `・${d.conditions}` : ""}・
-        <a href={d.src.url} target="_blank" rel="noopener noreferrer" className="underline">
-          {d.src.site.replace(/^www\./, "")}
-        </a>
-      </p>
-    </li>
-  );
-}
-
 /** 展開後：離你最近的 3 間分店（沒定位就列這個縣市的），每間都能開地圖 */
 function NearBranches({ rows, brandKey, name }: { rows: DrinkRow[] | null; brandKey: string; name: string }) {
   const w = useWhere();
@@ -338,7 +319,7 @@ function MenuView({
     const count = new Map(brands.map((b) => [b.key, b.count ?? 0]));
     return [...menus.byKey.keys()]
       .map((k) => ({ k, name: nameOf.get(k) ?? k, n: nearest.get(k), items: menus.byKey.get(k)!.length }))
-      .filter((x) => !query || x.name.toLowerCase().includes(query.toLowerCase()) || menus.byKey.get(x.k)!.some((r) => r[2].includes(query)))
+      .filter((x) => !query || searchKey(x.name).includes(searchKey(query)) || menuHits(menus.byKey.get(x.k)!, query, 0).length)
       .sort((a, b) => (a.n && a.n.m >= 0 ? a.n.m : Infinity) - (b.n && b.n.m >= 0 ? b.n.m : Infinity) || (count.get(b.k) ?? 0) - (count.get(a.k) ?? 0));
   }, [menus, brands, nameOf, nearest, query]);
 
@@ -347,8 +328,8 @@ function MenuView({
     if (!menus || !query || query.length < 2) return [];
     const out: { k: string; r: MenuRow }[] = [];
     for (const [k, rows] of menus.byKey) {
-      const p = pickRegion(rows, regionOfCity(nearest.get(k)?.city ?? areaCity ?? ""));
-      for (const r of p.rows) if (r[2].includes(query)) out.push({ k, r });
+      const p = pickRegion(rows, regionOfCity(priceCity(nearest.get(k), areaCity)));
+      for (const r of menuHits(p.rows, query, 0)) out.push({ k, r });
     }
     return out.sort((a, b) => priceOf(a.r) - priceOf(b.r)).slice(0, 30);
   }, [menus, query, nearest, areaCity]);
@@ -358,10 +339,10 @@ function MenuView({
 
   const rows = sel ? (menus.byKey.get(sel) ?? []) : [];
   const regions = [...new Set(rows.map((r) => r[1]))];
-  const auto = pickRegion(rows, regionOfCity(nearest.get(sel)?.city ?? areaCity ?? ""));
+  const auto = pickRegion(rows, regionOfCity(priceCity(nearest.get(sel), areaCity)));
   const cur = region && regions.includes(region) ? { rows: rows.filter((r) => r[1] === region), region } : auto;
   const cats = MENU_CATS.filter((c) => cur.rows.some((r) => catOfRow(r) === c));
-  const shownRows = cur.rows.filter((r) => (!cat || catOfRow(r) === cat) && (!query || !sel || r[2].includes(query) || (nameOf.get(sel) ?? "").includes(query)));
+  const shownRows = cur.rows.filter((r) => (!cat || catOfRow(r) === cat) && (!query || !sel || searchKey(r[2]).includes(searchKey(query)) || searchKey(nameOf.get(sel) ?? "").includes(searchKey(query))));
   const meta = menus.meta[sel];
 
   return (
@@ -401,7 +382,7 @@ function MenuView({
               className={chip(sel === x.k)}
             >
               {x.name}
-              {x.n && x.n.m >= 0 ? <span className="ml-1 text-[11px] opacity-70">{fmtDist(x.n.m)}</span> : null}
+              {x.n && x.n.m >= 0 && x.n.m <= FAR ? <span className="ml-1 text-[11px] opacity-70">{fmtDist(x.n.m)}</span> : null}
             </button>
           ))}
         </div>
@@ -453,7 +434,7 @@ function MenuView({
 /* ───────── 主畫面 ───────── */
 
 export default function DrinkFinder({ data, offers }: { data: DrinkData; offers: Offer[] }) {
-  const { w, rows, nearest, hasWhere } = useNearest();
+  const { w, rows, failed, nearest, hasWhere } = useNearest();
   const menus = useMenus();
   const [{ day, dow }] = useState(taipeiToday);
 
@@ -519,7 +500,7 @@ export default function DrinkFinder({ data, offers }: { data: DrinkData; offers:
   const priced = useMemo(() => {
     const out = new Map<string, { rows: MenuRow[]; region: Region }>();
     if (!menus) return out;
-    for (const [key, list] of menus.byKey) out.set(key, pickRegion(list, regionOfCity(nearest.get(key)?.city ?? w.area?.city ?? "")));
+    for (const [key, list] of menus.byKey) out.set(key, pickRegion(list, regionOfCity(priceCity(nearest.get(key), w.area?.city))));
     return out;
   }, [menus, nearest, w.area]);
 
@@ -531,6 +512,7 @@ export default function DrinkFinder({ data, offers }: { data: DrinkData; offers:
   const flavorList = (STYLES.drinks ?? []).filter((s) => flavorCount.get(s));
   const query = q.trim();
 
+  const regional = useMemo(() => regionalKeys(rows ?? [], new Map(data.brands.map((b) => [b.key, b.count ?? 0]))), [rows, data.brands]);
   const list = useMemo(() => {
     const want = BDAY_WHEN.find((x) => x.key === bdayWhen);
     const out: { b: Brand; deals: Deal[]; offer?: Offer; n?: ReturnType<typeof nearest.get> }[] = [];
@@ -538,20 +520,23 @@ export default function DrinkFinder({ data, offers }: { data: DrinkData; offers:
       const offer = b.slug ? offerBySlug.get(b.slug) : undefined;
       // 本週優惠：套用今天能用、優惠方式、通路
       const deals = (dealsByKey.get(b.key) ?? []).filter(
-        (d) => (!noMember || !needsMember(d)) && (deal !== "deals" || ((!todayOnly || usable(d)) && (!kind || d.kind === kind) && (!channel || d.channel === channel || d.channel === "any"))),
+        (d) => (!noMember || !dealNeedsMember(d)) && (deal !== "deals" || ((!todayOnly || usable(d)) && (!kind || d.kind === kind) && (!channel || d.channel === channel || d.channel === "any"))),
       );
       if (deal === "deals" && !deals.length) continue;
       // 「不用提前加入會員」：要提前註冊的壽星優惠不算
-      const bday = offer && (!noMember || !earlySteps(offer).length) ? offer : undefined;
+      const bday = offer && (!noMember || !needsJoin(offer)) ? offer : undefined;
       if (deal === "birthday" && (!bday || (want && !bday.perks.some((p) => want.periods.includes(p.period))))) continue;
       if (flavors.length && !flavors.some((f) => b.styles?.includes(f))) continue;
       const rowsP = priced.get(b.key)?.rows ?? [];
-      if (cap && !rowsP.some((r) => priceOf(r) <= cap)) continue;
-      if (query && !rowsP.some((r) => r[2].includes(query)) && !b.name.includes(query)) continue;
-      const n = nearest.get(b.key);
+      const brandHit = Boolean(query) && searchKey(b.name).includes(searchKey(query));
+      if ((cap || (query && !brandHit)) && !menuHits(rowsP, query, cap, brandHit).length) continue;
+      let n = nearest.get(b.key);
       if (hasWhere && rows) {
-        // 有分店但都太遠：不列；分店還沒收錄的品牌列在最後（附近可能也有），不然偏遠地區會什麼都沒有
-        if (n && w.pos && radius && n.m > radius * 1000) continue;
+        // 附近有店但超過距離：不列。這一帶一間都查不到的：多半是還沒收錄，列在最後；
+        // 確定只在別的縣市有店的品牌不列（選縣市和用定位的判斷一樣）
+        const here = n && (!w.pos || n.m <= FAR) ? n : undefined;
+        if (here ? w.pos && radius && here.m > radius * 1000 : regional.has(b.key) && (!w.pos || radius)) continue;
+        if (!here && radius) n = undefined;
       }
       out.push({ b, deals: deals.sort((a, c) => Number(usable(c)) - Number(usable(a))), offer: bday, n });
     }
@@ -559,7 +544,7 @@ export default function DrinkFinder({ data, offers }: { data: DrinkData; offers:
     return out.sort((a, c) => dist(a) - dist(c) || c.deals.length - a.deals.length || Number(Boolean(c.offer)) - Number(Boolean(a.offer)) || (c.b.count ?? 0) - (a.b.count ?? 0));
     // usable 只依賴 day、dow
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data.brands, offerBySlug, dealsByKey, deal, todayOnly, kind, channel, bdayWhen, noMember, flavors, priced, cap, query, nearest, hasWhere, rows, w.pos, radius, day, dow]);
+  }, [data.brands, offerBySlug, dealsByKey, deal, todayOnly, kind, channel, bdayWhen, noMember, flavors, priced, cap, query, nearest, regional, hasWhere, rows, w.pos, radius, day, dow]);
 
   const kinds = (Object.keys(KIND) as Deal["kind"][]).filter((k) => data.deals.some((d) => d.kind === k));
   const dealTotal = [...dealsByKey.values()].reduce((n, l) => n + l.length, 0);
@@ -716,7 +701,7 @@ export default function DrinkFinder({ data, offers }: { data: DrinkData; offers:
         <h2 className="font-bold">
           {hasWhere ? "附近 " : ""}
           <span className="text-accent">{hasWhere && rows ? list.filter((x) => x.n).length : list.length}</span> 個手搖品牌
-          {hasWhere && rows && list.some((x) => !x.n) ? <span className="text-xs font-normal text-mute">（另有 {list.filter((x) => !x.n).length} 個分店未收錄）</span> : null}{hasWhere && !rows ? "（載入分店中…）" : ""}
+          {hasWhere && rows && list.some((x) => !x.n) ? <span className="text-xs font-normal text-mute">（另有 {list.filter((x) => !x.n).length} 個分店未收錄）</span> : null}{hasWhere && !rows ? <span className="text-xs font-normal text-mute">{failed ? "（分店資料載入失敗，先列出全部，重新整理再試）" : "（載入分店中…）"}</span> : ""}
         </h2>
         {!data.brands.length && <p className="rounded-2xl bg-oat-200/60 p-4 text-sm text-mute">手搖品牌與優惠整理中：agent 每小時更新，第一批大約一天內出現。</p>}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 [&>*]:min-w-0">
@@ -756,10 +741,10 @@ export default function DrinkFinder({ data, offers }: { data: DrinkData; offers:
                       {earlySteps(offer).length ? <span className="text-xs text-warn">・⏰ 要先準備</span> : null}
                     </p>
                   )}
-                  {priceHighlights(priced.get(b.key), query, cap).length > 0 && (
+                  {priceHighlights(priced.get(b.key), query, cap, searchKey(b.name).includes(searchKey(query))).length > 0 && (
                     <p className="max-w-full truncate text-[12px]">
                       💲{" "}
-                      {priceHighlights(priced.get(b.key), query, cap).map((r) => (
+                      {priceHighlights(priced.get(b.key), query, cap, searchKey(b.name).includes(searchKey(query))).map((r) => (
                         <span key={r[2]} className="mr-2">
                           {r[2]} <b className="text-accent">{fmtPrice(r)}</b>
                         </span>
@@ -795,7 +780,7 @@ export default function DrinkFinder({ data, offers }: { data: DrinkData; offers:
                           ? `⏰ 要先準備：${earlySteps(offer)
                               .map((a) => `${a.what}（${ADV(a)}）`)
                               .join("、")}`
-                          : offer.conditions.some((c) => MEMBER.test(c))
+                          : needsJoin(offer)
                             ? "📱 要是會員（不用提前）"
                             : "🙆 沒寫要先加入會員"}
                         {(offer.advance ?? []).some((a) => a.kind === "daysBefore") ? `・訂位：${(offer.advance ?? []).filter((a) => a.kind === "daysBefore").map(ADV).join("、")}` : ""}
@@ -828,7 +813,7 @@ export default function DrinkFinder({ data, offers }: { data: DrinkData; offers:
         {data.brands.length > 0 && !list.length && (
           <div className="space-y-2 py-6 text-center text-sm text-mute">
             <p>沒有符合的手搖品牌。</p>
-            <button type="button" onClick={clear} className="rounded-full bg-accent px-4 py-2 font-medium text-white">
+            <button type="button" onClick={clear} className="rounded-full bg-accent px-4 py-2 font-medium text-on-accent">
               清除條件
             </button>
           </div>

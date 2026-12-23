@@ -1,7 +1,12 @@
 import "server-only";
+import { isLive, type Deal, type DealBrand, type DealCat, type DealData } from "./deals";
+import { isDrinkBrand, isDrinkDeal, sameDealText } from "./drink-rules";
 import { unstable_cache } from "next/cache";
 import { dealEnds, fixArticleDays, lastEnd } from "./article-dates";
+import { normalizeOffer, relatedTo, unifyGroups } from "./normalize";
 import { trustOf, type Branch, type Offer } from "./offers";
+import { SOURCES } from "./agents/sources";
+import { activeMedia, countBranches } from "./reach";
 import { SEED_OFFERS } from "./seed";
 import { readJson, StorageError } from "./store";
 
@@ -15,6 +20,10 @@ export const OFFERS_TAG = "offers";
  * - 執行中連不上 → 丟錯：ISR 會保留上一版頁面，不會變成空白
  */
 async function loadOffers(): Promise<Offer[]> {
+  const today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+  return unifyGroups((await loadRaw()).map((o) => normalizeOffer(o, today)));
+}
+async function loadRaw(): Promise<Offer[]> {
   try {
     const list = await readJson<Offer[]>(OFFERS_KEY);
     return list?.length ? list : SEED_OFFERS;
@@ -29,7 +38,7 @@ async function loadOffers(): Promise<Offer[]> {
 
 // 所有頁面共用同一份快取（平常每天最多讀一次資料庫）；每日流程有新資料時用 revalidateTag(…, "max") 讓它在背景更新（最多每 6 小時）
 // 時間到自動重做也算 ISR 寫入，所以保底更新拉長到 1 天，有變動時靠 agent 通知
-export const getOffers = unstable_cache(loadOffers, ["offers-v1"], { revalidate: 86400, tags: [OFFERS_TAG] });
+export const getOffers = unstable_cache(loadOffers, ["offers-v2"], { revalidate: 86400, tags: [OFFERS_TAG] });
 
 export async function getOffer(slug: string) {
   return (await getOffers()).find((o) => o.slug === slug);
@@ -60,13 +69,15 @@ export const brandTag = (slug: string) => `brand:${slug}`;
 export function getBrand(slug: string) {
   return unstable_cache(
     async () => {
-      const [offers, branches, hist] = await Promise.all([loadOffers(), loadBranches(), readJson<import("./agents/run").PerkHistory>("perk-history").catch(() => null)]);
-      const o = offers.find((x) => x.slug === slug);
+      const offersNow = loadOffers();
+      const [offers, branches, general, hist] = await Promise.all([offersNow, loadBranches(), loadDeals(offersNow), readJson<import("./agents/run").PerkHistory>("perk-history").catch(() => null)]);
+      const o = offers.find((x) => x.slug === slug) ?? offers.find((x) => x.oldSlugs?.includes(slug));
       if (!o) return null;
-      const related = offers.filter((x) => x.slug !== o.slug && (x.group ? x.group === o.group : x.category === o.category)).slice(0, 4);
-      return { o, branches: branches[slug] ?? [], related, history: hist?.[slug] ?? [] };
+      if (o.slug !== slug) return { o, branches: [], related: [], relatedBy: "category" as const, history: [], deals: [] }; // 合併過的舊網址：頁面會轉到新網址
+      const { by, list } = relatedTo(o, offers);
+      return { o, branches: branches[slug] ?? [], related: sortOffers(list).slice(0, 4), relatedBy: by, history: hist?.[slug] ?? [], deals: general.deals.filter((d) => d.key === slug) };
     },
-    ["brand-v1", slug],
+    ["brand-v4", slug],
     { revalidate: 7 * 86400, tags: [brandTag(slug)] },
   )();
 }
@@ -89,14 +100,101 @@ async function loadDrinks(): Promise<DrinkData> {
   try {
     const s = await readJson<import("./agents/drinks").DrinkState>("drinks");
     if (!s) return { brands: [], deals: [] };
-    const brands = Object.entries(s.brands).map(([key, b]) => ({ key, name: b.name, ...(b.slug && { slug: b.slug }), ...(b.styles?.length && { styles: b.styles }), ...(b.count && { count: b.count }) }));
-    return { brands, deals: s.deals ?? [] };
+    const all = (s.deals ?? []).filter((d) => isDrinkDeal(s.brands[d.key]?.name ?? d.brand, d.text));
+    const withDeal = new Set(all.map((d) => d.key));
+    const menus = (await readJson<Record<string, unknown>>("menus")) ?? {};
+    // 什麼都還沒有的品牌（沒優惠、沒口味、沒菜單）先不列，點開也是空的
+    const brands = Object.entries(s.brands).filter(([k, b]) => b.slug || (isDrinkBrand(b.name) && (withDeal.has(k) || b.styles?.length || menus[k]))).map(([key, b]) => ({ key, name: b.name, ...(b.slug && { slug: b.slug }), ...(b.styles?.length && { styles: b.styles }), ...(b.count && { count: b.count }) }));
+    return { brands, deals: all };
   } catch (e) {
     if (e instanceof StorageError && process.env.NEXT_PHASE === "phase-production-build") return { brands: [], deals: [] };
     throw e;
   }
 }
-export const getDrinks = unstable_cache(loadDrinks, ["drinks-v1"], { revalidate: 86400, tags: [OFFERS_TAG] });
+export const getDrinks = unstable_cache(loadDrinks, ["drinks-v2"], { revalidate: 86400, tags: [OFFERS_TAG] });
+
+/** 超商超市、咖啡店：手搖資料沒有分類，用名字分 */
+const STORE_NAME = /7-?eleven|全家|萊爾富|ok ?mart|全聯|美廉社|家樂福|大潤發/i;
+const FAST_NAME = /麥當勞|肯德基|摩斯|漢堡王|必勝客|達美樂|拿坡里/;
+const CAFE_NAME = /咖啡|星巴克|路易莎|cama|85度|caf[eé]|coffee/i;
+/**
+ * 一般優惠（不用生日）：餐廳的＋手搖頁的，同一個品牌合成一筆。
+ * 手搖頁不收的（速食店的漢堡餐）也在這裡列出來；過期的不送。
+ */
+async function loadDeals(offersNow = loadOffers()): Promise<DealData> {
+  try {
+    const today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+    const [food, drinks, offers] = await Promise.all([readJson<import("./agents/food-deals").FoodDealState>("food-deals"), readJson<import("./agents/drinks").DrinkState>("drinks"), offersNow]);
+    const slugs = new Map(offers.flatMap((o) => [o.slug, ...(o.oldSlugs ?? [])].map((s) => [s, o] as const)));
+    const brands = new Map<string, DealBrand>();
+    const deals: Deal[] = [];
+    const add = (list: Deal[], of: (key: string) => { name: string; slug?: string; cat?: DealCat } | undefined) => {
+      for (const d of list) {
+        const b = of(d.key);
+        if (!isLive(d, today) || !isDrinkBrand(b?.name ?? d.brand)) continue;
+        const o = b?.slug ? slugs.get(b.slug) : undefined;
+        const key = o?.slug ?? d.key; // 有品牌頁的用同一個代稱：分店資料直接沿用
+        const name = o?.brand ?? b?.name ?? d.brand;
+        if (!brands.has(key)) brands.set(key, { key, name, cat: o?.category ?? b?.cat ?? (STORE_NAME.test(name) ? "store" : FAST_NAME.test(name) ? "fastfood" : CAFE_NAME.test(name) ? "cafe" : "drinks"), ...(o && { slug: o.slug }) });
+        if (deals.some((x) => x.key === key && x.kind === d.kind && x.until === d.until && sameDealText(x.text, d.text))) continue;
+        deals.push({ ...d, key, brand: name });
+      }
+    };
+    add(food?.deals ?? [], (k) => food!.brands[k]);
+    add(drinks?.deals ?? [], (k) => drinks!.brands[k]);
+    return { brands: [...brands.values()], deals };
+  } catch (e) {
+    if (e instanceof StorageError && process.env.NEXT_PHASE === "phase-production-build") return { brands: [], deals: [] };
+    throw e;
+  }
+}
+export const getDeals = unstable_cache(() => loadDeals(), ["deals-v1"], { revalidate: 86400, tags: [OFFERS_TAG] });
+
+/** 一般優惠的分店（只送目前有優惠的品牌）：[品牌 key, 分店名, 縣市, 行政區, 緯度, 經度] */
+async function loadDealRows(): Promise<[string, string, string, string, number, number][]> {
+  try {
+    const [{ brands }, main, food, drinks, state] = await Promise.all([loadDeals(), loadBranches(), readJson<Record<string, Branch[]>>("food-branches"), readJson<Record<string, Branch[]>>("drink-branches"), readJson<import("./agents/drinks").DrinkState>("drinks")]);
+    const rows: [string, string, string, string, number, number][] = [];
+    for (const b of brands) {
+      const list = (b.slug && main[b.slug]) || food?.[b.key] || drinks?.[b.key] || main[state?.brands[b.key]?.slug ?? ""] || [];
+      for (const x of list) if (x.lat != null && x.lon != null) rows.push([b.key, x.name, x.city, x.district, x.lat, x.lon]);
+    }
+    return rows;
+  } catch (e) {
+    if (e instanceof StorageError && process.env.NEXT_PHASE === "phase-production-build") return [];
+    throw e;
+  }
+}
+export const getDealRows = unstable_cache(loadDealRows, ["deal-rows-v1"], { revalidate: 86400, tags: [OFFERS_TAG] });
+
+/** 首頁「我們查了多少」：監看的媒體、對照過的官網、有優惠的品牌、優惠則數、分店（一般優惠和手搖也算進來） */
+export type Reach = { media: string[]; official: string[]; brands: number; deals: number; branches: number };
+async function loadReach(): Promise<Reach> {
+  try {
+    const offersNow = loadOffers();
+    const [offers, general, main, food, drinks, disc] = await Promise.all([
+      offersNow,
+      loadDeals(offersNow),
+      loadBranches(),
+      readJson<Record<string, Branch[]>>("food-branches"),
+      readJson<Record<string, Branch[]>>("drink-branches"),
+      readJson<import("./agents/discovery").DiscoveryState>("discovery"),
+    ]);
+    const live = offers.filter((o) => !o.expired);
+    const slugs = new Set(live.map((o) => o.slug));
+    return {
+      media: activeMedia(SOURCES, disc?.extra ?? [], disc?.down),
+      official: [...new Set(offers.flatMap((o) => o.sources.filter((s) => s.type === "official").map((s) => new URL(s.url).hostname.replace(/^www\./, ""))))].sort(),
+      brands: live.length + general.brands.filter((b) => !slugs.has(b.key)).length,
+      deals: live.reduce((n, o) => n + o.perks.length, 0) + general.deals.length,
+      branches: countBranches(main, food, drinks),
+    };
+  } catch (e) {
+    if (e instanceof StorageError && process.env.NEXT_PHASE === "phase-production-build") return { media: activeMedia(SOURCES, []), official: [], brands: 0, deals: 0, branches: 0 };
+    throw e;
+  }
+}
+export const getReach = unstable_cache(loadReach, ["reach-v1"], { revalidate: 86400, tags: [OFFERS_TAG] });
 
 /** 手搖品牌的分店：沒有壽星優惠的（OpenStreetMap）＋有壽星優惠的（沿用分店資料） */
 async function loadDrinkRows(): Promise<[string, string, string, string, number, number][]> {

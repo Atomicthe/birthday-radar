@@ -1,27 +1,14 @@
 "use client";
 
-import Link from "next/link";
 import { useMemo, useState } from "react";
 import { CATEGORIES, CATEGORY_GROUPS, GIFTS, STYLES, giftKinds, isFood, type Category, type GiftKind, type Offer } from "@/lib/offers";
-import { filterOffers, type Ctx, type F } from "@/lib/filter";
+import { filterOffers, NO_BIRTHDAY, type Ctx, type F } from "@/lib/filter";
 import { useWhere } from "@/lib/prefs";
 import { WherePicker, Sheet } from "./WhereSheet";
+import { WizCards, WizFab, WizHead } from "./WizardParts";
 
 type Opt = { key: string; emoji: string; label: string; apply?: (f: F) => F; href?: string; note?: string };
 type Step = { id: string; q: string; sub?: string; skip: (f: F) => boolean; options: (f: F) => Opt[] };
-
-/** 魔法棒＋星星：「幫我選」的固定圖示（不用表情符號，各平台長得一樣） */
-function WandIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <path d="M4 20 14.5 9.5" />
-      <path d="m13 8 3 3" />
-      <path d="M18 2.5v3M16.5 4h3" />
-      <path d="M20 9.5v2M19 10.5h2" />
-      <path d="M9.5 3v2M8.5 4h2" />
-    </svg>
-  );
-}
 
 const GROUP_EMOJI = { food: "🍽️", sweet: "🍰", life: "🎡" } as const;
 
@@ -51,8 +38,9 @@ export default function Wizard({ offers, f, setF, ctx, party, roomData = false }
         id: "who",
         q: "這次是？",
         skip: () => party,
-        options: () => [
-          { key: "self", emoji: "🎂", label: "壽星去吃", apply: (x) => x },
+        options: (x) => [
+          { key: "self", emoji: "🎂", label: "壽星去吃", apply: (y) => y },
+          { key: "none", emoji: "🍽️", label: "沒有壽星，找一般優惠", href: `/deals?pick=1${x.cat ? `&cat=${x.cat}` : ""}` },
           { key: "party", emoji: "🍻", label: "揪朋友、同事聚餐", href: "/party" },
           { key: "cake", emoji: "🍰", label: "找生日蛋糕", href: "/cake" },
         ],
@@ -63,13 +51,13 @@ export default function Wizard({ offers, f, setF, ctx, party, roomData = false }
         skip: () => !party,
         options: () => [
           { key: "y", emoji: "🎂", label: "有壽星", apply: (x) => ({ ...x, hasBirthday: true }) },
-          { key: "n", emoji: "🍻", label: "沒有，單純聚餐", apply: (x) => ({ ...x, hasBirthday: false }) },
+          { key: "n", emoji: "🍻", label: "沒有，單純聚餐", apply: (x) => ({ ...x, ...NO_BIRTHDAY }) },
         ],
       },
       {
         id: "people",
         q: "大概幾個人？",
-        skip: () => !party,
+        skip: (x) => !party || !x.hasBirthday, // 人數限制是壽星優惠的條件
         options: () => [
           { key: "4", emoji: "👥", label: "2～4 人", apply: (x) => ({ ...x, people: 4 }) },
           { key: "8", emoji: "👨‍👩‍👧‍👦", label: "5～8 人", apply: (x) => ({ ...x, people: 8 }) },
@@ -220,28 +208,9 @@ export default function Wizard({ offers, f, setF, ctx, party, roomData = false }
 
   return (
     <>
-      <button
-        type="button"
-        onClick={start}
-        className="wiz-fab fixed bottom-[calc(env(safe-area-inset-bottom)+92px)] right-4 z-40 flex items-center gap-2 rounded-full bg-gradient-to-br from-accent to-[color-mix(in_srgb,var(--c-accent)_70%,#000)] py-2 pl-2 pr-4 text-sm font-semibold text-white shadow-lg shadow-accent/30 ring-1 ring-white/20 transition hover:scale-105 active:scale-95 md:bottom-8"
-        aria-label="幫我選"
-      >
-        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-white/20">
-          <WandIcon />
-        </span>
-        幫我選
-      </button>
+      <WizFab onClick={start} />
       <Sheet open={open} onClose={() => setOpen(false)} title="✨ 幫我選">
-        <div className="mb-3 flex items-center justify-between text-xs text-mute">
-          <span>
-            符合 <b className="text-base text-accent">{results.length}</b> 家
-          </span>
-          {history.length > 0 && (
-            <button type="button" onClick={back} className="underline">
-              ← 上一題
-            </button>
-          )}
-        </div>
+        <WizHead n={results.length} onBack={history.length ? back : undefined} />
         {step?.id === "where" ? (
           <div className="space-y-2">
             <p className="text-lg font-bold">{step.q}</p>
@@ -254,23 +223,7 @@ export default function Wizard({ offers, f, setF, ctx, party, roomData = false }
               <p className="text-lg font-bold">{step.q}</p>
               {step.sub && <p className="text-xs text-mute">{step.sub}</p>}
             </div>
-            <div className="grid grid-cols-2 gap-2.5">
-              {options.map((o) =>
-                o.href ? (
-                  <Link key={o.key} href={o.href} onClick={() => setOpen(false)} className="wiz-card flex flex-col items-start gap-1 rounded-3xl border border-oat-300 bg-card p-4 text-left">
-                    <span className="text-3xl">{o.emoji}</span>
-                    <span className="font-semibold">{o.label}</span>
-                    <span className="text-[11px] text-mute">換一頁 →</span>
-                  </Link>
-                ) : (
-                  <button key={o.key} type="button" onClick={() => pick(o)} className="wiz-card flex flex-col items-start gap-1 rounded-3xl border border-oat-300 bg-card p-4 text-left">
-                    <span className="text-3xl">{o.emoji}</span>
-                    <span className="font-semibold">{o.label}</span>
-                    <span className="text-[11px] text-mute">{o.n} 家</span>
-                  </button>
-                ),
-              )}
-            </div>
+            <WizCards options={options} onPick={pick} onLeave={() => setOpen(false)} />
             <button type="button" onClick={finish} className="w-full rounded-2xl border border-oat-300 py-2.5 text-sm text-mute">
               不用再問了，直接看 {results.length} 家
             </button>
@@ -289,7 +242,7 @@ export default function Wizard({ offers, f, setF, ctx, party, roomData = false }
               ))}
             </div>
             {!results.length && <p className="text-sm text-mute">條件太多了，按「上一題」放寬一點。</p>}
-            <button type="button" onClick={finish} className="w-full rounded-2xl bg-accent py-3 font-semibold text-white">
+            <button type="button" onClick={finish} className="w-full rounded-2xl bg-accent py-3 font-semibold text-on-accent">
               看結果
             </button>
           </div>

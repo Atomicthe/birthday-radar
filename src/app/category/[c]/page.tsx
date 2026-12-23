@@ -20,7 +20,7 @@ export async function generateMetadata({ params }: { params: Promise<{ c: string
   const cat = CATEGORIES[c as Category];
   if (!cat) return {};
   const offers = await getOffers();
-  const empty = !offers.some((o) => o.category === c);
+  const empty = !offers.some((o) => !o.expired && o.category === c);
   return {
     ...(empty && { robots: { index: false } }),
     title: `${cat.seo}整理：低消、人數、會員條件一次看`,
@@ -33,7 +33,7 @@ export default async function CategoryPage({ params }: { params: Promise<{ c: st
   const c = (await params).c as Category;
   const cat = CATEGORIES[c];
   if (!cat) notFound();
-  const list = sortOffers((await getOffers()).filter((o) => o.category === c));
+  const list = sortOffers((await getOffers()).filter((o) => !o.expired && o.category === c));
   return (
     <div className="space-y-4">
       <JsonLd data={[itemListLd(cat.seo, list), crumbsLd([[cat.label, `/category/${c}`]])]} />

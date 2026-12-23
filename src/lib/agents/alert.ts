@@ -7,14 +7,24 @@ import type { RunLog } from "./run";
  * 需要環境變數 BREVO_API_KEY、BREVO_SENDER_EMAIL、ALERT_EMAIL；沒設定就只記在後台。
  * 24 小時內最多寄一封，恢復正常時寄一封通知。
  */
-type AlertState = { lastSent?: string; failing?: boolean };
+type AlertState = { lastSent?: string; failing?: boolean; mailed?: boolean /* 這次出問題有寄過信，恢復時才需要通知 */; sources?: string[] /* 已經寄信提醒過的壞掉來源 */ };
 
-function problem(log: RunLog, prev: RunLog[]): string | null {
-  if (log.errors.some((e) => e.startsWith("流程中斷"))) return log.errors.join("\n");
+const broken = (r: RunLog) => r.errors.some((e) => e.startsWith("流程中斷"));
+const aiFailed = (r: RunLog) => r.queueLeft > 0 && r.offersFound === 0 && r.errors.some((e) => e.startsWith("AI"));
+
+/**
+ * 要不要寄警告。一天會跑很多輪，偶爾一輪失敗下一輪就會自己補回來，不用吵人：
+ * - 流程中斷：連續兩輪（讀不到以前的紀錄＝資料庫可能掛了，直接算）
+ * - AI：連續失敗滿 24 小時（免費額度每天重置，撐過一天還是失敗，多半是金鑰有問題）
+ */
+export function problem(log: RunLog, prev: RunLog[]): string | null {
+  if (broken(log) && (!prev.length || broken(prev[0]))) return log.errors.join("\n");
   if (log.feeds.length && log.feeds.every((f) => !f.ok)) return "所有媒體來源都讀取失敗";
-  // 連續 3 天有待讀文章卻一篇都沒讀成功（多半是 Gemini 金鑰或額度問題）
-  const recent = [log, ...prev].slice(0, 3);
-  if (recent.length === 3 && recent.every((r) => r.queueLeft > 0 && r.offersFound === 0 && r.errors.some((e) => e.startsWith("AI")))) return `連續 3 次 AI 整理失敗：${log.errors.slice(0, 3).join("；")}`;
+  const all = [log, ...prev];
+  const n = all.findIndex((r) => !aiFailed(r));
+  const streak = n < 0 ? all : all.slice(0, n);
+  const hours = streak.length ? (Date.parse(log.at) - Date.parse(streak[streak.length - 1].at)) / 3600_000 : 0;
+  if (streak.length >= 3 && hours >= 24) return `AI 整理已經連續失敗 ${Math.round(hours)} 小時（${streak.length} 輪）：${log.errors.slice(0, 3).join("；")}`;
   return null;
 }
 
@@ -40,18 +50,32 @@ export async function sendMail(subject: string, text: string): Promise<{ ok: boo
   }
 }
 
+let sentHere = 0; // 資料庫掛掉時記不住寄信時間，至少同一個程序裡 24 小時只寄一次
+
 export async function sendAlert(log: RunLog, prev: RunLog[]) {
   const issue = problem(log, prev);
-  // 資料庫連不上時讀不到上次寄信時間，就直接寄（排程一天只跑一次，不會洗信箱）
   const state: AlertState = (await readJson<AlertState>("alert").catch(() => null)) ?? {};
   const send = (subject: string, text: string) => sendMail(subject, text).then((r) => r.ok);
   if (issue) {
-    const recent = state.lastSent && Date.now() - Date.parse(state.lastSent) < 24 * 3600_000;
-    if (!recent && (await send("⚠️ 壽星雷達每日流程出問題", `${issue}\n\n時間：${log.at}\n請到後台 /admin 查看。`))) state.lastSent = new Date().toISOString();
+    const recent = Date.now() - Math.max(sentHere, Date.parse(state.lastSent ?? "") || 0) < 24 * 3600_000;
+    if (!recent && (await send("⚠️ 壽星雷達每日流程出問題", `${issue}\n\n時間：${log.at}\n請到後台 /admin 查看。`))) {
+      sentHere = Date.now();
+      state.lastSent = new Date().toISOString();
+      state.mailed = true;
+    }
     state.failing = true;
   } else if (state.failing) {
-    await send("✅ 壽星雷達已恢復正常", `每日流程恢復正常。\n時間：${log.at}`);
+    if (state.mailed) await send("✅ 壽星雷達已恢復正常", `每日流程恢復正常。\n時間：${log.at}`);
     state.failing = false;
+    state.mailed = false;
+  }
+  // 單一來源壞掉：不急，每個來源只寄一次；恢復後再壞才會再寄
+  if (log.feeds.length) {
+    const down = log.down ?? [];
+    const told = (state.sources ?? []).filter((id) => down.some((d) => d.id === id));
+    const fresh = down.filter((d) => !told.includes(d.id));
+    if (fresh.length && (await send(`壽星雷達：${fresh.length} 個新聞來源失效`, `${fresh.map((d) => `・${d.name}（${d.since} 起）：${d.why}`).join("\n")}\n\n其他來源照常運作。有空時換成新的 RSS 網址即可（src/lib/agents/sources.ts）。`))) told.push(...fresh.map((d) => d.id));
+    state.sources = told;
   }
   await writeJson("alert", state).catch(() => {});
 }

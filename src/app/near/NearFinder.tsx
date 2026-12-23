@@ -79,7 +79,7 @@ export default function NearFinder({ offers }: { offers: Offer[] }) {
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span className="text-mute">範圍</span>
           {RADII.map((r) => (
-            <button key={r} type="button" onClick={() => setRadius(r)} className={`rounded-full border px-3 py-1 transition ${radius === r ? "border-accent bg-accent text-white" : "border-oat-300 bg-card"}`}>
+            <button key={r} type="button" onClick={() => setRadius(r)} className={`rounded-full border px-3 py-1 transition ${radius === r ? "border-accent bg-accent text-on-accent" : "border-oat-300 bg-card"}`}>
               {r} 公里
             </button>
           ))}
@@ -104,7 +104,7 @@ export default function NearFinder({ offers }: { offers: Offer[] }) {
             <div className="space-y-2 text-sm text-mute">
               <p>這個範圍內還沒有已知位置的分店。</p>
               {nextRadius && (
-                <button type="button" onClick={() => setRadius(nextRadius)} className="rounded-full bg-accent px-4 py-2 font-medium text-white">
+                <button type="button" onClick={() => setRadius(nextRadius)} className="rounded-full bg-accent px-4 py-2 font-medium text-on-accent">
                   放大到 {nextRadius} 公里
                 </button>
               )}

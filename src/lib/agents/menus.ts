@@ -17,7 +17,7 @@ import { allowedByRobots, getText, htmlToText, linksOf } from "./web";
  */
 
 export type MenuItem = { name: string; m?: number; l?: number; one?: number; hot?: boolean; cat?: string; sec?: string };
-export type MenuImage = { url: string; etag?: string; lastModified?: string; hash?: string; region?: Region; readAt?: string; items?: MenuItem[]; rules?: MenuRules; note?: string };
+export type MenuImage = { url: string; etag?: string; lastModified?: string; hash?: string; region?: Region; readAt?: string; items?: MenuItem[]; rules?: MenuRules; note?: string; goneAt?: string /* 官網上第一次找不到這張圖的日期 */ };
 export type BrandMenu = {
   page?: string; // 菜單網頁
   checkAt?: string; // 上次輕量檢查（日期）
@@ -44,6 +44,7 @@ const REGION_HINT: [Region, RegExp][] = [
   ["east", /東部|東區|花蓮|台東|臺東|east|_e\b|-e\b/i],
 ];
 const MAX_IMAGES = 6;
+const daysSince = (from: string, today: string) => (Date.parse(today) - Date.parse(from)) / 86400_000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** 檔名、說明文字、所在分頁標題裡的地區線索 */
@@ -159,8 +160,10 @@ const PROMPT = (brand: string, hint: string) => `這是台灣手搖飲品牌「$
 async function checkImage(ai: GeminiSession, brand: string, img: MenuImage, hint: string, today: string, force = false): Promise<{ read: boolean; failed: boolean; changed: boolean }> {
   if (!(await allowedByRobots(img.url))) return { read: false, failed: false, changed: false };
   const headers: Record<string, string> = { "user-agent": UA };
-  if (img.etag && !force) headers["if-none-match"] = img.etag;
-  if (img.lastModified && !force) headers["if-modified-since"] = img.lastModified;
+  // 還沒成功讀過（沒有指紋）就不能問「有沒有更新」：上次 AI 剛好失敗的話，伺服器只會一直回「沒更新」，這張就永遠讀不到
+  const fresh = !force && Boolean(img.hash);
+  if (img.etag && fresh) headers["if-none-match"] = img.etag;
+  if (img.lastModified && fresh) headers["if-modified-since"] = img.lastModified;
   const res = await fetch(img.url, { headers, signal: AbortSignal.timeout(30_000), cache: "no-store" });
   if (res.status === 304) return { read: false, failed: false, changed: false };
   if (res.status !== 200) {
@@ -168,18 +171,24 @@ async function checkImage(ai: GeminiSession, brand: string, img: MenuImage, hint
     return { read: false, failed: false, changed: false };
   }
   const buf = Buffer.from(await res.arrayBuffer());
-  img.etag = res.headers.get("etag") ?? undefined;
-  img.lastModified = res.headers.get("last-modified") ?? undefined;
+  const mark = () => {
+    img.etag = res.headers.get("etag") ?? undefined;
+    img.lastModified = res.headers.get("last-modified") ?? undefined;
+  };
   if (buf.length > 6_000_000 || buf.length < 8_000) {
     img.note = buf.length < 8_000 ? "圖片太小（不是菜單）" : "圖片太大";
     return { read: false, failed: false, changed: false };
   }
   const hash = createHash("sha1").update(buf).digest("hex");
-  if (hash === img.hash && !force) return { read: false, failed: false, changed: false };
+  if (hash === img.hash && !force) {
+    mark();
+    return { read: false, failed: false, changed: false };
+  }
   const mimeType = (res.headers.get("content-type") ?? "").split(";")[0] || (/\.png/i.test(img.url) ? "image/png" : /\.webp/i.test(img.url) ? "image/webp" : "image/jpeg");
   // 看圖：Lite 先（快、額度多），不開思考，每次最多等 45 秒
   const r = await ai.json<Read>(PROMPT(brand, hint), ITEM_SCHEMA, { images: [{ mimeType, data: buf.toString("base64") }], timeoutMs: 45_000 });
   if (!r.data) return { read: true, failed: true, changed: false };
+  mark();
   img.hash = hash;
   img.readAt = today;
   const items = r.data.isMenu ? clean(r.data.items) : [];
@@ -247,22 +256,26 @@ export async function checkMenus(ai: GeminiSession, drinks: DrinkState, menus: M
         const sig = createHash("sha1").update(textPages.map((p) => htmlToText(p.html).text).join("\n")).digest("hex");
         if (sig !== m.textSig || redo) {
           const groups: BrandMenu["textItems"] = [];
+          let missed = false;
           for (const p of textPages) {
             const r = await ai.json<Read>(PROMPT(b.name, `${p.title} ${p.url}`) + `\n\n網頁文字：\n${htmlToText(p.html).text.slice(0, 15000)}`, ITEM_SCHEMA, { preferFlash: true });
             read++;
             if (!r.data) {
               failed++;
               redoFailed = true;
+              missed = true;
               continue;
             }
             const items = r.data.isMenu ? clean(r.data.items) : [];
             if (items.length) groups.push({ region: r.data.region !== "unknown" ? r.data.region : (regionHint(p.title, p.url) ?? "unknown"), items, rules: cleanRules(r.data) });
           }
-          if (groups.length) {
+          // 有一頁沒讀成功：原本有完整的就先留著，沒有才先用讀到的；不記指紋，下次整份重讀
+          if (groups.length && (!missed || !m.textItems?.length)) {
             m.textItems = groups;
-            m.textSig = sig;
             brandChanged = true;
           }
+          // 都讀完了就記指紋（AI 說不是菜單也記，內容沒變不用每天重問）
+          m.textSig = missed ? undefined : sig;
         }
       }
       // ② 菜單圖片：網址清單有變就更新；同網址用 ETag／修改時間問有沒有更新
@@ -275,7 +288,8 @@ export async function checkMenus(ai: GeminiSession, drinks: DrinkState, menus: M
       // 網址後面的 ?t=亂數 每次都不同（防快取），比對時去掉，才能沿用上次的指紋
       const bare = (u: string) => u.replace(/\?.*$/, "");
       const keep = new Map(m.images.map((i) => [bare(i.url), i]));
-      m.images = found.map((f) => ({ ...(keep.get(bare(f.url)) ?? {}), url: f.url }));
+      const missing = m.images.filter((i) => i.items?.length && !found.some((f) => bare(f.url) === bare(i.url)));
+      m.images = found.map((f) => ({ ...(keep.get(bare(f.url)) ?? {}), url: f.url, goneAt: undefined }));
       for (const f of found) {
         if (timeLeft() < 120_000 || !aiOk()) {
           redoFailed = true;
@@ -292,6 +306,15 @@ export async function checkMenus(ai: GeminiSession, drinks: DrinkState, menus: M
         }
         if (r.changed) brandChanged = true;
         await sleep(800);
+      }
+      // 官網少載到一頁或圖片晚出現時，不要讓整份價錢消失：先留 7 天；讀到新的價目表就換掉
+      if (missing.length && !m.images.some((i) => i.items?.length && i.readAt === today)) m.images.push(...missing.map((i) => ({ ...i, goneAt: i.goneAt ?? today })).filter((i) => daysSince(i.goneAt, today) < 7));
+      else if (missing.length) brandChanged = true;
+      // 官網改成只放圖片菜單：舊的文字價錢不再留著
+      if (m.textItems?.length && !textPages.length && m.images.some((i) => i.items?.length && !i.goneAt)) {
+        m.textItems = undefined;
+        m.textSig = undefined;
+        brandChanged = true;
       }
       if (redo && !redoFailed) {
         m.v = MENU_V;

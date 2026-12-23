@@ -13,6 +13,7 @@ import { chainStats, type ChainState } from "@/lib/agents/chains";
 import type { Traffic } from "@/lib/agents/traffic";
 import type { ArticleState } from "@/lib/agents/writer";
 import type { DrinkState } from "@/lib/agents/drinks";
+import type { FoodDealState } from "@/lib/agents/food-deals";
 import type { MenuState } from "@/lib/agents/menus";
 import HealthPanel from "./HealthPanel";
 import SafetyPanel from "./SafetyPanel";
@@ -42,10 +43,11 @@ export default async function AdminPage() {
     traffic: Traffic | null;
     articles: ArticleState | null;
     drinks: DrinkState | null;
+    food: FoodDealState | null;
     menus: MenuState | null;
-  } = { offers: null, runs: null, queue: null, seen: null, history: null, usage: null, signals: null, branches: null, official: null, discovery: null, governor: null, chains: null, traffic: null, articles: null, drinks: null, menus: null };
+  } = { offers: null, runs: null, queue: null, seen: null, history: null, usage: null, signals: null, branches: null, official: null, discovery: null, governor: null, chains: null, traffic: null, articles: null, drinks: null, food: null, menus: null };
   try {
-    const [offers, runs, queue, seen, history, usage, signals, branches, official, discovery, governor, chains, traffic, articles, drinks, menus] = await Promise.all([
+    const [offers, runs, queue, seen, history, usage, signals, branches, official, discovery, governor, chains, traffic, articles, drinks, food, menus] = await Promise.all([
       readJson<Offer[]>(K.offers),
       readJson<RunLog[]>(K.runs),
       readJson<QueueItem[]>(K.queue),
@@ -61,9 +63,10 @@ export default async function AdminPage() {
       readJson<Traffic>("traffic"),
       readJson<ArticleState>(K.articles),
       readJson<DrinkState>(K.drinks),
+      readJson<FoodDealState>(K.foodDeals),
       readJson<MenuState>(K.menus),
     ]);
-    data = { offers, runs, queue, seen, history, usage, signals, branches, official, discovery, governor, chains, traffic, articles, drinks, menus };
+    data = { offers, runs, queue, seen, history, usage, signals, branches, official, discovery, governor, chains, traffic, articles, drinks, food, menus };
   } catch (e) {
     error = (e as Error).message;
   }
@@ -83,7 +86,7 @@ export default async function AdminPage() {
       <p className="text-xs text-mute">資料庫：{storeKind() === "postgres" ? "Neon Postgres" : "本機檔案 .data/"}・自動流程：GitHub Actions（觸發後每小時一輪，最多連跑 5.5 小時）</p>
       {error && <p className="rounded-xl bg-red-100 p-3 text-red-800">⚠️ 資料庫讀取失敗：{error}</p>}
 
-      <div className="grid gap-3 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {[
           ["收錄品牌", offers.length],
           ["多來源／官方", `${trust.multi}／${trust.official}`],
@@ -113,6 +116,8 @@ export default async function AdminPage() {
           deals: (data.drinks?.deals ?? []).length,
           news: (data.drinks?.news ?? []).length,
           menus: Object.values(data.menus ?? {}).filter((m) => m.images.some((i) => i.items?.length) || m.textItems?.length).length,
+          general: (data.food?.deals ?? []).length,
+          generalBrands: Object.keys(data.food?.brands ?? {}).length,
           drinkBrands: Object.keys(data.drinks?.brands ?? {}).length,
         }}
       />
@@ -168,7 +173,7 @@ export default async function AdminPage() {
             const f = data.runs?.find((r) => r.feeds.length)?.feeds.find((x) => x.id === s.id);
             return (
               <li key={s.id}>
-                {f ? (f.ok ? "🟢" : "🔴") : "⚪"} {s.name}：{f ? (f.ok ? `${f.items} 篇，相關 ${f.hits}` : f.error) : "尚未讀取"}
+                {f ? (f.ok ? "🟢" : "🔴") : "⚪"} {s.name}：{f ? (f.ok ? f.note ?? `${f.items} 篇，相關 ${f.hits}` : `${f.error}${data.discovery?.down?.[s.id] ? `（${data.discovery.down[s.id].since} 起）` : ""}`) : "尚未讀取"}
               </li>
             );
           })}

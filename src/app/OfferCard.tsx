@@ -1,11 +1,15 @@
 import Link from "next/link";
+import type { Deal } from "@/lib/deals";
+import BrandDeals from "./BrandDeals";
+import { DealSources } from "./DealLine";
 import NearestBranches from "./NearestBranches";
 import PickButton from "./PickButton";
 import ReportBox from "./ReportBox";
 import ShareCard from "./ShareCard";
+import EndsNote from "./EndsNote";
 import MemberRow from "./MemberRow";
 import { offerCardSpec } from "@/lib/share";
-import { agoLabel, CATEGORIES, CLAIM_WAYS, claimWays, costOf, COST_LABEL, daysAgo, DIET_LABEL, periodLabel, reqOf, trustOf, type Offer } from "@/lib/offers";
+import { agoLabel, birthMonths, CATEGORIES, CLAIM_WAYS, claimWays, costOf, COST_LABEL, daysAgo, DIET_LABEL, ended, periodLabel, reqOf, trustOf, type Offer } from "@/lib/offers";
 
 export function mapsUrl(o: Offer, where = "") {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${o.brand.split("／")[0]} ${where}`.trim())}`;
@@ -13,7 +17,7 @@ export function mapsUrl(o: Offer, where = "") {
 
 const ROOM_LABEL = { yes: "有包廂", some: "部分分店有包廂", no: "無包廂" } as const;
 
-export function PartyChips({ o }: { o: Offer; compact?: boolean }) {
+export function PartyChips({ o }: { o: Offer }) {
   const p = o.party ?? {};
   const chips: { t: string; known: boolean }[] = [];
   if (p.minSpend) chips.push({ t: `低消 $${p.minSpend.toLocaleString()}`, known: true });
@@ -61,7 +65,7 @@ export function VerifyBadge({ o }: { o: Offer }) {
   const cls = "shrink-0 rounded-lg px-2 py-0.5 text-[11px] font-medium";
   if (t === "official") return <span className={`${cls} bg-leaf/15 text-leaf`}>✓ 官方查證</span>;
   if (t === "multi") return <span className={`${cls} bg-sky/12 text-sky`} title={tip}>{o.sources.length} 個來源</span>;
-  if (t === "stale") return <span className={`${cls} bg-oat-200 text-mute`} title={tip}>可能已過期</span>;
+  if (t === "stale") return <span className={`${cls} bg-oat-200 text-mute`} title={tip}>{ended(o) ? "活動已結束" : "可能已過期"}</span>;
   return <span className={`${cls} bg-warn-bg text-warn`} title={tip}>待查證</span>;
 }
 
@@ -103,7 +107,7 @@ const ADV = (a: NonNullable<Offer["advance"]>[number]) =>
   a.kind === "beforeMonth" ? "生日月前" : a.kind === "prevMonthDay" ? `前一個月 ${a.day} 日前` : `${a.days} 天前`;
 
 /** 優惠卡片：點卡片任何地方，直接在卡片內往下展開完整條件 */
-export default function OfferCard({ o, branchCount, near, noBirthday = false }: { o: Offer; branchCount?: number; near?: string; /** 聚餐沒有壽星：以聚餐資訊為主 */ noBirthday?: boolean }) {
+export default function OfferCard({ o, branchCount, near, noBirthday = false, deals, day = "" }: { o: Offer; branchCount?: number; near?: string; /** 聚餐沒有壽星：以聚餐資訊和一般優惠為主 */ noBirthday?: boolean; deals?: Deal[]; day?: string }) {
   const cat = CATEGORIES[o.category] ?? CATEGORIES.restaurant;
   return (
     <details className="expand reveal group w-full min-w-0 rounded-3xl border border-oat-300/70 bg-card shadow-[0_1px_2px_rgb(0_0_0/0.04)] backdrop-blur transition hover:border-accent/40 hover:shadow-md open:border-accent/40 open:shadow-md">
@@ -115,6 +119,7 @@ export default function OfferCard({ o, branchCount, near, noBirthday = false }: 
               <h3 className="text-[15px] font-bold leading-snug sm:text-base">{o.brand}</h3>
               <VerifyBadge o={o} />
             </div>
+            {birthMonths(o).length > 0 && <p className="mt-0.5 text-xs font-medium text-warn">📅 只限 {birthMonths(o).join("、")} 月壽星</p>}
             <p className="mt-0.5 truncate text-xs text-mute">
               {cat.label}
               {o.group ? `・${o.group}` : ""}
@@ -124,7 +129,10 @@ export default function OfferCard({ o, branchCount, near, noBirthday = false }: 
         </header>
 
         {noBirthday ? (
-          <PartyChips o={o} />
+          <>
+            <PartyChips o={o} />
+            {deals?.length ? <BrandDeals deals={deals} day={day} title="現在的優惠（不用生日）" link={false} /> : null}
+          </>
         ) : (
         <ul className="space-y-1.5">
           {o.perks.map((p, i) => (
@@ -140,7 +148,7 @@ export default function OfferCard({ o, branchCount, near, noBirthday = false }: 
           {o.diet && o.diet !== "normal" && <span className="rounded-lg bg-leaf/12 px-2 py-0.5 text-[11px] font-medium text-leaf">{DIET_LABEL[o.diet]}</span>}
           {!noBirthday && <ReqChips o={o} />}
           {!noBirthday && <CostChip o={o} />}
-          {!noBirthday && <PartyChips o={o} compact />}
+          {!noBirthday && <PartyChips o={o} />}
         </div>
 
         <div className="flex items-center justify-between text-xs font-medium text-mute">
@@ -150,6 +158,7 @@ export default function OfferCard({ o, branchCount, near, noBirthday = false }: 
       </summary>
         <div className="space-y-3 border-t border-oat-300/60 px-4 pb-4 pt-3 text-sm sm:px-5">
           <NearestBranches slug={o.slug} brand={o.brand} sweet={o.category === "dessert" || o.category === "bakery"} />
+          {noBirthday && deals?.length ? <DealSources deals={deals} /> : null}
           {noBirthday && (
             <div className="rounded-2xl bg-oat-200/70 p-3">
               <p className="mb-1 text-xs font-semibold text-mute">🎂 壽星優惠（這次沒有壽星，不適用）</p>
@@ -197,7 +206,6 @@ export default function OfferCard({ o, branchCount, near, noBirthday = false }: 
               ))}
             </dl>
           ) : null}
-          <PartyChips o={o} />
           {o.party?.roomSrc && (
             <p className="text-[11px] text-mute">
               包廂資訊出處：
@@ -218,7 +226,12 @@ export default function OfferCard({ o, branchCount, near, noBirthday = false }: 
             </div>
           ) : null}
           {o.doubtAt && <p className="text-xs text-warn">⚠️ 有網友回報可能已經沒有了，正在重新查證，去之前請先向店家確認。</p>}
-          {o.validUntil && <p className="text-xs text-mute">活動到 {o.validUntil}</p>}
+          {o.validUntil && (
+            <p className="text-xs text-mute">
+              活動到 {o.validUntil}
+              {ended(o) ? "，已經結束；新的一檔公布後會自動更新" : <EndsNote until={o.validUntil} />}
+            </p>
+          )}
           <Freshness o={o} />
           <p className="text-xs text-mute">
             來源：
@@ -226,7 +239,7 @@ export default function OfferCard({ o, branchCount, near, noBirthday = false }: 
               <span key={s.url}>
                 {i > 0 && "、"}
                 <a href={s.url} target="_blank" rel="noopener noreferrer" className="underline">
-                  {s.type === "official" ? "官網" : s.site?.replace(/^www\./, "") ?? "媒體"}（{s.date}）
+                  {s.type === "official" ? "官網" : s.site?.replace(/^www\./, "") ?? "媒體"}（{s.undated ? "日期不明" : s.date}）
                 </a>
               </span>
             ))}

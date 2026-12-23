@@ -55,7 +55,7 @@ export default async function ArticlePage({ params }: { params: Promise<{ slug: 
   return (
     <article className="mx-auto max-w-2xl space-y-5">
       <JsonLd data={[ld, crumbsLd([["壽星雷達報", "/news"], [a.title, `/news/${a.slug}`]])]} />
-      <nav className="text-xs text-mute">
+      <nav aria-label="目前位置" className="text-xs text-mute">
         <Link href="/news" className="underline">
           壽星雷達報
         </Link>{" "}
@@ -70,7 +70,7 @@ export default async function ArticlePage({ params }: { params: Promise<{ slug: 
           {a.date.replace(/-/g, "/")}・{SITE_NAME}
         </p>
         {a.layout?.length ? <p className="leading-relaxed text-mute">{a.desc}</p> : <p className="rounded-2xl bg-accent-50 p-3 text-sm">💡 {a.desc}</p>}
-        <ShareCard spec={articleCardSpec(a, TONE[a.kind] ?? TONE.daily)} label="🖼️ 分享這篇的字卡" className="rounded-full border border-oat-300 bg-card px-3 py-1.5 text-sm hover:border-accent" />
+        <ShareCard spec={articleCardSpec(a, TONE[a.kind] ?? TONE.daily)} label="📤 分享這篇" className="rounded-full border border-oat-300 bg-card px-3 py-1.5 text-sm hover:border-accent" />
       </header>
       <EndedNotice ends={dealEnds(a)} />
       {prev && (
@@ -95,7 +95,7 @@ export default async function ArticlePage({ params }: { params: Promise<{ slug: 
       <ArticleBody a={a} />
       <div className="flex flex-col items-center gap-2 rounded-3xl bg-accent-50 p-4 text-center text-sm">
         <p className="font-semibold">🎉 覺得有用？傳給要過生日的朋友</p>
-        <ShareCard spec={articleCardSpec(a, TONE[a.kind] ?? TONE.daily)} label="🖼️ 做成字卡分享" className="rounded-full bg-accent px-4 py-2 font-semibold text-white" />
+        <ShareCard spec={articleCardSpec(a, TONE[a.kind] ?? TONE.daily)} label="📤 分享給朋友" className="rounded-full bg-accent px-4 py-2 font-semibold text-on-accent" />
       </div>
       {a.brands.length > 0 && (
         <section className="space-y-2">

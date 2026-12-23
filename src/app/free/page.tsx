@@ -15,7 +15,7 @@ export const metadata: Metadata = {
 
 export default async function FreePage() {
   const all = sortOffers(await getOffers());
-  const offers = all.filter((o) => costOf(o) === "free");
+  const offers = all.filter((o) => !o.expired && costOf(o) === "free");
   const zero = offers.filter(isZeroBar).length;
   return (
     <div className="space-y-5">

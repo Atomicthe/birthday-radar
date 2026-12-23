@@ -17,7 +17,7 @@ export default function NearestBranches({ slug, brand, sweet = false }: { slug: 
     window.addEventListener("br:pos", sync);
     // 卡片第一次展開時才下載分店資料（整頁共用一份），沒展開就不花流量
     const box = ref.current?.closest("details");
-    const load = () => box?.open && loadRows().then(setRows).catch(() => setRows([]));
+    const load = () => box?.open && loadRows().then(setRows).catch(() => {}); // 載不到就先不顯示，下次展開再試
     load();
     box?.addEventListener("toggle", load);
     return () => {

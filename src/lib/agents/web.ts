@@ -132,6 +132,46 @@ export function saneDate(d: string | undefined | null, now = Date.now()): string
   return d.trim();
 }
 
+const ymd = (y: string, m: string, d: string) => (+m >= 1 && +m <= 12 && +d >= 1 && +d <= 31 ? `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}T00:00:00+08:00` : undefined);
+const YMD = "(20[0-2]\\d)\\s*[年/.-]\\s*(\\d{1,2})\\s*[月/.-]\\s*(\\d{1,2})";
+
+/** 網頁沒有標準的日期標記時，找頁面上看得到的發布日（class 有 date/time/publish 的欄位、「發布時間：」、網址裡的日期） */
+export function visibleDate(html: string, url = ""): string | undefined {
+  const now = Date.now();
+  const ok = (d?: string) => (saneDate(d) && Date.parse(d!) <= now + 86400_000 ? d : undefined);
+  const inUrl = url.match(/\/(20[0-2]\d)[/-]?(0[1-9]|1[0-2])[/-]?(0[1-9]|[12]\d|3[01])(?:\/|-|_|$)/);
+  if (inUrl) return ok(ymd(inUrl[1], inUrl[2], inUrl[3]));
+  // 只看標題附近：側欄「熱門文章」也有日期，不是這一篇的
+  const h1 = html.search(/<h1[\s>]/i);
+  if (h1 >= 0) {
+    const near = html.slice(Math.max(0, h1 - 3_000), h1 + 8_000);
+    const m = near.match(new RegExp(`class=["'][^"']*(?:date|time|publish)[^"']*["'][^>]*>\\s*(?:<[^>]+>\\s*)*${YMD}`, "i"));
+    const d = m && ok(ymd(m[1], m[2], m[3]));
+    if (d) return d;
+  }
+  const p = html.match(new RegExp(`(?:發布|發佈|刊登|上稿|出刊)(?:時間|日期|於)?\\s*[：:]?\\s*(?:<[^>]+>\\s*)*${YMD}`));
+  return (p && ok(ymd(p[1], p[2], p[3]))) || undefined;
+}
+
+/** 搜尋結果頁、標籤頁：只拿來找文章連結，不能當成一篇文章讀（內容是很多篇的摘要，日期也不對） */
+export const isListing = (url: string) => /[?&](?:q|s|k|keyword|query)=|\/search(?:[/?]|$)|\/(?:tags?|hashtag|keyword|topics?|label)\//i.test(url);
+
+const DAY = 86400_000;
+const taipei = (t: number) => new Date(t + 8 * 3600_000).toISOString().slice(0, 10);
+/**
+ * 這篇文章是哪一天的：來源清單給的 → 網頁標的 → 看得到的發布日 → 內文寫的最後日期（一個月前就結束＝舊文章）。
+ * 都沒有就是「日期不明」：先用今天，但不能拿來蓋掉有日期的資料（2019 年的舊文曾經因此變成最新的）。
+ */
+export function articleDay(given: string | undefined, html: string, text: string, url: string, today: string): { day: string; undated?: true } {
+  if (given) return { day: given };
+  const d = htmlDate(html) ?? visibleDate(html, url);
+  if (d) return { day: taipei(Date.parse(d)) };
+  const all = [...text.matchAll(new RegExp(YMD, "g"))].flatMap((m) => ymd(m[1], m[2], m[3]) ?? []).map((x) => taipei(Date.parse(x))).sort();
+  const last = all.at(-1);
+  if (last && Date.parse(last) < Date.parse(today) - 30 * DAY) return { day: last };
+  return { day: today, undated: true };
+}
+
 /* ───────── robots.txt ───────── */
 
 type Rules = { allow: string[]; disallow: string[] };
@@ -228,15 +268,28 @@ export function parseFeed(xml: string): { items: FeedItem[]; children: string[] 
   return { items, children };
 }
 
+/** 日期字串 → 台灣的那一天 */
+export const dayOf = (d?: string) => {
+  const t = d ? Date.parse(d) : NaN;
+  return Number.isNaN(t) ? undefined : new Date(t + 8 * 3600_000).toISOString().slice(0, 10);
+};
+
+/** 這份清單裡最新一篇的日期（台灣時間）；都沒寫日期就 undefined */
+export const newestDay = (items: FeedItem[]) =>
+  items.map((i) => dayOf(i.date)).reduce<string | undefined>((a, d) => (d && (!a || d > a) ? d : a), undefined);
+
 /* ───────── 文章內文 ───────── */
+
+const metaOf = (html: string, name: string) =>
+  html.match(new RegExp(`<meta[^>]+(?:property|name|itemprop)=["']${name}["'][^>]*content=["']([^"']+)`, "i"))?.[1] ??
+  html.match(new RegExp(`<meta[^>]+content=["']([^"']+)["'][^>]*(?:property|name|itemprop)=["']${name}["']`, "i"))?.[1];
+/** 網頁標準標記的發布日 */
+export const htmlDate = (html: string) => saneDate(metaOf(html, "article:published_time") ?? metaOf(html, "datePublished") ?? metaOf(html, "pubdate") ?? html.match(/"datePublished"\s*:\s*"([^"]+)"/)?.[1]);
 
 /** HTML → 純文字（只保留內文區塊；用來給 Gemini 讀和查核，不存檔不發布） */
 export function htmlToText(html: string): { text: string; title: string; date?: string } {
-  const meta = (name: string) =>
-    html.match(new RegExp(`<meta[^>]+(?:property|name|itemprop)=["']${name}["'][^>]*content=["']([^"']+)`, "i"))?.[1] ??
-    html.match(new RegExp(`<meta[^>]+content=["']([^"']+)["'][^>]*(?:property|name|itemprop)=["']${name}["']`, "i"))?.[1];
-  const title = decode(meta("og:title") ?? html.match(/<title>([\s\S]*?)<\/title>/i)?.[1] ?? "");
-  const date = saneDate(meta("article:published_time") ?? meta("datePublished") ?? meta("pubdate") ?? html.match(/"datePublished"\s*:\s*"([^"]+)"/)?.[1]);
+  const title = decode(metaOf(html, "og:title") ?? html.match(/<title>([\s\S]*?)<\/title>/i)?.[1] ?? "");
+  const date = htmlDate(html);
   let body = html.replace(/<(script|style|noscript|svg|iframe|nav|footer|header|aside|form)[\s\S]*?<\/\1>/gi, " ");
   const article = body.match(/<article[\s\S]*?<\/article>/i)?.[0];
   if (article && article.length > 2000) body = article;

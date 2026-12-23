@@ -98,7 +98,7 @@ function BlockView({ b, id, date }: { b: Block; id: string; date: string }) {
         <ol className="space-y-2">
           {b.items.map((x, n) => (
             <li key={x} className="flex items-start gap-3">
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-accent text-sm font-bold text-white">{n + 1}</span>
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-accent text-sm font-bold text-on-accent">{n + 1}</span>
               <span className="pt-0.5">{md(splitEmoji(x).text)}</span>
             </li>
           ))}

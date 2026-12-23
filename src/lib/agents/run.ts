@@ -1,29 +1,35 @@
 import { checkMenus, type MenuState } from "./menus";
 import { emptyArticles, writeArticles, type ArticleState } from "./writer";
-import { applyStyles, canonDrinks, DEAL_KEYWORDS, mergeNews, NEWS_KEYWORDS, drinkBranches, emptyDrinks, expireDeals, extractDeals, judgeDrinkChains, mergeDeals, refreshDrinkBrands, stylesTodo, type DrinkState } from "./drinks";
+import { checkDeals, emptyFoodDeals, hasBirthdayToo, isFoodDealTitle, linkFood, mergeFoodDeals, splitDeals, tidyFoodDeals, type FoodDealState } from "./food-deals";
+import { applyStyles, canonDrinks, DEAL_KEYWORDS, mergeNews, NEWS_KEYWORDS, drinkBranches, emptyDrinks, expireDeals, extractDeals, findBrand, judgeDrinkChains, mergeDeals, refreshDrinkBrands, stylesTodo, type DrinkState } from "./drinks";
 import "server-only";
-import { CATEGORIES, isFood, REQ_V, reqOf, STYLES, styleVersion, type Branch, type Offer, type Source } from "../offers";
+import { CATEGORIES, isFood, reqOf, STYLES, styleVersion, type Branch, type Offer, type Source } from "../offers";
 import { SEED_OFFERS } from "../seed";
-import { readJson, tryLock, unlock, writeJson } from "../store";
+import { readJson, readMany, tryLock, unlock, writeJson, writeMany } from "../store";
 import { auditData, checkLinks, joinCoverage, type HealthState } from "./health";
 import { sendAlert } from "./alert";
 import { classifyOffers, classifyStyles, extractOffers, extractRooms } from "./extract";
-import { osmBranches } from "./osm";
+import { judgeReqs, mergeDuplicates } from "./quality";
+import { DATE_FIX_V, queueRewrites, repairDates, type DateFix } from "./dates";
+import { fixDistricts, geocodeDue, geocodeRoads, OSM_BATCH, OSM_V, osmPlaces, syncBranches } from "./osm";
 import { addSearchedBrands, checkChains, classifyChains, emptyChains, findChainSites, refreshChainList, type ChainState } from "./chains";
 import { runGsc, type GscState } from "./gsc";
 import { GeminiSession } from "./gemini";
 import { guardOffer } from "./guard";
-import { findSame, fixPeriod, mergeOffers, type Change } from "./merge";
+import { findSame, fixPeriod, mergeOffers, type Change, missedBrands, applyNext, restoreBase } from "./merge";
+import { recheckUntil, requeueDropped } from "./recheck";
 import { reviewOffers } from "./review";
 import { emptyReports, processReports, type ReportsState, type TipDecision } from "./reports";
 import { recordRun } from "./neon-budget";
 import type { Plan } from "./governor";
 import { pingIndexNow } from "./indexnow";
 import { sitesFromAi, sitesFromArticles, sitesFromWikiSearch } from "./sites";
-import { crawlOfficial, crawlPlan, findWebsites, geocodeRoad, type OfficialState } from "./official";
-import { addCandidates, backfillFromTags, collectTagPages, seedTagPages, emptyDiscovery, pruneSources, recordStat, reviewCandidates, type DiscoveryState } from "./discovery";
-import { FOREIGN, SIGNAL_QUERIES, SOURCES, TITLE_KEYWORDS } from "./sources";
-import { allowedByRobots, getText, htmlToText, linksOf, parseFeed } from "./web";
+import { crawlOfficial, crawlPlan, findWebsites, type OfficialState } from "./official";
+import { addCandidates, backfillFromTags, collectTagPages, dedupeSources, downSources, feedTrouble, markSource, seedTagPages, emptyDiscovery, pruneSources, recordStat, reviewCandidates, type DiscoveryState } from "./discovery";
+import type { DealCat } from "../deals";
+import { siteName } from "../normalize";
+import { FOREIGN, isBirthdayTitle, SIGNAL_QUERIES, SOURCES, TITLE_KEYWORDS } from "./sources";
+import { dayOf, newestDay, allowedByRobots, getText, htmlToText, linksOf, parseFeed, articleDay, isListing } from "./web";
 
 /**
  * 總指揮（任務佇列）：依優先順序做事，直到時間或今天的 AI 額度用完。
@@ -52,12 +58,14 @@ export type RunLog = {
   branches: number;
   geocoded: number;
   feeds: { id: string; ok: boolean; items: number; hits: number; error?: string; note?: string }[];
+  /** 內建來源連續壞 3 天以上（寄一次信提醒換網址） */
+  down?: { id: string; name: string; since: string; why: string }[];
   errors: string[];
   notes: string[];
 };
 export type Signal = { site: string; count: number; inSources: boolean };
 
-export const K = { offers: "offers", queue: "queue", seen: "seen", runs: "runs", history: "history", signals: "signals", meta: "meta", official: "official", branches: "branches", discovery: "discovery", chains: "chains", drinks: "drinks", drinkBranches: "drink-branches", menus: "menus", articles: "articles", perkHistory: "perk-history", reports: "reports-state", health: "health" } as const;
+export const K = { offers: "offers", queue: "queue", seen: "seen", runs: "runs", history: "history", signals: "signals", meta: "meta", official: "official", branches: "branches", discovery: "discovery", chains: "chains", drinks: "drinks", drinkBranches: "drink-branches", menus: "menus", articles: "articles", perkHistory: "perk-history", reports: "reports-state", health: "health", foodDeals: "food-deals", foodBranches: "food-branches" } as const;
 
 /** 歷年變化：每個品牌的優惠內容版本（內容變了才多一筆），品牌頁顯示「2026 送 X → 2027 改成 Y」 */
 export type PerkVersion = { since: string; perks: string[]; src?: string };
@@ -81,6 +89,7 @@ export function recordPerkHistory(h: PerkHistory, offers: Offer[], today: string
 }
 
 const MAX_AGE_DAYS = 400; // 太舊的文章不讀
+const UNDATED_DEALS = 10; // 每個來源最多收幾篇沒寫日期的優惠文章
 const DEAL_MAX_AGE_DAYS = 30; // 手搖優惠很快就結束，只讀 30 天內的
 const READ_WORKERS = Number(process.env.READ_WORKERS || 4); // 同時讀幾篇文章
 const VERIFY_WORKERS = Number(process.env.VERIFY_WORKERS || 3); // 同時讀幾個官網
@@ -97,73 +106,90 @@ const hostOf = (u: string) => {
 const pool = (n: number, worker: () => Promise<void>) => Promise.all(Array.from({ length: n }, () => worker()));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const taipeiDay = () => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
-const dayOf = (d?: string) => {
-  const t = d ? Date.parse(d) : NaN;
-  return Number.isNaN(t) ? undefined : new Date(t + 8 * 3600_000).toISOString().slice(0, 10);
-};
 const ageDays = (day: string) => (Date.now() - Date.parse(day)) / 86400_000;
 
 /** 來源的 ETag／Last-Modified（下次帶著問「有沒有變」，沒變對方回 304、不用整份下載） */
-type Validators = Record<string, { etag?: string; lm?: string }>;
+type Validators = Record<string, { etag?: string; lm?: string; newest?: string /* 當時最新一篇的日期：回 304 時才看得出停更 */ }>;
 
-async function discover(seen: Record<string, SeenEntry>, queue: QueueItem[], log: RunLog, disc: DiscoveryState, http: Validators = {}) {
+/** 要不要讀這篇（2026-12-23 用 11 篇比過：舊問法把「樂園 8 月優惠總整理」這種混合文章當成不是，0.08 → 1.00） */
+const ARTICLE_QUESTION =
+  "這篇文章裡，有沒有寫到至少一家台灣的餐廳、店家、飯店、樂園或品牌，給壽星（生日當天、當週或當月的客人）的優惠？只要有一家就算，跟其他促銷寫在同一篇也算。政府補助、名人或公司內部慶生、介紹生日禮物商品、只能刷信用卡才有的，不算。";
+
+export async function discover(seen: Record<string, SeenEntry>, queue: QueueItem[], log: RunLog, disc: DiscoveryState, http: Validators = {}) {
   const inQueue = new Set(queue.map((q) => q.url));
   const today = taipeiDay();
+  dedupeSources(disc);
+  const used = new Set<string>();
+  /** 讀一份清單；跟上次一樣（304）就 items 空、same=true */
+  const load = async (url: string) => {
+    used.add(url);
+    const v = http[url]?.newest === undefined ? undefined : http[url]; // 舊記號沒存最新日期：整份重讀一次，不然停更的看不出來
+    const r = await getText(url, 15_000, { etag: v?.etag, lastModified: v?.lm });
+    if (r.status === 304) return { same: true, items: [], newest: v?.newest || undefined };
+    if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+    const { items } = parseFeed(r.text);
+    const newest = newestDay(items);
+    if (items.length && (r.etag || r.lastModified)) http[url] = { ...(r.etag && { etag: r.etag }), ...(r.lastModified && { lm: r.lastModified }), newest: newest ?? "" };
+    else delete http[url];
+    return { same: false, items, newest };
+  };
   for (const src of [...SOURCES, ...disc.extra]) {
     const extra = disc.extra.find((x) => x.id === src.id);
     const f: RunLog["feeds"][number] = { id: src.id, ok: false, items: 0, hits: 0 };
     try {
       if (!(await allowedByRobots(src.url))) throw new Error("robots.txt 不允許");
-      const v = http[src.url];
-      const r0 = await getText(src.url, 15_000, { etag: v?.etag, lastModified: v?.lm });
-      let { status, text } = r0;
-      if (status === 304) {
-        // 跟上次一樣：沒有新文章，不用下載解析
-        f.ok = true;
-        f.note = "沒變";
-        if (extra) extra.fails = 0;
-        log.feeds.push(f);
-        continue;
-      }
-      if (status !== 200) throw new Error(`HTTP ${status}`);
-      if (r0.etag || r0.lastModified) http[src.url] = { ...(r0.etag && { etag: r0.etag }), ...(r0.lastModified && { lm: r0.lastModified }) };
-      else delete http[src.url];
-      let parsed = parseFeed(text);
-      if (src.index && parsed.children.length) {
-        const items = [];
-        for (const child of parsed.children.slice(0, src.index)) {
-          ({ status, text } = await getText(child));
-          if (status === 200) items.push(...parseFeed(text).items);
-        }
-        parsed = { items, children: [] };
-      }
-      f.items = parsed.items.length;
-      for (const it of parsed.items) {
+      const parts: Awaited<ReturnType<typeof load>>[] = [];
+      if (src.index) {
+        // 索引檔不問「有沒有變」：風傳媒的索引一天才更新一次，裡面的子檔卻每小時都有新文章
+        used.add(src.url);
+        delete http[src.url];
+        const idx = await getText(src.url, 15_000);
+        if (idx.status !== 200) throw new Error(`HTTP ${idx.status}`);
+        const top = parseFeed(idx.text);
+        let why = "";
+        for (const child of top.children.slice(0, src.index)) await load(child).then((r) => parts.push(r), (e) => (why = (e as Error).message));
+        if (!top.children.length) parts.push({ same: false, items: top.items, newest: newestDay(top.items) });
+        if (!parts.length) throw new Error(why || "子清單讀不到");
+      } else parts.push(await load(src.url));
+      const items = parts.flatMap((x) => x.items);
+      const same = parts.every((x) => x.same);
+      f.items = items.length;
+      if (same) f.note = "沒變";
+      let undatedDeals = 0;
+      for (const it of items) {
         if (!it.title || FOREIGN.test(it.url)) continue;
-        // 壽星文章；不是的話，看是不是手搖飲優惠文章（手搖分頁用，只收 30 天內的）
-        const deal = !TITLE_KEYWORDS.test(it.title) && (DEAL_KEYWORDS.test(it.title) || NEWS_KEYWORDS.test(it.title));
-        if (!deal && !TITLE_KEYWORDS.test(it.title)) continue;
+        // 壽星文章；不是的話，看是不是餐飲優惠文章（手搖頁、「沒有壽星」頁用，只收 30 天內的）
+        const deal = !TITLE_KEYWORDS.test(it.title) && (DEAL_KEYWORDS.test(it.title) || NEWS_KEYWORDS.test(it.title) || isFoodDealTitle(it.title));
+        if (!deal && !isBirthdayTitle(it.title)) continue;
         f.hits++;
         if (seen[it.url] || inQueue.has(it.url)) continue;
         const d = dayOf(it.date);
+        // 清單沒寫日期的優惠文章：有的網站連一年前的都列，只取最前面（最新）的幾篇
+        if (deal && !d && ++undatedDeals > UNDATED_DEALS) continue;
         if (d && ageDays(d) > (deal ? DEAL_MAX_AGE_DAYS : MAX_AGE_DAYS)) continue;
-        queue.push({ url: it.url, title: it.title, source: src.name, sid: src.id, date: d, addedAt: today, ...(deal && { kind: "deal" as const }) });
+        queue.push({ url: it.url, title: it.title, source: siteName(src.name), sid: src.id, date: d, addedAt: today, ...(deal && { kind: "deal" as const }) });
         inQueue.add(it.url);
         log.discovered++;
       }
-      f.ok = true;
-      recordStat(disc, src.id, today, { items: f.items, hits: f.hits });
+      if (!same) recordStat(disc, src.id, today, { items: f.items, hits: f.hits });
       if (extra) {
-        extra.fails = 0;
         extra.hits += f.hits;
         if (f.hits) extra.lastHit = today;
       }
+      // 回 200 不代表還在更新：沒文章、最新一篇很舊都算壞掉
+      const newest = parts.map((x) => x.newest).reduce((a, d) => (d && (!a || d > a) ? d : a), undefined);
+      const trouble = feedTrouble(same ? 1 : f.items, newest, today);
+      if (trouble) throw new Error(trouble);
+      f.ok = true;
     } catch (e) {
       f.error = (e as Error).message.slice(0, 100);
-      if (extra) extra.fails++;
     }
+    markSource(disc, src, f.ok ? "" : f.error!, today);
     log.feeds.push(f);
   }
+  // 子檔的網址每小時都會換，用不到的記號不要一直累積
+  for (const u of Object.keys(http)) if (!used.has(u)) delete http[u];
+  log.down = downSources(disc, today);
 }
 
 /** Google 新聞只拿來統計哪些網站常寫壽星優惠（給後台參考要不要加來源），不讀內容 */
@@ -205,25 +231,36 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
   }
   try {
     if (!locked) throw new Error("資料庫連不上，今天不執行");
-    const [offersRaw, queueRaw, seenRaw, meta0, official0, branches0, history0, disc0, chains0, drinks0, drinkBr0, menus0, articles0, perkHist0, reports0, tipDecisions0, health0] = await Promise.all([
-      readJson<Offer[]>(K.offers),
-      readJson<QueueItem[]>(K.queue),
-      readJson<Record<string, SeenEntry>>(K.seen),
-      readJson<{ discoveredOn?: string }>(K.meta),
-      readJson<OfficialState>(K.official),
-      readJson<Record<string, Branch[]>>(K.branches),
-      readJson<Change[]>(K.history),
-      readJson<DiscoveryState>(K.discovery),
-      readJson<ChainState>(K.chains),
-      readJson<DrinkState>(K.drinks),
-      readJson<Record<string, Branch[]>>(K.drinkBranches),
-      readJson<MenuState>(K.menus),
-      readJson<ArticleState>(K.articles),
-      readJson<PerkHistory>(K.perkHistory),
-      readJson<ReportsState>(K.reports),
-      readJson<TipDecision[]>("tip-decisions"),
-      readJson<HealthState>(K.health),
-    ]);
+    // 一次查詢讀完所有資料；存檔時跟這份比，沒變的不寫（省 Neon 寫入）
+    const written = await readMany([...Object.values(K).filter((k) => k !== K.runs && k !== K.signals), "tip-decisions"]);
+    const load = <T>(key: string): T | null => {
+      const text = written.get(key);
+      if (text === undefined) return null;
+      try {
+        return JSON.parse(text) as T;
+      } catch {
+        throw new Error(`資料格式壞掉：${key}`);
+      }
+    };
+    const offersRaw = load<Offer[]>(K.offers);
+    const queueRaw = load<QueueItem[]>(K.queue);
+    const seenRaw = load<Record<string, SeenEntry>>(K.seen);
+    const meta0 = load<{ discoveredOn?: string }>(K.meta);
+    const official0 = load<OfficialState>(K.official);
+    const branches0 = load<Record<string, Branch[]>>(K.branches);
+    const history0 = load<Change[]>(K.history);
+    const disc0 = load<DiscoveryState>(K.discovery);
+    const chains0 = load<ChainState>(K.chains);
+    const drinks0 = load<DrinkState>(K.drinks);
+    const drinkBr0 = load<Record<string, Branch[]>>(K.drinkBranches);
+    const menus0 = load<MenuState>(K.menus);
+    const food0 = load<FoodDealState>(K.foodDeals);
+    const foodBr0 = load<Record<string, Branch[]>>(K.foodBranches);
+    const articles0 = load<ArticleState>(K.articles);
+    const perkHist0 = load<PerkHistory>(K.perkHistory);
+    const reports0 = load<ReportsState>(K.reports);
+    const tipDecisions0 = load<TipDecision[]>("tip-decisions");
+    const health0 = load<HealthState>(K.health);
     const health: HealthState = health0 ?? {};
     const menus = menus0 ?? {};
     const perkHist: PerkHistory = perkHist0 ?? {};
@@ -232,6 +269,8 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     const newArticles: string[] = [];
     const drinks = { ...emptyDrinks(), ...(drinks0 ?? {}) };
     const drinkBr = drinkBr0 ?? {};
+    const food: FoodDealState = { ...emptyFoodDeals(), ...(food0 ?? {}) };
+    const foodBr = foodBr0 ?? {};
     const chains = { ...emptyChains(), ...(chains0 ?? {}) };
     const disc = { ...emptyDiscovery(), ...(disc0 ?? {}) };
     const offers = offersRaw?.length ? offersRaw : structuredClone(SEED_OFFERS);
@@ -246,7 +285,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     const changes: Change[] = [];
     // 產出追蹤：次要步驟連續 6 次執行都沒有新東西，就改成每 4 輪才跑 1 次；一有產出就恢復每輪跑（時間留給有產出的步驟）
     const yields = ((meta as { stepYield?: Record<string, { zeros: number; skipped: number }> }).stepYield ??= {});
-    const STEP_NAME: Record<string, string> = { backfill: "回補舊文章", aiSites: "AI 推測官網", chains: "連鎖品牌", room: "包廂", osm: "OpenStreetMap 補分店", drinkOsm: "手搖品牌分店" };
+    const STEP_NAME: Record<string, string> = { backfill: "回補舊文章", aiSites: "AI 推測官網", chains: "連鎖品牌", room: "包廂" };
     const shouldRun = (id: string) => {
       const y = (yields[id] ??= { zeros: 0, skipped: 0 });
       if (y.zeros < 6 || y.skipped >= 3) {
@@ -262,42 +301,12 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
       y.zeros = n > 0 ? 0 : y.zeros + 1;
     };
     let roomFound = 0;
-    let osmFound = 0;
     let dirty = !offersRaw?.length; // 資料有變動、需要更新頁面
     let lastSave = Date.now();
 
     const touched = new Set<string>(); // 有變動的品牌頁：最後只讓這幾頁重新產生，並通知搜尋引擎
-    // 存檔時跳過沒變的資料（省 Neon 寫入）：記住每一份上次寫進去的內容
-    const written = new Map<string, string>(
-      (
-        [
-          [K.queue, queueRaw],
-          [K.seen, seenRaw],
-          [K.meta, meta0],
-          [K.official, official0],
-          [K.branches, branches0],
-          [K.offers, offersRaw],
-          [K.history, history0],
-          [K.discovery, disc0],
-          [K.chains, chains0],
-          [K.drinks, drinks0],
-          [K.drinkBranches, drinkBr0],
-          [K.menus, menus0],
-          [K.articles, articles0],
-          [K.perkHistory, perkHist0],
-          [K.reports, reports0],
-          [K.health, health0],
-        ] as [string, unknown][]
-      )
-        .filter(([, v]) => v != null)
-        .map(([k, v]) => [k, JSON.stringify(v)]),
-    );
-    const writeIfChanged = async (key: string, value: unknown) => {
-      const text = JSON.stringify(value);
-      if (written.get(key) === text) return;
-      await writeJson(key, value);
-      written.set(key, text);
-    };
+    // 保險：品牌數突然少三成以上，多半是程式或資料出錯，寧可這輪不存也不要蓋掉好資料
+    const minOffers = Math.floor((offersRaw?.length ?? 0) * 0.7);
     const save = async (final = false) => {
       // 優惠內容有變的品牌記一個新版本（第一次只記下目前內容）
       for (const slug of recordPerkHistory(perkHist, offers, today)) touched.add(slug);
@@ -305,25 +314,31 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
       const seenTrimmed = Object.fromEntries(Object.entries(seen).sort((a, b) => b[1].at.localeCompare(a[1].at)).slice(0, 8000));
       log.changes += changes.filter((c) => c.type !== "update" || c.note !== "內容相同").length;
       if (changes.length) history = [...changes.splice(0).reverse(), ...history].slice(0, 2000);
-      await Promise.all([
-        writeIfChanged(K.queue, queue.slice(0, 1500)),
-        writeIfChanged(K.seen, seenTrimmed),
-        writeIfChanged(K.meta, meta),
-        writeIfChanged(K.official, official),
-        writeIfChanged(K.branches, branches),
-        writeIfChanged(K.offers, offers),
-        writeIfChanged(K.history, history),
-        writeIfChanged(K.discovery, disc),
-        writeIfChanged(K.chains, chains),
-        writeIfChanged(K.drinks, drinks),
-        writeIfChanged(K.drinkBranches, drinkBr),
-        writeIfChanged(K.menus, menus),
-        writeIfChanged(K.articles, articles),
-        writeIfChanged(K.perkHistory, perkHist),
-        writeIfChanged(K.reports, reports),
-        writeIfChanged(K.health, health),
-        ai.save(),
-      ]);
+      if (offers.length < minOffers) throw new Error(`品牌從 ${offersRaw?.length} 個變成 ${offers.length} 個，不正常，這輪不存`);
+      const now: [string, unknown][] = [
+        [K.queue, queue.slice(0, 1500)],
+        [K.seen, seenTrimmed],
+        [K.meta, meta],
+        [K.official, official],
+        [K.branches, branches],
+        [K.offers, offers],
+        [K.history, history],
+        [K.discovery, disc],
+        [K.chains, chains],
+        [K.drinks, drinks],
+        [K.drinkBranches, drinkBr],
+        [K.foodDeals, food],
+        [K.foodBranches, foodBr],
+        [K.menus, menus],
+        [K.articles, articles],
+        [K.perkHistory, perkHist],
+        [K.reports, reports],
+        [K.health, health],
+      ];
+      const diff = now.map(([key, v]) => ({ key, text: JSON.stringify(v) })).filter((r) => written.get(r.key) !== r.text);
+      await writeMany(diff);
+      for (const r of diff) written.set(r.key, r.text);
+      await ai.save();
       lastSave = Date.now();
       // 頁面只在整輪結束時更新一次（ISR 寫入額度有限）：品牌頁只更新有變動的；列表頁最多每 6 小時
       if (final && (dirty || touched.size || newArticles.length)) {
@@ -344,6 +359,20 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         saving = false;
       }
     };
+
+    // 第一次收一般優惠：清單整份重掃（不然沒變的來源不會再看標題）、最近讀過的優惠文章重讀一次（以前只留飲料）
+    if (!(meta as { foodV?: number }).foodV) {
+      (meta as { foodV?: number }).foodV = 1;
+      Object.assign(meta, { discoveredAt: undefined, http: undefined });
+      let n = 0;
+      for (const [url, x] of Object.entries(seen)) {
+        if (!x.result.startsWith("手搖優惠文章") || ageDays(x.at) > 10) continue;
+        delete seen[url];
+        queue.push({ url, title: "", source: siteName(SOURCES.find((s) => hostOf(s.url) === hostOf(url))?.name ?? hostOf(url).replace(/^www\./, "")), addedAt: today, kind: "deal" });
+        n++;
+      }
+      if (n) log.notes.push(`開始收一般優惠：最近 ${n} 篇優惠文章重讀`);
+    }
 
     // ① 偵察：新文章每次都掃（間隔至少 50 分鐘）；Google 新聞的網站統計一天一次
     const m0 = meta as { discoveredOn?: string; discoveredAt?: string; signalsOn?: string; http?: Validators };
@@ -382,6 +411,97 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     const aiLeft = () => ai.remaining() > 0;
     const aiPaced = () => ai.pacedLeft() > 0; // 次要工作：照時間平均分配
 
+    // ①-0 分店（不花 AI，放最前面：沒事時不花時間，有事也只要幾十秒，不會被後面吃時間的步驟擠掉）：行政區切錯的修正 → 地址換約略座標（一批 40 個一起查）→ 地圖資料補齊（一次查 50 個品牌）
+    try {
+      const fixed = fixDistricts(branches) + fixDistricts(drinkBr) + fixDistricts(foodBr);
+      if (fixed) {
+        dirty = true;
+        log.notes.push(`分店：修正 ${fixed} 筆行政區`);
+      }
+      const noPos = [...Object.values(branches), ...Object.values(drinkBr), ...Object.values(foodBr)].flat().filter((b) => geocodeDue(b, today));
+      for (let i = 0; i < noPos.length && i < 200 && timeLeft() > 100_000; i += 40) {
+        const n = await geocodeRoads(noPos.slice(i, i + 40), today);
+        log.geocoded += n;
+        if (n) dirty = true;
+        await sleep(2_000);
+      }
+    } catch (e) {
+      log.errors.push(`地址換座標：${(e as Error).message.slice(0, 80)}`); // 沒記查過的日期，下一輪再試
+    }
+    await maybeSave();
+    {
+      // 還沒查過（或規則改版）的馬上查；完全沒有分店位置的每週再查；其他 30 天一次
+      const age = (o: Offer) => (o.osmAt && (o.osmV ?? 1) >= OSM_V ? (Date.parse(today) - Date.parse(o.osmAt)) / 86400_000 : Infinity);
+      const placed = (o: Offer) => branches[o.slug]?.some((b) => b.lat != null);
+      const due = offers.filter((o) => !o.expired && age(o) >= (placed(o) ? 30 : 7)).sort((a, b) => Number(Boolean(placed(a))) - Number(Boolean(placed(b))));
+      const sum = { added: 0, removed: 0, merged: 0 };
+      const budget = { roads: 60 }; // 一輪最多查幾次路名（每次 1 秒）
+      let failed = 0;
+      for (let i = 0; i < due.length && timeLeft() > 100_000; i += OSM_BATCH) {
+        const batch = due.slice(i, i + OSM_BATCH);
+        try {
+          const { found, asked } = await osmPlaces(batch);
+          const before = batch.reduce((n, o) => n + (branches[o.slug]?.filter((b) => b.precision === "osm").length ?? 0), 0);
+          const after = [...found.values()].reduce((n, l) => n + l.length, 0);
+          // 結果少得不正常（地圖服務資料不完整）：不要拿來刪分店，下一輪再查
+          if (before >= 30 && after < before * 0.3) throw new Error(`結果只有 ${after} 筆（原本 ${before} 筆），不採用`);
+          for (const o of batch) {
+            if (asked.has(o.slug)) {
+              const had = JSON.stringify(branches[o.slug] ?? []);
+              const r = await syncBranches(o, found.get(o.slug) ?? [], branches, today, timeLeft, budget);
+              sum.added += r.added;
+              sum.removed += r.removed;
+              sum.merged += r.merged;
+              if (JSON.stringify(branches[o.slug] ?? []) !== had) {
+                touched.add(o.slug);
+                dirty = true;
+              }
+              // 查縣市失敗：先跳過這個品牌（下一輪再補）；失敗太多個就是服務掛了，不要一直試
+              if (r.error) {
+                if (++failed >= 3) throw new Error(r.error);
+                continue;
+              }
+              if (!r.complete) break; // 時間不夠：這個品牌不記日期，下一輪接著做
+            }
+            o.osmAt = today; // 只是查過的日期，不用更新頁面
+            o.osmV = OSM_V;
+          }
+        } catch (e) {
+          log.errors.push(`地圖補分店：${(e as Error).message.slice(0, 80)}`);
+          break;
+        }
+        await maybeSave();
+        await sleep(2_000);
+      }
+      log.branches += sum.added;
+      if (sum.added || sum.removed || sum.merged) log.notes.push(`地圖補分店：新增 ${sum.added} 間、拿掉 ${sum.removed} 間（地圖上已經沒有或抓錯）、合併 ${sum.merged} 間重複的`);
+    }
+
+    // 手搖品牌的分店：先合併同品牌的不同寫法，再查地圖
+    if (timeLeft() > 90_000) {
+      try {
+        if (canonDrinks(drinks, menus, drinkBr)) {
+          dirty = true;
+          log.notes.push("手搖品牌：合併了重複的品牌名稱");
+        }
+        // 沒有壽星優惠的餐廳也補分店，才能依距離找；超商超市到處都有，不用
+        tidyFoodDeals(food, offers, foodBr, today);
+        const f = await drinkBranches(food, foodBr, today, timeLeft, (k) => (food.brands[k].cat === "store" ? null : (food.brands[k].cat as Exclude<DealCat, "store">)));
+        if (f) {
+          dirty = true;
+          log.notes.push(`一般優惠的餐廳：從 OpenStreetMap 補了 ${f} 間分店`);
+        }
+        const n = await drinkBranches(drinks, drinkBr, today, timeLeft);
+        if (n) {
+          dirty = true;
+          log.notes.push(`手搖品牌：從 OpenStreetMap 補了 ${n} 間分店`);
+        }
+      } catch (e) {
+        log.errors.push(`手搖分店：${(e as Error).message.slice(0, 80)}`);
+      }
+      await maybeSave();
+    }
+
     // ①-2 審核新來源候選（每次最多 2 個；用 Decision 2）
     if (timeLeft() > 120_000 && Object.keys(disc.candidates).length) {
       const added = await reviewCandidates(ai, disc, today, timeLeft);
@@ -413,8 +533,42 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
       log.discovered += bf.added;
     }
 
+    // ①-4 來源日期校正（只做一次，不花 AI）：排在讀文章前面，要重讀的這輪就讀
+    const dateFix = ((meta as { dateFix?: DateFix }).dateFix ??= { v: 0 });
+    if (dateFix.v < DATE_FIX_V || !dateFix.done) {
+      if (dateFix.v < DATE_FIX_V) Object.assign(dateFix, { v: DATE_FIX_V, done: undefined, seen: undefined });
+      if (timeLeft() > 100_000) {
+        const r = await repairDates(dateFix, offers, (u) => seen[u]?.at, official, today, timeLeft);
+        if (r.fixed) {
+          dirty = true;
+          log.notes.push(`來源日期校正：看了 ${r.checked} 篇，修正 ${r.fixed} 個品牌`);
+        }
+      }
+    }
+    // ①-5 舊資料的期限對照原文（每家只查一次，用 Decision 2）：排在讀文章前面，文章多的時候才不會一直輪不到
+    {
+      const r = await recheckUntil(ai, offers, timeLeft);
+      for (const o of r.removed) {
+        touched.add(o.slug);
+        changes.push({ at: today, type: "update", slug: o.slug, brand: o.brand, url: o.sources[0]?.url ?? "", note: "期限不是這個優惠的，拿掉" });
+      }
+      if (r.checked) {
+        dirty = true;
+        log.notes.push(`期限對照原文：看了 ${r.checked} 家，拿掉 ${r.removed.length} 個錯的${r.removed.length ? `（${r.removed.map((o) => o.brand).join("、")}）` : ""}`);
+      }
+    }
+
+    const fixes = meta as { droppedFix?: true };
+    if (!fixes.droppedFix) {
+      const n = requeueDropped(seen, queue, today);
+      fixes.droppedFix = true;
+      if (n) log.notes.push(`複審規則改版：${n} 篇以前有丟掉品牌的文章重讀`);
+    }
+    const again = queueRewrites(offers, queue, today);
+    if (again) log.notes.push(`內容來自舊文章的品牌：排了 ${again} 篇正確的文章重讀`);
+
     // ② 讀文章（新的先讀）
-    queue.sort((a, b) => (b.date ?? b.addedAt).localeCompare(a.date ?? a.addedAt));
+    queue.sort(readFirst(today));
     const retryLater: QueueItem[] = []; // AI 暫時失敗的文章，這輪結束放回清單
     const readOne = async (item: QueueItem) => {
       let result = "";
@@ -423,31 +577,48 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         if (!(await allowedByRobots(item.url))) throw new Error("robots.txt 不允許");
         const page = await getText(item.url);
         if (page.status !== 200) throw new Error(`HTTP ${page.status}`);
-        const { text, title, date } = htmlToText(page.text);
-        const day = item.date ?? dayOf(date) ?? today;
+        const { text, title } = htmlToText(page.text);
+        if (isListing(page.finalUrl)) throw new Error("是搜尋或標籤頁，不是文章");
+        const { day, undated } = articleDay(item.date, page.text, text, page.finalUrl, today);
         if (ageDays(day) > MAX_AGE_DAYS) throw new Error("文章太舊");
         if (text.length < 300) throw new Error("內文太短（可能需要 JavaScript 才看得到）");
 
-        // 手搖飲優惠文章（不限壽星）：整理成手搖分頁的「所有優惠」
-        if (item.kind === "deal") {
-          if (ageDays(day) > DEAL_MAX_AGE_DAYS) throw new Error("優惠文章太舊");
+        // 餐飲優惠文章（不限壽星）：飲料進手搖頁，餐廳進「沒有壽星」頁；也寫到壽星優惠的接著往下整理
+        let dealNote = "";
+        const readDeals = async (): Promise<boolean> => {
           const r = await extractDeals(ai, { title: title || item.title, text, date: day });
-          if (!r.data) {
+          if (!r.data) return false;
+          const srcInfo = { title: title || item.title, url: page.finalUrl, date: day, site: hostOf(page.finalUrl) };
+          const c = await checkDeals(ai, r.data.items, text, day, today);
+          const { drinks: forDrinks, food: forFood } = splitDeals(c.kept);
+          const n = mergeDeals(drinks, forDrinks, srcInfo, text, today);
+          const nn = mergeNews(drinks, r.data.news, srcInfo, text, today);
+          const m = mergeFoodDeals(food, forFood, srcInfo, today);
+          for (const slug of linkFood(food, offers, m.keys)) touched.add(slug); // 品牌頁也列一般優惠
+          if (n) for (const e of forDrinks) {
+            const slug = drinks.brands[findBrand(drinks, e.brand) ?? ""]?.slug;
+            if (slug) touched.add(slug);
+          }
+          if (n || nn || m.n) dirty = true;
+          dealNote = `一般優惠：餐廳 ${m.n} 則、飲料 ${n} 則；新品 ${nn} 則`;
+          if (n || nn || m.n) log.notes.push(`${item.source}：${dealNote}`);
+          if (c.dropped.length) log.notes.push(`${item.source}：一般優惠查核刪掉 ${c.dropped.length} 則（${c.dropped.slice(0, 2).join("；")}）`);
+          return true;
+        };
+        if (item.kind === "deal") {
+          if (undated) throw new Error("沒寫日期，不知道優惠還在不在");
+          if (ageDays(day) > DEAL_MAX_AGE_DAYS) throw new Error("優惠文章太舊");
+          if (!(await readDeals())) {
             aiFails++;
             retryLater.push(item);
             return;
           }
           aiFails = 0;
-          const srcInfo = { title: title || item.title, url: page.finalUrl, date: day, site: hostOf(page.finalUrl) };
-          const n = mergeDeals(drinks, r.data.items, srcInfo, text, today);
-          const nn = mergeNews(drinks, r.data.news, srcInfo, text, today);
-          seen[item.url] = { at: today, result: `手搖優惠文章：${n} 則；新品 ${nn} 則`, offers: 0 };
-          if (n || nn) {
-            dirty = true;
-            log.notes.push(`${item.source}：手搖優惠 ${n} 則${nn ? `、新品 ${nn} 則` : ""}`);
+          if (!hasBirthdayToo(title || item.title, text)) {
+            seen[item.url] = { at: today, result: dealNote, offers: 0 };
+            log.read++;
+            return;
           }
-          log.read++;
-          return;
         }
 
         // 包廂、聚餐文章：只替已收錄的品牌補包廂資訊（品牌名稱和「包廂」要在原文裡靠得很近）
@@ -487,18 +658,18 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         let added = 0;
         for (const l of linksOf(page.text, page.finalUrl)) {
           if (added >= 30) break;
-          if (new URL(l.href).hostname !== host || !TITLE_KEYWORDS.test(l.text) || seen[l.href] || inQueue.has(l.href) || l.href === page.finalUrl) continue;
+          if (new URL(l.href).hostname !== host || !isBirthdayTitle(l.text) || seen[l.href] || inQueue.has(l.href) || l.href === page.finalUrl || isListing(l.href)) continue;
           queue.push({ url: l.href, title: l.text, source: item.source, sid: item.sid, addedAt: today, via: item.url });
           inQueue.add(l.href);
           added++;
         }
 
         // Gemini Decision 2 先篩：明顯不是在講壽星優惠的文章，不浪費 Flash Lite
-        const relevant = await ai.yes(`標題：${title || item.title}\n${text.slice(0, 6000)}`, "這篇文章有介紹台灣的餐廳、店家或品牌給壽星（生日當天／當月）的優惠嗎？");
+        const relevant = await ai.yes(`標題：${title || item.title}\n${text.slice(0, 12_000)}`, ARTICLE_QUESTION);
         if (relevant !== null && relevant < 0.12) {
           result = `略過：判斷不是壽星優惠文章（${relevant.toFixed(2)}）`;
         } else {
-          const r = await extractOffers(ai, { title: title || item.title, text, date: day });
+          const r = await extractOffers(ai, { title: title || item.title, text, date: undated ? "網頁沒寫" : day });
           if (!r.data) {
             aiFails++;
             log.errors.push(`AI：${r.error}`);
@@ -509,6 +680,15 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
           if (!r.data.taiwan) {
             result = "非台灣";
           } else {
+            // 漏網複查：文章有寫、AI 沒列的已知品牌，只問那幾個（一篇最多一次）
+            const miss = missedBrands(offers, r.data.offers, text).slice(0, 25);
+            if (miss.length && aiPaced() && timeLeft() > 90_000) {
+              const r2 = await extractOffers(ai, { title: title || item.title, text, date: undated ? "網頁沒寫" : day }, { only: miss });
+              const asked = offers.filter((o) => miss.includes(o.brand));
+              const more = (r2.data?.offers ?? []).filter((e) => findSame(asked, e)); // 只收有問到的
+              r.data.offers.push(...more);
+              if (more.length) log.notes.push(`${item.source}：漏網複查補回 ${more.length} 個品牌（${more.slice(0, 4).map((e) => e.brand).join("、")}）`);
+            }
             const ok = [];
             const dropped: string[] = [];
             for (const e of r.data.offers) {
@@ -519,7 +699,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
             // 審核員：Decision 2 對照原文再確認一次
             const rv = await reviewOffers(ai, ok, text);
             dropped.push(...rv.dropped);
-            const source: Source = { title: `${item.source}〈${(title || item.title).slice(0, 40)}〉`, url: page.finalUrl, date: day, type: "media", site: host };
+            const source: Source = { title: `${item.source}〈${(title || item.title).slice(0, 40)}〉`, url: page.finalUrl, date: day, type: "media", site: host, ...(undated && { undated }) };
             const c = mergeOffers(offers, rv.kept, source, today);
             if (item.sid) recordStat(disc, item.sid, today, { offers: rv.kept.length });
             changes.push(...c);
@@ -529,7 +709,10 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
             result = `收錄 ${found}／AI 找到 ${r.data.offers.length}${added ? `，延伸 ${added} 篇` : ""}`;
             if (dropped.length) log.notes.push(`${item.source}：查核刪掉 ${dropped.length} 項（${dropped.slice(0, 2).join("；")}）`);
           }
+          // 壽星文章也在講一般優惠（「週年慶買一送一，壽星再送」）：順便收，額度緊的時候先跳過
+          if (!dealNote && !undated && ageDays(day) <= DEAL_MAX_AGE_DAYS && isFoodDealTitle((title || item.title).replace(/壽星優惠|生日優惠/g, "")) && aiPaced() && timeLeft() > 60_000) await readDeals();
         }
+        if (dealNote) result = `${result}｜${dealNote}`;
       } catch (e) {
         result = `略過：${(e as Error).message.slice(0, 80)}`;
       }
@@ -537,9 +720,11 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
       log.read++;
     };
     // 同時讀 4 篇（4 個 Flash Lite 模型分攤；同一個網站不會同時讀兩篇）
+    // 後面還有判斷門檻、葷素、找官網等步驟：留三分之一的時間（最多 5 分鐘），沒讀完的下一輪再讀
+    const reserve = Math.max(60_000, Math.min(timeBudgetMs / 3, 300_000));
     const busyHosts = new Set<string>();
     await pool(READ_WORKERS, async () => {
-      while (queue.length && timeLeft() > 60_000 && aiLeft() && !aiBroken()) {
+      while (queue.length && timeLeft() > reserve && aiLeft() && !aiBroken()) {
         const i = queue.findIndex((q) => !busyHosts.has(hostOf(q.url)));
         if (i < 0) {
           await sleep(500);
@@ -610,29 +795,17 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
       await maybeSave();
     }
 
-    // ③-3b 門檻（零門檻篩選用；Decision 2，免費額度另計）：要不要消費、先當會員、預約。寧可判「要」，不讓人白跑
-    for (const o of offers) {
-      if (timeLeft() < 60_000) break;
-      if ((o.reqV ?? 0) >= REQ_V) continue;
-      if (!o.conditions.length && !o.advance?.length) {
-        o.reqV = REQ_V; // 條件沒寫：看不出來，不判斷（不算零門檻）
-        continue;
-      }
-      const info = [`品牌：${o.brand}`, ...o.perks.map((p) => `優惠：${p.text}`), ...o.conditions.map((c) => `條件：${c}`), ...(o.advance ?? []).map((a) => `事先要做：${a.what}`), ...(o.details ?? []).map((d) => `${d.k}：${d.v}`)].join("\n");
-      const a = await ai.decide(info, {
-        spend: { type: "noul", instructions: "要拿到這個壽星優惠，壽星或同行的人需要消費、付錢用餐、買東西或達到低消嗎？（例如「用餐送甜點」「4 人同行 1 人免費」都算需要消費；「出示證件免費領」不算）" },
-        member: { type: "noul", instructions: "要拿到這個壽星優惠，需要先成為會員、下載 App、加 LINE 好友或註冊嗎？" },
-        booking: { type: "noul", instructions: "要拿到這個壽星優惠，需要事先訂位或預約嗎？" },
-      });
-      if (!a) break; // 判斷服務暫時不能用，下次再做
-      const need = (k: string) => (a[k]?.noul ?? 1) >= 0.4;
-      const req = { spend: need("spend"), member: need("member"), booking: need("booking") };
-      if (JSON.stringify(req) !== JSON.stringify(o.req)) {
-        o.req = req; // 品牌頁不顯示門檻，只更新列表頁（不讓幾百個品牌頁重做）
+    // ③-3b 品管（Decision 2，免費額度另計）：門檻（規則和 AI 不一致就再確認一次）、重複品牌合併
+    if (await judgeReqs(ai, offers, timeLeft, maybeSave, 60)) dirty = true; // 品牌頁不顯示門檻，只更新列表頁
+    if (timeLeft() > 60_000) {
+      const r = await mergeDuplicates(ai, offers, (health.dups ??= {}), { branches, official, perkHist, links: [...Object.values(drinks.brands), ...Object.values(food.brands), ...Object.values(chains.items)] }, today, timeLeft);
+      for (const { keep, drop } of r.merged) {
+        log.notes.push(`重複品牌：「${drop.brand}」併入「${keep.brand}」`);
+        changes.push({ at: today, type: "source", slug: keep.slug, brand: keep.brand, url: keep.sources[0]?.url ?? "", note: `合併重複品牌「${drop.brand}」` });
+        touched.add(keep.slug);
+        touched.add(drop.slug);
         dirty = true;
       }
-      o.reqV = REQ_V;
-      await maybeSave();
     }
 
     // ③-4 類型（火鍋的個人鍋／共鍋等，給「幫我選」用）：Flash Lite 一次 25 個品牌
@@ -829,54 +1002,10 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
 
     if (roomTried) report("room", roomFound);
 
-    // ⑥ 分店地址 → 約略座標（每秒 1 次，不花 AI）
-    for (const list of Object.values(branches)) {
-      for (const b of list) {
-        if (timeLeft() < 30_000) break;
-        if (b.lat || b.precision === "road" || b.tried === today) continue;
-        const g = await geocodeRoad(b);
-        b.tried = today;
-        if (g) {
-          b.lat = g.lat;
-          b.lon = g.lon;
-          b.precision = "road";
-          log.geocoded++;
-          dirty = true;
-        }
-        await sleep(1_100);
-      }
-      await maybeSave();
-    }
-
-    // ⑥-2 分店補齊（OpenStreetMap）：官網沒列到的縣市（例如台中）用地圖資料補；每個品牌 30 天查一次，分店少的先查
-    {
-      const due = offers
-        .filter((o) => (isFood(o) || ["cafe", "dessert", "drinks", "bakery"].includes(o.category)) && (!o.osmAt || Date.parse(today) - Date.parse(o.osmAt) >= 30 * 86400_000))
-        .sort((a, b) => (branches[a.slug]?.length ?? 0) - (branches[b.slug]?.length ?? 0));
-      const osmRun = due.length > 0 && shouldRun("osm");
-      let osmTried = 0;
-      for (const o of osmRun ? due : []) {
-        if (timeLeft() < 120_000) break;
-        osmTried++;
-        o.osmAt = today; // 只是查過的日期，不用更新頁面
-        const found = await osmBranches(o, branches[o.slug] ?? [], today, timeLeft).catch(() => []);
-        if (found.length) {
-          branches[o.slug] = [...(branches[o.slug] ?? []), ...found];
-          log.branches += found.length;
-          log.notes.push(`${o.brand}：從 OpenStreetMap 補了 ${found.length} 間分店（${[...new Set(found.map((b) => b.city.slice(0, 2)))].join("、")}）`);
-          touched.add(o.slug);
-          dirty = true;
-          osmFound += found.length;
-        }
-        await maybeSave();
-      }
-      if (osmTried) report("osm", osmFound);
-    }
-
     // ⑨ 健檢（不花 AI）：每輪檢查資料（座標在台灣外就清掉重算、重複品牌、分店名對不起來）、入會連結覆蓋率；
     //    每週檢查官網壽星頁與入會連結還打不打得開（被擋不算壞；404 連續 2 週、連不上連續 3 週才處理）
     try {
-      health.audit = auditData(offers, [branches, drinkBr], today);
+      health.audit = auditData(offers, [branches, drinkBr, foodBr], today);
       if (health.audit.fixedCoords) log.notes.push(`健檢：${health.audit.fixedCoords} 個分店座標在台灣外，已清掉等重新換算`);
       health.join = joinCoverage(offers, (o) => Boolean(reqOf(o)?.member), today);
       const weekOld = !health.linkAt || (Date.parse(today) - Date.parse(health.linkAt)) / 86400_000 >= 7;
@@ -904,7 +1033,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
 
     // ⑦ 手搖分頁（不限壽星）：品牌清單、哪些連鎖是飲料、口味、分店；過期優惠移除
     try {
-      const gone = expireDeals(drinks, today);
+      const gone = expireDeals(drinks, today) + tidyFoodDeals(food, offers, foodBr, today);
       if (gone) dirty = true;
       while (timeLeft() > 90_000 && aiPaced() && !aiBroken()) {
         const r = await judgeDrinkChains(ai, drinks, chains);
@@ -928,14 +1057,6 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         applyStyles(drinks, r.data.items, todo.map((t) => t.slug));
         dirty = true;
       }
-      if (timeLeft() > 150_000 && shouldRun("drinkOsm")) {
-        const n = await drinkBranches(drinks, drinkBr, today, timeLeft, 3);
-        report("drinkOsm", n);
-        if (n) {
-          dirty = true;
-          log.notes.push(`手搖品牌：從 OpenStreetMap 補了 ${n} 間分店`);
-        }
-      }
       // ⑦-2 菜單價錢：每個手搖品牌每天輕量檢查一次（菜單沒換就不下載、不花 AI），分北中南
       if (timeLeft() > 180_000) {
         const r = await checkMenus(ai, drinks, menus, today, timeLeft, MENU_MAX, () => aiPaced() && !aiBroken());
@@ -955,10 +1076,24 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     if (!aiLeft()) log.notes.push(`今天的 AI 額度（${ai.calls} 次）用完了`);
     else if (!aiPaced()) log.notes.push("這個小時的次要工作份量用完了，下一輪繼續");
     if (aiBroken()) log.notes.push("AI 連續失敗，先停，下次再試");
+    // 到期換檔：媒體先報過的下一檔接上，官網從頭重新查證
+    for (const o of applyNext(offers, today)) {
+      dirty = true;
+      touched.add(o.slug);
+      if (official[o.slug]) Object.assign(official[o.slug], { crawlAt: undefined, crawlCount: 0, bdHash: undefined });
+      log.notes.push(`${o.brand}：上一檔結束，換成新的一檔（到 ${o.validUntil}）`);
+    }
+    for (const o of restoreBase(offers, today)) {
+      dirty = true;
+      touched.add(o.slug);
+      if (official[o.slug]) Object.assign(official[o.slug], { crawlAt: undefined, bdHash: undefined }); // 官網再確認一次
+      log.notes.push(`${o.brand}：限時活動結束，換回平常的優惠`);
+    }
     // 過期巡查：活動期限已過的優惠標成過期（不刪除，頁面顯示「可能已過期」並排到最後）
     for (const o of offers) if (o.validUntil && o.validUntil < today && !o.expired) {
       o.expired = true;
       dirty = true;
+      touched.add(o.slug);
       log.notes.push(`${o.brand}：活動期限 ${o.validUntil} 已過`);
     }
     await save(true);
@@ -981,6 +1116,13 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
   }
   return log;
 }
+
+/** 讀的順序：最近 30 天的壽星文章最先（流量最大），再來是一般優惠和舊文章，都是新的先讀 */
+export const readFirst = (today: string) => {
+  const day = (q: QueueItem) => q.date ?? q.addedAt;
+  const late = (q: QueueItem) => (q.kind === "deal" || Date.parse(today) - Date.parse(day(q)) > 30 * 86400_000 ? 1 : 0);
+  return (a: QueueItem, b: QueueItem) => late(a) - late(b) || day(b).localeCompare(day(a));
+};
 
 /** 讓網站頁面在背景更新：在 Next 裡直接 revalidateTag；在 GitHub Actions 裡呼叫網站的 /api/revalidate */
 async function refreshPages(log: RunLog, r: PageRefresh, onSaved?: (r: PageRefresh) => Promise<void>) {

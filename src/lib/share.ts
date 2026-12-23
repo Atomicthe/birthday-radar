@@ -1,4 +1,7 @@
+import { daysBetween, fmt, shortTodo, type Todo } from "./birthday";
+import { DEAL_KIND, dealCat, type Deal, type DealBrand } from "./deals";
 import { CATEGORIES, periodLabel, reqOf, type Offer } from "./offers";
+import type { PlanItem } from "./plan";
 import type { CardSpec } from "@/app/ShareCard";
 
 /** 優惠字卡：送什麼、什麼時候、要先做什麼 */
@@ -42,4 +45,65 @@ export function articleCardSpec(
 export function splitEmoji(s: string): { icon?: string; text: string } {
   const m = s.match(/^\s*((?:\p{Extended_Pictographic}|\p{Regional_Indicator})(?:\uFE0F|\u200D(?:\p{Extended_Pictographic})|\p{Emoji_Modifier})*)\s*/u);
   return m ? { icon: m[1], text: s.slice(m[0].length) } : { text: s.trim() };
+}
+
+/** 傳到 LINE 的文字：標題、每行一個重點、最後放連結（字卡和文字講的是同一件事） */
+export function messageOf(spec: CardSpec, link: string): string {
+  const body = spec.message ?? [`${spec.emoji} ${spec.title}｜${spec.kicker}`, "", ...spec.lines.map((l) => `${l.icon} ${l.text}`)];
+  return [...body, "", `👉 ${spec.message ? "查你的生日優惠" : spec.path.startsWith("/news/") ? "看全文" : "看完整條件和出處"}`, link].join("\n");
+}
+
+const md = (day: string) => `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}`;
+/** 一般優惠（不用生日） */
+export function dealCardSpec(b: DealBrand, deals: Deal[]): CardSpec {
+  const lines: CardSpec["lines"] = deals.slice(0, 4).map((d) => ({ icon: DEAL_KIND[d.kind].emoji, text: `${d.text}${d.until && !d.guess ? `（到 ${md(d.until)}）` : ""}` }));
+  if (deals.length > 4) lines.push({ icon: "➕", text: `還有 ${deals.length - 4} 則優惠` });
+  return { tone: ["#2f6f73", "#d69a3a"], emoji: dealCat(b.cat).emoji, kicker: "餐廳優惠", title: b.name, lines, path: b.slug ? `/brand/${b.slug}` : "/deals" };
+}
+
+const WD = "日一二三四五六";
+const cutTo = (t: string, n: number) => ([...t].length > n ? `${[...t].slice(0, n - 1).join("")}…` : t);
+/** 訊息最多列幾家：再多 LINE 的連結會太長，改寫「還有幾家」 */
+const MAX_BRANDS = 30;
+
+/** 生日月攻略：依日期排好的行程＋出發前要先做的事 */
+export function planCardSpec(bd: Date, items: PlanItem[], todos: Todo[], claimed: (slug: string) => boolean = () => false): CardSpec {
+  const days = new Map<number, PlanItem[]>();
+  for (const i of items) days.set(i.date.getTime(), [...(days.get(i.date.getTime()) ?? []), i]);
+  const month = bd.getMonth() + 1;
+  const label = (t: number) => `${fmt(new Date(t))}（${WD[new Date(t).getDay()]}）`;
+  // 家數多就只列店名，訊息才不會長到沒人看
+  const brief = items.length > 12;
+  const message = [`🎂 我的 ${month} 月壽星攻略`, `🍽️ 挑了 ${items.length} 家，要不要一起吃？`];
+  let n = 0;
+  for (const [t, list] of days) {
+    if (n >= MAX_BRANDS) break;
+    message.push("", `📅 ${label(t)}${daysBetween(bd, new Date(t)) === 0 ? "🎉 生日當天" : ""}`);
+    for (const i of list) {
+      n += 1;
+      const cat = CATEGORIES[i.o.category] ?? CATEGORIES.restaurant;
+      message.push(`${cat.emoji} ${i.o.brand}${claimed(i.o.slug) ? "（已領 ✅）" : ""}`);
+      if (!brief && i.perk.text) message.push(`　🎁 ${cutTo(i.perk.text, 40)}`);
+    }
+  }
+  if (items.length > n) message.push("", `➕ 還有 ${items.length - n} 家`);
+  if (todos.length) {
+    message.push("", "⏰ 出發前先做好");
+    for (const t of todos.slice(0, 6)) message.push(`▫️ ${fmt(t.date)} 前：${shortTodo(t.what).replace(/^先訂位.*/, "訂位")}（${cutTo(t.offers.map((o) => o.brand).join("、"), 24)}）`);
+    if (todos.length > 6) message.push(`▫️ 還有 ${todos.length - 6} 件`);
+  }
+  message.push("", "🪪 記得帶證件，優惠以店家公告為準");
+  // 字卡：一天一行，放得下幾天就列幾天
+  const lines: CardSpec["lines"] = [];
+  let rows = 0;
+  const all = [...days];
+  for (const [t, list] of all) {
+    const text = `${label(t)}${list.map((i) => i.o.brand).join("、")}`;
+    const need = Math.min(3, Math.ceil([...text].length / 16));
+    if (lines.length >= 5 || rows + need > 7) break;
+    rows += need;
+    lines.push({ icon: daysBetween(bd, new Date(t)) === 0 ? "🎂" : "📅", text });
+  }
+  if (all.length > lines.length) lines.push({ icon: "➕", text: `還有 ${all.length - lines.length} 天的行程` });
+  return { tone: ["#c4603a", "#e0a03a"], emoji: "🎂", kicker: "生日月攻略", title: `我的 ${month} 月壽星行程`, lines, path: "/", message };
 }

@@ -2,11 +2,13 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { daysBetween, fmt, loadBirthday, todosFor, type Birthday } from "@/lib/birthday";
+import { daysBetween, fmt, loadBirthday, pendingTodos, todosFor, type Birthday } from "@/lib/birthday";
 import { buildIcs, downloadIcs } from "@/lib/ics";
 import { periodLabel, reqOf, type Offer } from "@/lib/offers";
-import { claimId, useClaimed, useMembers } from "@/lib/mine";
+import { migrateSaved, claimId, useClaimed, useMembers } from "@/lib/mine";
+import { planCardSpec } from "@/lib/share";
 import { fromKey, loadDates, planMonth, PLAN_DATES_KEY, saveDates, usePicks, ymdKey } from "@/lib/plan";
+import ShareCard from "./ShareCard";
 
 const WD = "日一二三四五六";
 
@@ -20,6 +22,7 @@ export default function MyPlan({ offers }: { offers: Offer[] }) {
   const [b, setB] = useState<Birthday | null>(null);
   const [dates, setDates] = useState<Record<string, string>>({});
   useEffect(() => {
+    migrateSaved(offers);
     // 生日和手動改的日子都存在這台裝置
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setB(loadBirthday());
@@ -32,13 +35,13 @@ export default function MyPlan({ offers }: { offers: Offer[] }) {
       window.removeEventListener("br:birthday", syncB);
       window.removeEventListener(PLAN_DATES_KEY, syncD);
     };
-  }, []);
+  }, [offers]);
 
-  const picked = useMemo(() => picks.map((s) => offers.find((o) => o.slug === s)).filter((o): o is Offer => Boolean(o)), [picks, offers]);
+  const picked = useMemo(() => [...new Set(picks.map((s) => offers.find((o) => o.slug === s || o.oldSlugs?.includes(s))).filter((o): o is Offer => Boolean(o)))], [picks, offers]);
   const plan = useMemo(() => (b && picked.length ? planMonth(b, picked, dates) : null), [b, picked, dates]);
   const todos = useMemo(() => (b ? todosFor(b, picked) : []), [b, picked]);
 
-  if (!ready) return null;
+  if (!ready) return <div className="h-[166px] animate-pulse rounded-2xl bg-oat-200/60" />; // 先佔位，內容出來時下面不會往下跳
   const head = <h2 className="text-lg font-bold">⭐ 我的生日月攻略</h2>;
   if (!picked.length)
     return (
@@ -59,9 +62,12 @@ export default function MyPlan({ offers }: { offers: Offer[] }) {
   const today = new Date();
   const ok = plan.items.filter((i) => !i.missed);
   const missed = plan.items.filter((i) => i.missed);
-  const byDay = Object.entries(Object.groupBy(ok, (i) => ymdKey(i.date))) as [string, typeof ok][];
+  // 不用 Object.groupBy：2024 年以前的 iPhone 沒有，整頁會當掉
+  const days = new Map<string, typeof ok>();
+  for (const i of ok) days.set(ymdKey(i.date), [...(days.get(ymdKey(i.date)) ?? []), i]);
+  const byDay = [...days];
   // 生日月已開始時攻略排的是這個月，明年的事先準備不在這裡顯示
-  const mine = todos.filter((t) => t.date <= plan.bd);
+  const mine = pendingTodos(todos, members).filter((t) => t.date <= plan.bd);
   const upcomingTodos = mine.filter((t) => daysBetween(today, t.date) >= 0);
   const lateTodos = mine.filter((t) => daysBetween(today, t.date) < 0);
 
@@ -95,7 +101,10 @@ export default function MyPlan({ offers }: { offers: Offer[] }) {
     <section className="space-y-4 rounded-2xl border border-oat-300/70 bg-card p-5 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
         {head}
-        <button type="button" onClick={exportIcs} className="rounded-full bg-accent px-3 py-1.5 text-xs font-medium text-white">📅 整個月加到行事曆</button>
+        <div className="flex flex-wrap gap-2 text-xs">
+          <button type="button" onClick={exportIcs} className="rounded-full bg-accent px-3 py-1.5 font-medium text-on-accent">📅 整個月加到行事曆</button>
+          {ok.length > 0 && <ShareCard spec={planCardSpec(plan.bd, ok, upcomingTodos, isClaimed)} label="📤 分享攻略" mode="text" />}
+        </div>
       </div>
       <p className="text-xs text-mute">共 {picked.length} 家・一天最多排 2 家，離生日近的、週末優先。日子可以自己改（只能選優惠能用的日子）。</p>
 
@@ -110,7 +119,7 @@ export default function MyPlan({ offers }: { offers: Offer[] }) {
               <li key={o.slug} className="flex flex-wrap items-center gap-2">
                 <span className="min-w-0 flex-1">{o.brand}</span>
                 {o.join && (
-                  <a href={o.join.url} target="_blank" rel="noopener noreferrer" className="rounded-full bg-accent px-2.5 py-1 text-[11px] font-medium text-white">{o.join.label} ↗</a>
+                  <a href={o.join.url} target="_blank" rel="noopener noreferrer" className="rounded-full bg-accent px-2.5 py-1 text-[11px] font-medium text-on-accent">{o.join.label} ↗</a>
                 )}
                 <button type="button" onClick={() => toggleMember(o.slug, true)} className="rounded-full border border-oat-300 bg-card px-2.5 py-1 text-[11px]">已加入</button>
               </li>
@@ -154,7 +163,7 @@ export default function MyPlan({ offers }: { offers: Offer[] }) {
                         onClick={() => claim(i.o.slug)}
                         aria-pressed={isClaimed(i.o.slug)}
                         aria-label={`${i.o.brand} ${isClaimed(i.o.slug) ? "取消已領取" : "標記為已領取"}`}
-                        className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 text-xs transition ${isClaimed(i.o.slug) ? "claim-pop border-leaf bg-leaf text-white" : "border-oat-300 text-transparent hover:border-leaf"}`}
+                        className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 text-xs transition ${isClaimed(i.o.slug) ? "claim-pop border-leaf bg-leaf text-on-accent" : "border-oat-300 text-transparent hover:border-leaf"}`}
                       >
                         ✓
                       </button>
@@ -174,7 +183,7 @@ export default function MyPlan({ offers }: { offers: Offer[] }) {
                             })}
                           </select>
                         )}
-                        <button type="button" onClick={() => toggle(i.o.slug)} className="rounded-full px-2 py-1 text-xs text-mute hover:text-accent" aria-label={`把 ${i.o.brand} 從攻略拿掉`}>✕</button>
+                        <button type="button" onClick={() => [i.o.slug, ...(i.o.oldSlugs ?? [])].filter((s) => picks.includes(s)).forEach((s) => toggle(s))} className="rounded-full px-2 py-1 text-xs text-mute hover:text-accent" aria-label={`把 ${i.o.brand} 從攻略拿掉`}>✕</button>
                       </div>
                     </li>
                   );

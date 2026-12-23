@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { getOffers, sortOffers } from "@/lib/data";
-import { trustOf } from "@/lib/offers";
+import { nextYm, trustOf, usableIn } from "@/lib/offers";
+import { monthDeadline } from "@/lib/birthday";
+import { esc, fold } from "@/lib/ics";
 import { SITE_NAME, SITE_URL } from "@/lib/site";
 
 /**
@@ -15,31 +17,12 @@ export function generateStaticParams() {
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
-const esc = (s: string) => s.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
-/** 每行最多 75 個位元組（iCalendar 規定），超過要折行 */
-function fold(line: string) {
-  const out: string[] = [];
-  let cur = "";
-  let bytes = 0;
-  for (const ch of line) {
-    const b = Buffer.byteLength(ch);
-    if (bytes + b > 73) {
-      out.push(cur);
-      cur = " ";
-      bytes = 1;
-    }
-    cur += ch;
-    bytes += b;
-  }
-  out.push(cur);
-  return out.join("\r\n");
-}
 const uid = (s: string) => `${createHash("sha1").update(s).digest("hex").slice(0, 16)}@birthday-radar`;
 
 export async function GET(_req: Request, { params }: { params: Promise<{ m: string }> }) {
   const m = Number((await params).m.replace(/\.ics$/, ""));
   if (!Number.isInteger(m) || m < 1 || m > 12) return new Response("not found", { status: 404 });
-  const offers = sortOffers(await getOffers()).filter((o) => trustOf(o) !== "stale");
+  const offers = sortOffers(await getOffers()).filter((o) => trustOf(o) !== "stale" && usableIn({ ...o, validUntil: undefined }, nextYm(m)));
   const now = new Date(Date.now() + 8 * 3600_000); // 台灣日期
   // 下一個「m 月」：今年的 m 月還沒過完就用今年
   const year = now.getUTCMonth() + 1 <= m ? now.getUTCFullYear() : now.getUTCFullYear() + 1;
@@ -53,7 +36,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ m: stri
   for (const o of offers)
     for (const a of o.advance ?? []) {
       if (a.kind === "daysBefore") continue; // 預約要看實際生日，月份日曆不放
-      const day = a.kind === "beforeMonth" ? lastPrev : Math.max(1, a.day - 1);
+      const day = monthDeadline(a, lastPrev);
       const key = `${day}|${a.what}`;
       const g = groups.get(key) ?? { day, what: a.what, brands: [] };
       if (!g.brands.includes(o.brand)) g.brands.push(o.brand);

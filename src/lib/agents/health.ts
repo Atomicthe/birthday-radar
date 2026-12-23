@@ -17,6 +17,8 @@ export type HealthState = {
   };
   /** 入會連結覆蓋率：要會員的品牌裡，幾家有官方入會連結 */
   join?: { at: string; need: number; have: number; missing: string[] };
+  /** 疑似重複的品牌問過 AI 的結果（每一對只問一次；p＝是同一家的機率） */
+  dups?: import("./quality").DupState;
   links?: Record<string, LinkEntry>;
   linkAt?: string; // 上一次整輪檢查完成的日期
   linkActions?: { at: string; text: string }[];
@@ -35,7 +37,8 @@ const inTaiwan = (lat: number, lon: number) => lat >= 21.8 && lat <= 26.5 && lon
 export function auditData(offers: Offer[], branchSets: Record<string, Branch[]>[], today: string): NonNullable<HealthState["audit"]> {
   const groups = new Map<string, string[]>();
   for (const o of offers) {
-    const k = brandKey(o.brand);
+    // 字一樣、順序不同也算疑似重複（香格里拉台北遠東／台北遠東香格里拉）
+    const k = [...brandKey(o.brand)].sort().join("");
     groups.set(k, [...(groups.get(k) ?? []), o.brand]);
   }
   const dupBrands = [...groups.values()].filter((a) => a.length > 1);

@@ -34,15 +34,69 @@ export const cityByName = (name: string) => {
   return CITIES.find((c) => c.name === n || normCity(c.short) === n || c.name.startsWith(n));
 };
 
-/** 從地址切出縣市、行政區（例：台北市大同區承德路… → 臺北市、大同區） */
-export function parseAddress(address: string): { city?: string; district?: string } {
-  const a = normCity(address.replace(/^\s*\d{3,6}\s*/, "").replace(/\s+/g, ""));
-  const city = CITIES.find((c) => a.startsWith(c.name) || a.startsWith(c.name.replace("臺", "台")));
-  if (!city) return {};
-  const rest = a.slice(city.name.length);
-  const m = rest.match(/^(.{1,4}?[區鄉鎮市])/);
-  return { city: city.name, district: m?.[1] };
+// 舊制地名（官網常沒改）：縣升格、鎮改市
+const OLD_CITY: [RegExp, string][] = [
+  [/^臺北縣/, "新北市"],
+  [/^桃園縣/, "桃園市"],
+  [/^臺中縣/, "臺中市"],
+  [/^臺南縣/, "臺南市"],
+  [/^高雄縣/, "高雄市"],
+];
+const OLD_TOWN: Record<string, string> = { 頭份鎮: "頭份市", 員林鎮: "員林市" };
+
+/** 去掉郵遞區號、空白，「台」統一成「臺」，舊縣市名換成現在的 */
+function cleanAddress(address: string): string {
+  let a = normCity(address.normalize("NFKC").replace(/^\s*\d{3,6}\s*/, "").replace(/\s+/g, ""));
+  for (const [re, to] of OLD_CITY) a = a.replace(re, to);
+  return a;
 }
+
+/**
+ * 從地址切出縣市、行政區（例：台北市大同區承德路… → 臺北市、大同區）。
+ * 市底下一律是「區」（前鎮區、平鎮區、新市區名字裡就有鎮、市，不能看到就切），縣底下才是鄉鎮市。
+ */
+export function parseAddress(address: string): { city?: string; district?: string } {
+  const a = cleanAddress(address);
+  const city = CITIES.find((c) => a.startsWith(c.name));
+  if (!city) return {};
+  let rest = a.slice(city.name.length);
+  while (rest.startsWith(city.name)) rest = rest.slice(city.name.length); // 「新竹市新竹市北大路」
+  const m = city.name.endsWith("縣") ? rest.match(/^(.{1,3}?[鄉鎮市])/) : (rest.match(/^([^路街道號]{1,3}?區)/) ?? rest.match(/^([^路街道號]{1,3}?)[鄉鎮市]/));
+  if (!m) return { city: city.name };
+  // 舊寫法「臺中縣大里市」→ 大里區
+  const d = city.name.endsWith("縣") ? (OLD_TOWN[m[1]] ?? m[1]) : m[1].endsWith("區") ? m[1] : `${m[1]}區`;
+  return { city: city.name, district: d };
+}
+
+const HAN = "零一二三四五六七八九";
+/** 1～99 → 國字（路名的「3段」「16路」在地圖上是「三段」「十六路」） */
+export function hanNum(n: number): string {
+  if (n < 10) return HAN[n];
+  if (n > 99) return String(n);
+  const t = Math.floor(n / 10);
+  return `${t > 1 ? HAN[t] : ""}十${n % 10 ? HAN[n % 10] : ""}`;
+}
+
+/** 地址裡的路名（含段），統一成地圖上的寫法：去掉重複的縣市行政區、里鄰村，數字換國字；看不出來回 null */
+export function roadOf(address: string): string | null {
+  const { city, district } = parseAddress(address);
+  if (!city || !district) return null;
+  let rest = cleanAddress(address);
+  // 「臺中市北屯區台中市北屯區北屯路」「前金區前金區五福三路」：重複的都去掉
+  for (let i = 0; i < 3; i++) {
+    if (rest.startsWith(city)) rest = rest.slice(city.length);
+    for (const d of [district, ...Object.keys(OLD_TOWN).filter((k) => OLD_TOWN[k] === district)]) if (rest.startsWith(d)) rest = rest.slice(d.length);
+  }
+  // 里、村、鄰（「內定里20鄰內定二街」）；「中正里」這種要後面還有路名才去掉
+  rest = rest.replace(/^[^\d路街道號]{1,4}[里村](?=.*[路街道])/, "").replace(/^[\d一二三四五六七八九十]{1,3}鄰/, "");
+  const m = rest.match(/^([^\d號巷弄()（）,，、]{1,8}?\d{0,2}(?:大道|路|街|道))(?:([一二三四五六七八九十\d]{1,2})段)?/);
+  if (!m) return null;
+  const num = (s: string) => s.replace(/\d+/g, (x) => hanNum(Number(x)));
+  return num(m[1]) + (m[2] ? `${num(m[2])}段` : "");
+}
+
+/** 門牌號碼（同一條路上比對是不是同一間店） */
+export const houseNo = (address: string): string | null => address.normalize("NFKC").match(/(\d+(?:[-之]\d+)?)號/)?.[1]?.replace("之", "-") ?? null;
 
 /** 兩點距離（公尺） */
 export function distance(a: { lat: number; lon: number }, b: { lat: number; lon: number }) {
