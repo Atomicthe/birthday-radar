@@ -9,6 +9,7 @@ import { isJoinStep, needsJoin, periodLabel, STYLES, type Offer, type Period } f
 import { useWhere } from "@/lib/prefs";
 import { fmtDist } from "@/lib/where";
 import DealLine from "../DealLine";
+import RadiusBar, { rangeFill } from "../RadiusBar";
 import WhereBar from "../WhereSheet";
 
 /**
@@ -46,7 +47,7 @@ const BDAY_WHEN: { key: string; label: string; periods: Period[] }[] = [
   { key: "day", label: "只限生日當天", periods: ["day"] },
   { key: "window", label: "生日前後幾天", periods: ["window", "week"] },
 ];
-const RADII = [1, 3, 5, 10, 0];
+const STOPS = [1, 2, 3, 4, 5, 6, 8, 10, 0];
 /** 壽星優惠要「提前」做的事（訂位幾天前不算） */
 const earlySteps = (o: Offer) => (o.advance ?? []).filter(isJoinStep);
 const ADV = (a: NonNullable<Offer["advance"]>[number]) => (a.kind === "beforeMonth" ? "生日月開始前" : a.kind === "prevMonthDay" ? `生日前一個月 ${a.day} 日前` : `${a.days} 天前`);
@@ -675,7 +676,8 @@ export default function DrinkFinder({ data, offers }: { data: DrinkData; offers:
               setCap(v >= PRICE_MAX ? 0 : v);
             }}
             aria-label="大杯預算上限"
-            className="h-2 w-full cursor-pointer accent-[var(--c-accent)]"
+            className="rng"
+            style={rangeFill(((cap || PRICE_MAX) - PRICE_MIN) / (PRICE_MAX - PRICE_MIN))}
           />
           <div className="flex justify-between text-[11px] text-mute">
             <span>${PRICE_MIN}</span>
@@ -688,13 +690,7 @@ export default function DrinkFinder({ data, offers }: { data: DrinkData; offers:
       </section>
 
       {w.pos && (
-        <Row label="距離">
-          {RADII.map((r) => (
-            <button key={r} type="button" className={chip(radius === r)} onClick={() => setRadius(r)}>
-              {r ? `${r} 公里` : "不限"}
-            </button>
-          ))}
-        </Row>
+        <RadiusBar value={radius} onChange={setRadius} stops={STOPS} ticks={[1, 3, 5, 10, 0]} note={rows ? `${list.filter((x) => x.n).length} 個品牌` : undefined} />
       )}
 
       <section id="results" className="space-y-3 pt-1">

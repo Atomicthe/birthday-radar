@@ -1,5 +1,5 @@
 import { daysBetween, fmt, shortTodo, type Todo } from "./birthday";
-import { DEAL_KIND, dealCat, type Deal, type DealBrand } from "./deals";
+import { DEAL_KIND, dealCat, isShop, type Deal, type DealBrand } from "./deals";
 import { CATEGORIES, periodLabel, reqOf, type Offer } from "./offers";
 import type { PlanItem } from "./plan";
 import type { CardSpec } from "@/app/ShareCard";
@@ -58,7 +58,7 @@ const md = (day: string) => `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10
 export function dealCardSpec(b: DealBrand, deals: Deal[]): CardSpec {
   const lines: CardSpec["lines"] = deals.slice(0, 4).map((d) => ({ icon: DEAL_KIND[d.kind].emoji, text: `${d.text}${d.until && !d.guess ? `（到 ${md(d.until)}）` : ""}` }));
   if (deals.length > 4) lines.push({ icon: "➕", text: `還有 ${deals.length - 4} 則優惠` });
-  return { tone: ["#2f6f73", "#d69a3a"], emoji: dealCat(b.cat).emoji, kicker: "餐廳優惠", title: b.name, lines, path: b.slug ? `/brand/${b.slug}` : "/deals" };
+  return { tone: ["#2f6f73", "#d69a3a"], emoji: dealCat(b.cat).emoji, kicker: isShop(b.cat) ? `${dealCat(b.cat).label}優惠` : "餐廳優惠", title: b.name, lines, path: isShop(b.cat) ? "/market" : b.slug ? `/brand/${b.slug}` : "/deals" };
 }
 
 const WD = "日一二三四五六";

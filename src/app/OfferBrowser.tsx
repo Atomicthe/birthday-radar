@@ -2,15 +2,17 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { CATEGORIES, CATEGORY_GROUPS, GIFTS, STYLES, TAGS, type Category, type GiftKind, type Offer, type Tag } from "@/lib/offers";
-import { endedHits, nearNames, searchHit, EMPTY, filterOffers, giftCounts, hasRoomData, hasZeroBar, NO_BIRTHDAY, placeUnknown, relaxOptions, roomUnknown, SORT_LABEL, type Ctx, type F, type Sort, type When } from "@/lib/filter";
+import { endedHits, nearNames, searchHit, EMPTY, filterOffers, giftCounts, hasRoomData, hasZeroBar, NO_BIRTHDAY, placeUnknown, relaxOptions, roomUnknown, SORT_LABEL, type Ctx, type F, type Sort } from "@/lib/filter";
 import type { Deal } from "@/lib/deals";
 import { migrateSaved, useMembers } from "@/lib/mine";
 import { clearWhere } from "@/lib/prefs";
 import { useCtx } from "@/lib/use-ctx";
 import { fmtDist } from "@/lib/where";
+import AskShop from "./AskShop";
 import BirthdaySwitch from "./BirthdaySwitch";
 import OfferCard from "./OfferCard";
-import { CatTiles, chip, MoreBox, RADII, Row, WhereBlock } from "./FilterParts";
+import { CatTiles, chip, QuickFilters, Row, WhereBlock, type Quick } from "./FilterParts";
+import { RADII } from "./RadiusBar";
 import Wizard from "./Wizard";
 
 type Props = {
@@ -94,17 +96,13 @@ export default function OfferBrowser({ offers: all, party = false, initial = {},
     for (const o of filterOffers(offers, { ...f, cat: "", style: "" }, ctx)) m.set(o.category, (m.get(o.category) ?? 0) + 1);
     return m;
   }, [offers, f, ctx]);
-  // 首頁類別格子：0 家的藏起來（選中的除外）
-  const homeCats = (Object.keys(CATEGORY_GROUPS) as (keyof typeof CATEGORY_GROUPS)[]).flatMap((g) =>
-    cats.filter((c) => CATEGORIES[c].group === g && (catCount.get(c) || f.cat === c)),
-  );
   const totalCount = useMemo(() => {
     const m = new Map<Category, number>();
     for (const o of offers) m.set(o.category, (m.get(o.category) ?? 0) + 1);
     return m;
   }, [offers]);
-  // 首頁：「更多條件」裡有選東西時自動展開
-  const moreActive = Boolean(f.tag || f.gift || f.when || f.diet || f.noAdvance || f.noTier);
+  // 首頁類別格子：有品牌的類別都固定在那裡，符合數 0 的只變淡；換條件時格子不會少一排、整頁跳動
+  const homeCats = (Object.keys(CATEGORY_GROUPS) as (keyof typeof CATEGORY_GROUPS)[]).flatMap((g) => cats.filter((c) => CATEGORIES[c].group === g && (totalCount.get(c) || f.cat === c)));
   // 按鈕上的數字＝點下去會看到幾家（跟著地點和其他條件變）；全站都沒有的種類才藏起來
   const giftAll = useMemo(() => giftCounts(offers, EMPTY, NOWHERE), [offers]);
   const giftCount = useMemo(() => giftCounts(offers, f, ctx), [offers, f, ctx]);
@@ -119,52 +117,59 @@ export default function OfferBrowser({ offers: all, party = false, initial = {},
 
   const shown = showAll ? list : list.slice(0, 30);
 
-  // 地點與距離：一般頁面放最上面；首頁放在類別格子後面（先逛分類，想看附近再設定）
-  const moreRows = (
+  // 聚餐頁選「沒有壽星」：只留跟壽星優惠無關的條件
+  const bday = !(party && !f.hasBirthday);
+  // 常用條件放外面，其他的在「更多條件」；同一個條件不要兩邊都放
+  const quick: Quick[] = [
+    ...(bday
+      ? [
+          { key: "free", label: `${TAGS["free-meal"].emoji} 壽星免費吃`, on: f.tag === "free-meal", toggle: () => set({ tag: f.tag === "free-meal" ? "" : "free-meal" }) },
+          { key: "day", label: "📅 生日當天", on: f.when === "day", toggle: () => set({ when: f.when === "day" ? "" : "day" }) },
+          ...(zeroData ? [{ key: "zero", label: "🙌 零門檻", on: f.zero, toggle: () => set({ zero: !f.zero }) }] : []),
+          { key: "join", label: "不用先加入會員", on: f.noAdvance, toggle: () => set({ noAdvance: !f.noAdvance }) },
+          ...(members.size > 0 ? [{ key: "mine", label: "🪪 我的會員能用", on: f.mine, toggle: () => set({ mine: !f.mine }) }] : []),
+        ]
+      : [{ key: "meat", label: "🍖 葷食", on: f.diet === "meat", toggle: () => set({ diet: f.diet === "meat" ? "" : "meat" }) }]),
+    { key: "veg", label: "🥬 素食可", on: f.diet === "veg", toggle: () => set({ diet: f.diet === "veg" ? "" : "veg" }) },
+  ];
+  const picked = !bday
+    ? []
+    : [
+        ...(f.tag && f.tag !== "free-meal" ? [{ label: `${TAGS[f.tag].emoji} ${TAGS[f.tag].label}`, off: () => set({ tag: "" }) }] : []),
+        ...(f.gift ? [{ label: `${GIFTS[f.gift].emoji} ${GIFTS[f.gift].label}`, off: () => set({ gift: "" }) }] : []),
+        ...(f.when === "near" ? [{ label: "生日前後幾天", off: () => set({ when: "" }) }] : []),
+        ...(f.diet === "meat" ? [{ label: "🍖 葷食", off: () => set({ diet: "" }) }] : []),
+        ...(f.noTier ? [{ label: "🏅 不要等級門檻", off: () => set({ noTier: false }) }] : []),
+      ];
+  const moreRows = bday && (
     <>
-      {!(party && !f.hasBirthday) && (
-        <>
-          <Row label="優惠種類">
-            {(Object.keys(TAGS) as Tag[]).map((t) => (
-              <button type="button" key={t} className={chip(f.tag === t)} onClick={() => set({ tag: f.tag === t ? "" : t })}>
-                {TAGS[t].emoji} {TAGS[t].label}
-              </button>
-            ))}
-          </Row>
-          <Row label="送什麼">
-            {(Object.keys(GIFTS) as GiftKind[])
-              .filter((g) => giftAll.get(g))
-              .map((g) => (
-                <button type="button" key={g} className={`${chip(f.gift === g)} ${giftCount.get(g) || f.gift === g ? "" : "opacity-50"}`} onClick={() => set({ gift: f.gift === g ? "" : g })}>
-                  {GIFTS[g].emoji} {GIFTS[g].label} <span className="opacity-60">{giftCount.get(g) ?? 0}</span>
-                </button>
-              ))}
-          </Row>
-          <Row label="優惠期間">
-            {(
-              [
-                ["", "不限"],
-                ["day", "只限生日當天"],
-                ["near", "生日前後幾天"],
-                // 「整個生日月」拿掉：八成優惠都是整個生日月能用，跟「不限」幾乎一樣
-              ] as [When, string][]
-            ).map(([k, label]) => (
-              <button key={k} type="button" className={chip(f.when === k)} onClick={() => set({ when: k })}>{label}</button>
-            ))}
-          </Row>
-        </>
-      )}
+      <Row label="優惠種類">
+        {(Object.keys(TAGS) as Tag[])
+          .filter((t) => t !== "free-meal")
+          .map((t) => (
+            <button type="button" key={t} aria-pressed={f.tag === t} className={chip(f.tag === t)} onClick={() => set({ tag: f.tag === t ? "" : t })}>
+              {TAGS[t].emoji} {TAGS[t].label}
+            </button>
+          ))}
+      </Row>
+      <Row label="送什麼">
+        {(Object.keys(GIFTS) as GiftKind[])
+          .filter((g) => giftAll.get(g))
+          .map((g) => (
+            <button type="button" key={g} aria-pressed={f.gift === g} className={`${chip(f.gift === g)} ${giftCount.get(g) || f.gift === g ? "" : "border-dashed [&]:text-mute"}`} onClick={() => set({ gift: f.gift === g ? "" : g })}>
+              {GIFTS[g].emoji} {GIFTS[g].label} <span className={f.gift === g ? "" : "text-mute"}>{giftCount.get(g) ?? 0}</span>
+            </button>
+          ))}
+      </Row>
       <Row label="其他">
-        <button type="button" className={chip(f.diet === "meat")} onClick={() => set({ diet: f.diet === "meat" ? "" : "meat" })}>🍖 葷食</button>
-        <button type="button" className={chip(f.diet === "veg")} onClick={() => set({ diet: f.diet === "veg" ? "" : "veg" })}>🥬 素食可</button>
-        <button type="button" className={chip(f.noAdvance)} onClick={() => set({ noAdvance: !f.noAdvance })}>不用先加入會員</button>
-        {!home && zeroData && <button type="button" className={chip(f.zero)} onClick={() => set({ zero: !f.zero })}>🙌 零門檻</button>}
-        <button type="button" className={chip(f.noTier)} onClick={() => set({ noTier: !f.noTier })}>🏅 不要等級門檻</button>
-        {!home && members.size > 0 && <button type="button" className={chip(f.mine)} onClick={() => set({ mine: !f.mine })}>🪪 我的會員能用</button>}
+        <button type="button" aria-pressed={f.when === "near"} className={chip(f.when === "near")} onClick={() => set({ when: f.when === "near" ? "" : "near" })}>生日前後幾天</button>
+        <button type="button" aria-pressed={f.diet === "meat"} className={chip(f.diet === "meat")} onClick={() => set({ diet: f.diet === "meat" ? "" : "meat" })}>🍖 葷食</button>
+        <button type="button" aria-pressed={f.noTier} className={chip(f.noTier)} onClick={() => set({ noTier: !f.noTier })}>🏅 不要等級門檻</button>
       </Row>
     </>
   );
-  const whereBlock = <WhereBlock radius={f.radius} onRadius={(radius) => set({ radius })} {...(home && { hint: "設定地點（可略過），附近的優惠由近到遠排" })} />;
+  // 地點與距離：一般頁面放最上面；首頁放在類別格子後面（先逛分類，想看附近再設定）
+  const whereBlock = <WhereBlock radius={f.radius} onRadius={(radius) => set({ radius })} note={loading ? undefined : `${list.length} 個品牌`} {...(home && { hint: "設定地點（可略過），附近的優惠由近到遠排" })} />;
 
   return (
     <div className="space-y-4">
@@ -250,18 +255,7 @@ export default function OfferBrowser({ offers: all, party = false, initial = {},
           </Row>
         )}
 
-        {home && (
-          <div data-tour="quick" className="flex flex-wrap gap-2">
-            {/* 首頁常用的快速條件，其餘收在「更多條件」 */}
-            <button type="button" className={chip(f.tag === "free-meal")} onClick={() => set({ tag: f.tag === "free-meal" ? "" : "free-meal" })}>{TAGS["free-meal"].emoji} 壽星免費吃</button>
-            <button type="button" className={chip(f.when === "day")} onClick={() => set({ when: f.when === "day" ? "" : "day" })}>📅 生日當天</button>
-            {zeroData && <button type="button" className={chip(f.zero)} onClick={() => set({ zero: !f.zero })}>🙌 零門檻</button>}
-            <button type="button" className={chip(f.noAdvance)} onClick={() => set({ noAdvance: !f.noAdvance })}>不用先加入會員</button>
-            {members.size > 0 && <button type="button" className={chip(f.mine)} onClick={() => set({ mine: !f.mine })}>🪪 我的會員能用</button>}
-            <button type="button" className={chip(f.diet === "veg")} onClick={() => set({ diet: f.diet === "veg" ? "" : "veg" })}>🥬 素食可</button>
-          </div>
-        )}
-        {home ? <MoreBox label="優惠種類、送什麼、期間、葷素" open={moreActive}>{moreRows}</MoreBox> : moreRows}
+        <QuickFilters items={quick} picked={picked} n={list.length} loading={loading}>{moreRows}</QuickFilters>
         {f.zero && <p className="text-xs text-mute">「零門檻」＝條件裡沒有要消費、沒有要先加會員或下載 App、也不用預約，帶證件去就能拿。條件沒寫清楚的不算在內；出門前仍請看一下店家規定。</p>}
         {f.mine && <p className="text-xs text-mute">只列你在「我的生日 → 我的會員」標記過的 {members.size} 個品牌。</p>}
         {f.diet === "veg" && <p className="text-xs text-mute">「素食可」包含純素／蔬食品牌，以及官網或報導寫到有素食餐點的店；素食種類請向店家確認。</p>}
@@ -300,7 +294,7 @@ export default function OfferBrowser({ offers: all, party = false, initial = {},
           {typo.length ? (
             <p>沒有找到「{f.q.trim()}」。</p>
           ) : unknown ? (
-            <p>還沒收錄「{f.q.trim()}」的壽星優惠。網站每天會自動找新的，過幾天可以再來看看。</p>
+            <p>還沒收錄「{f.q.trim()}」的壽星優惠。</p>
           ) : f.q.trim() && elsewhere.length > 0 ? (
             <p>有收錄「{f.q.trim()}」，只是還不知道{ctx.hasPos ? "你附近" : "這個地區"}有沒有店，列在下面 ↓</p>
           ) : over.length > 0 ? (
@@ -316,6 +310,7 @@ export default function OfferBrowser({ offers: all, party = false, initial = {},
               ))}
             </div>
           )}
+          {unknown && <AskShop q={f.q} />}
           {/* 搜尋的品牌就列在下面：不要叫人清掉搜尋 */}
           {relax.length > 0 && !(f.q.trim() && elsewhere.length + over.length > 0) && (
             <>
@@ -326,7 +321,7 @@ export default function OfferBrowser({ offers: all, party = false, initial = {},
                     set(r.patch);
                     if (r.anywhere) clearWhere();
                   }} className="rounded-full bg-accent px-4 py-2 font-medium text-on-accent">
-                    {r.label} <span className="opacity-80">{r.n} 家</span>
+                    {r.label} <span>{r.n} 家</span>
                   </button>
                 ))}
               </div>

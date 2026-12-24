@@ -1,7 +1,8 @@
 import Link from "next/link";
-import { getArticleCards, getBranches, getLastRun, getOffers, getReach } from "@/lib/data";
+import { getArticleCards, getLastRun, getOffers, getReach } from "@/lib/data";
 import { TAGS, usedTags } from "@/lib/offers";
-import { cityStats } from "@/lib/places";
+import { taipeiToday } from "@/lib/article-dates";
+import { PriceAlert } from "./deals/MyItems";
 import HowTo from "./HowTo";
 import MyBirthday from "./MyBirthday";
 import { SHORTCUT, ShortcutFace } from "./Shortcut";
@@ -17,10 +18,9 @@ const fmtTime = (iso: string) =>
  * 「有壽星」（/）和「沒有壽星」（/deals）共用同一份：切換時只有中間的優惠內容會變。
  */
 export default async function HomeShell({ birthday, children }: { birthday: boolean; children: React.ReactNode }) {
-  const [OFFERS, BRANCHES, lastRun, ARTICLES, REACH] = await Promise.all([getOffers(), getBranches(), getLastRun(), getArticleCards(), getReach()]);
+  const [OFFERS, lastRun, ARTICLES, REACH] = await Promise.all([getOffers(), getLastRun(), getArticleCards(), getReach()]);
   const live = OFFERS.filter((o) => !o.expired);
   const thisWeek = live.filter((o) => o.createdAt && withinWeek(o.createdAt)).length;
-  const cityTotal = cityStats(OFFERS, BRANCHES).filter((c) => c.brands.length).length;
   // 數字都從資料算，跟點進去看到的一致；0 的不顯示
   const reach = [
     { n: REACH.media.length + REACH.official.length, unit: "個網站", sub: "新聞、美食、官網" },
@@ -36,12 +36,14 @@ export default async function HomeShell({ birthday, children }: { birthday: bool
     { href: "/cake", emoji: "🎂", label: "生日蛋糕", sub: "附近哪裡買" },
     { href: "/party", emoji: "🍻", label: "聚餐", sub: "依人數找" },
     { href: "/veg", emoji: "🥬", label: "素食", sub: veg >= 5 ? `${veg} 家可選` : "蛋奶素・全素" },
-    { href: "/area", emoji: "🗺️", label: "依縣市", sub: cityTotal >= 5 ? `${cityTotal} 個縣市` : "看各地優惠" },
+    { href: "/market", emoji: "🛒", label: "超市優惠", sub: "本檔特價" },
     { href: "/news", emoji: "📰", label: "雷達報", sub: "每週必吃整理" },
   ];
 
   return (
     <div className="space-y-8">
+      {/* 有追蹤超市商品、而且真的降價才會出現 */}
+      <PriceAlert day={taipeiToday()} link />
       <section className="relative space-y-3 pt-1">
         {/* 視差：捲動時食物以不同速度飄動（瀏覽器不支援就靜止；減少動態時關閉） */}
         <div aria-hidden className="pointer-events-none absolute inset-x-0 -top-6 -z-10 h-[240px] overflow-hidden">

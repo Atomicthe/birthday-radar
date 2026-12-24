@@ -62,7 +62,7 @@ export type GetOpts = {
   etag?: string;
   lastModified?: string;
 };
-export type GetResult = { status: number; text: string; finalUrl: string; etag?: string; lastModified?: string };
+export type GetResult = { status: number; text: string; finalUrl: string; type?: string /* 檔案類型，例 text/html、image/jpeg */; etag?: string; lastModified?: string };
 
 /**
  * 抓網頁（不經 Next 快取），逾時算失敗。
@@ -120,7 +120,7 @@ export async function getText(url: string, timeoutMs = 15_000, opts: GetOpts = {
     else breaker.delete(host);
     const buf = res.status === 304 ? new Uint8Array() : await readCapped(res);
     const text = new TextDecoder(charsetOf(res.headers.get("content-type"), buf)).decode(buf);
-    return { status: res.status, text, finalUrl: res.url || url, etag: res.headers.get("etag") ?? undefined, lastModified: res.headers.get("last-modified") ?? undefined };
+    return { status: res.status, text, finalUrl: res.url || url, type: res.headers.get("content-type")?.split(";")[0].trim().toLowerCase(), etag: res.headers.get("etag") ?? undefined, lastModified: res.headers.get("last-modified") ?? undefined };
   }
 }
 

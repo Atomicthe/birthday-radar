@@ -3,7 +3,7 @@ import type { BackupState } from "@/lib/agents/backup";
 import type { GscState } from "@/lib/agents/gsc";
 import type { ReportsState, TipDecision } from "@/lib/agents/reports";
 import type { Offer } from "@/lib/offers";
-import { readJson, writeJson } from "@/lib/store";
+import { listAsks, readJson, writeJson } from "@/lib/store";
 
 const box = "rounded-2xl border border-oat-300/70 bg-card p-4";
 const hoursSince = (iso: string) => (Date.now() - Date.parse(iso)) / 3600_000;
@@ -24,12 +24,13 @@ async function decide(form: FormData) {
 }
 
 export default async function SafetyPanel({ offers }: { offers: Offer[] }) {
-  const [backup, mailTest, reports, decisions, gsc] = await Promise.all([
+  const [backup, mailTest, reports, decisions, gsc, asks] = await Promise.all([
     readJson<BackupState>("backup-at").catch(() => null),
     readJson<{ at: string; ok: boolean; why?: string }>("mail-test").catch(() => null),
     readJson<ReportsState>("reports-state").catch(() => null),
     readJson<TipDecision[]>("tip-decisions").catch(() => null),
     readJson<GscState>("gsc").catch(() => null),
+    listAsks(60).catch(() => []),
   ]);
   const decided = new Set((decisions ?? []).map((d) => d.id));
   const pending = (reports?.pending ?? []).filter((p) => !decided.has(p.id));
@@ -92,6 +93,22 @@ export default async function SafetyPanel({ offers }: { offers: Offer[] }) {
           <p className="text-xs text-mute">目前沒有。</p>
         )}
         <p className="mt-2 text-[11px] text-mute">通過後，下一輪 agent（每小時）會放到品牌頁並更新頁面。</p>
+      </section>
+
+      <section className={box}>
+        <h2 className="mb-2 font-semibold">幫我找這家（網友請網站找的店）</h2>
+        {asks.length ? (
+          <ul className="space-y-1 text-xs">
+            {asks.map((a) => (
+              <li key={a.key}>
+                {{ wait: "⏳", found: "✅", none: "—", bad: "🚫" }[a.status]} {a.day}・{a.slug ? <a href={`/brand/${a.slug}`} className="underline">{a.name}</a> : a.name}
+                <span className="text-mute">{a.status === "wait" ? "・排隊中" : a.note && `・${a.note}`}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-xs text-mute">目前沒有。</p>
+        )}
       </section>
 
       <section className={box}>

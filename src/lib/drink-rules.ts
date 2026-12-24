@@ -38,7 +38,7 @@ export function regionalKeys(rows: readonly (readonly [string, string, string, .
 const NOT_BRAND = /^(?:各大)?(?:超商|四大超商|便利商店|超市|量販店?|手搖飲?|咖啡|飲料店)$|^line|foodpanda|熊貓|uber|電商|外送平台|momo|蝦皮/i;
 export const isDrinkBrand = (name: string) => !NOT_BRAND.test(name.replace(/\s+/g, ""));
 /** 主要不是賣飲料的店：優惠要跟飲料有關才放進手搖頁 */
-const MIXED_SHOP = /7-?eleven|全家|萊爾富|ok ?mart|全聯|美廉社|家樂福|大潤發|麥當勞|肯德基|摩斯|漢堡王|必勝客|達美樂|拿坡里|cold ?stone|mister ?donut|火鍋|鍋物|燒肉/i;
+const MIXED_SHOP = /7-?eleven|全家|萊爾富|ok ?mart|全聯|美廉社|家樂福|萬家福|樂家康|大潤發|楓康|lopia|唐吉[訶軻]德|donki|好市多|costco|愛買|超市|麥當勞|肯德基|摩斯|漢堡王|必勝客|達美樂|拿坡里|cold ?stone|mister ?donut|火鍋|鍋物|燒肉/i;
 /** 主要不是賣飲料、但也有飲料優惠的店（超商、速食、火鍋） */
 export const isMixedShop = (brand: string) => MIXED_SHOP.test(brand);
 const DRINK_TEXT = /茶|咖啡|拿鐵|拿堤|那堤|美式|摩卡|卡布|可可|奶昔|鮮奶|鮮乳|歐蕾|飲|果汁|冰沙|思樂冰|多多|冬瓜|檸檬|啤酒|豆漿|杯|tea|coffee|latte/i;

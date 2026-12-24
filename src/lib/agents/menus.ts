@@ -57,13 +57,14 @@ export function regionHint(...texts: (string | undefined)[]): Region | undefined
 /** 從網頁找菜單圖片（含 lazy-load 的 data-src），附上前後文字當地區線索 */
 function menuImages(html: string, base: string): { url: string; hint: string }[] {
   const out: { url: string; hint: string }[] = [];
+  const own = /\/([a-z]{4,})\.(?:html?|php|aspx?)(?:\?|$)/i.exec(base)?.[1]; // 菜單頁 product.html 上的 product1.jpg 就是菜單
   for (const m of html.matchAll(/<img\b[^>]*>/gi)) {
     const tag = m[0];
     const src = tag.match(/\b(?:data-src|data-lazy-src|src)=["']([^"']+\.(?:jpe?g|png|webp)(?:\?[^"']*)?)["']/i)?.[1];
     if (!src) continue;
     const alt = tag.match(/\balt=["']([^"']*)["']/i)?.[1] ?? "";
     const before = html.slice(Math.max(0, (m.index ?? 0) - 300), m.index).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(-80);
-    if (!MENU_IMG.test(`${src} ${alt}`)) continue;
+    if (!MENU_IMG.test(`${src} ${alt}`) && !(own && new RegExp(`/?${own}\\d*\\.(jpe?g|png|webp)(\\?|$)`, "i").test(src))) continue;
     try {
       out.push({ url: new URL(src, base).href, hint: `${src} ${alt} ${before}` });
     } catch {}
@@ -74,8 +75,15 @@ function menuImages(html: string, base: string): { url: string; hint: string }[]
   return out.filter((x) => !seen.has(x.url) && seen.add(x.url));
 }
 
-/** 文字價錢夠多（例如 10 個以上「$55」「55元」）就直接讀網頁文字，不用讀圖 */
-const priceCount = (text: string) => (text.match(/(?:\$|NT\$?)\s?\d{2,3}\b|\b\d{2,3}\s?元|\b[MLＭＬ中大]\s?[:：]?\s?\d{2,3}\b/g) ?? []).length;
+/**
+ * 網頁本身就有價目表 → 直接讀網頁文字，不用讀圖：
+ * 「$55」「55元」「中：55 / 大：70」10 個以上，或整行只有價錢的（表格）25 行以上
+ */
+export function hasPrices(text: string): boolean {
+  const marked = text.match(/(?:\$|NT\$?)\s?\d{2,3}(?!\d)|(?<!\d)\d{2,3}\s?元|(?<![\p{L}\p{N}])(?:[MLＭＬ]|[小中大]杯?)\s?[:：]?\s?\d{2,3}(?!\d)/gu) ?? [];
+  if (marked.length >= 10) return true;
+  return text.split("\n").filter((l) => /^\s*\d{2,3}(?:\s+\d{2,3})?\s*$/.test(l) && l.trim().split(/\s+/).every((n) => ok(+n))).length >= 25;
+}
 
 const ITEM_SCHEMA = {
   type: "OBJECT",
@@ -143,7 +151,7 @@ function clean(items: Read["items"]): MenuItem[] {
     seen.add(name);
     out.push(it);
   }
-  return out.slice(0, 120);
+  return out.slice(0, 250); // 茶的魔手一頁就有 190 種
 }
 
 const PROMPT = (brand: string, hint: string) => `這是台灣手搖飲品牌「${brand}」官網上的菜單。把每個飲料品項和價錢抄下來（只抄看得到的數字，不要猜）：
@@ -152,6 +160,7 @@ const PROMPT = (brand: string, hint: string) => `這是台灣手搖飲品牌「$
 - cat：這杯屬於哪一類（純茶、奶茶、鮮奶茶、水果茶、果汁・冰沙、咖啡、黑糖・珍珠、多多・檸檬、芋頭・穀物、氣泡・特調、其他）。
 - sec：菜單上這杯所在區塊的標題，照抄。
 - notes：菜單上寫的點餐規定（例如哪些不能去冰、不能調甜度、熱飲限定），照抄重點，沒有就空。
+- 同一份菜單每杯列了好幾區的價錢（例「北部」「其他地區」「商場店」）：只抄第一區，region 填那一區。
 - region：菜單上有寫適用地區（例如「北區價格」「中南部門市」「全台門市」）才填；沒寫就 unknown。
 - 這不是有價錢的飲料菜單（例如只是活動海報、門市照片）就 isMenu=false、items 空陣列。
 線索（檔名、說明、所在分頁）：${hint.slice(0, 200)}`;
@@ -199,21 +208,30 @@ async function checkImage(ai: GeminiSession, brand: string, img: MenuImage, hint
   return { read: true, failed: false, changed: true };
 }
 
+/** 給 AI 讀的網頁文字：熱量、糖量、咖啡因那幾行跟價錢無關（可不可每杯有四行），拿掉才讀得完整份 */
+export const priceText = (t: string) => t.split("\n").filter((l) => !/糖量[：:]|熱量|咖啡因(?:總)?(?:含)?量|kcal|大卡|原料產地/i.test(l) || /[$＄]|元/.test(l)).join("\n");
+
+type MenuPage = { url: string; html: string; title: string; image?: true /* 連結打開直接是一張圖（功夫茶的「下載菜單」） */ };
 /** 找菜單網頁：首頁上「菜單／飲品／商品」的連結（同網站），最多 3 頁；再加上菜單頁裡的分區頁（北／中／南） */
-async function findMenuPages(site: string): Promise<{ url: string; html: string; title: string }[]> {
-  const out: { url: string; html: string; title: string }[] = [];
+async function findMenuPages(site: string): Promise<MenuPage[]> {
+  const out: MenuPage[] = [];
   if (!(await allowedByRobots(site))) return out;
   const home = await getText(site).catch(() => null);
   if (!home || home.status !== 200) return out;
   const host = new URL(home.finalUrl).hostname;
   const cands = linksOf(home.text, home.finalUrl).filter((l) => new URL(l.href).hostname === host && !IMG_FILE.test(l.href) && !/\.pdf(\?|$)/i.test(l.href) && MENU_LINK.test(`${l.href} ${l.text}`) && !/news|最新消息|門市|store|join|加盟/i.test(`${l.href} ${l.text}`));
   const queue = [...new Set(cands.map((l) => l.href))].slice(0, 3);
+  const label = new Map(cands.map((l) => [l.href, l.text])); // 連結文字（「北區菜單」）當地區線索
   for (let i = 0; i < queue.length && out.length < 6; i++) {
     const u = queue[i];
     if (!(await allowedByRobots(u))) continue;
     const p = await getText(u).catch(() => null);
     await sleep(800);
     if (!p || p.status !== 200) continue;
+    if (p.type?.startsWith("image/")) {
+      out.push({ url: p.finalUrl, html: "", title: label.get(u) ?? "", image: true });
+      continue;
+    }
     out.push({ url: p.finalUrl, html: p.text, title: htmlToText(p.text).title });
     // 分區頁：連結文字有「北部／中部／南部」
     for (const l of linksOf(p.text, p.finalUrl)) if (new URL(l.href).hostname === host && !IMG_FILE.test(l.href) && regionHint(l.text) && queue.length < 8 && !queue.includes(l.href)) queue.push(l.href);
@@ -243,22 +261,23 @@ export async function checkMenus(ai: GeminiSession, drinks: DrinkState, menus: M
     const redo = (m.v ?? 1) < MENU_V;
     let redoFailed = false;
     try {
-      const pages = await findMenuPages(b.site!);
-      if (!pages.length) {
+      const all = await findMenuPages(b.site!);
+      if (!all.length) {
         m.note = "找不到菜單頁";
         continue;
       }
-      m.page = pages[0].url;
+      const pages = all.filter((p) => !p.image);
+      m.page = (pages[0] ?? all[0]).url;
       let brandChanged = false;
       // ① 文字價錢（網頁本身就寫了價錢）
-      const textPages = pages.filter((p) => priceCount(htmlToText(p.html).text) >= 10);
+      const textPages = pages.filter((p) => hasPrices(htmlToText(p.html).text)).filter((p, i, a) => a.findIndex((x) => htmlToText(x.html).text === htmlToText(p.html).text) === i); // 同一頁兩種網址只讀一次
       if (textPages.length && aiOk()) {
         const sig = createHash("sha1").update(textPages.map((p) => htmlToText(p.html).text).join("\n")).digest("hex");
         if (sig !== m.textSig || redo) {
           const groups: BrandMenu["textItems"] = [];
           let missed = false;
           for (const p of textPages) {
-            const r = await ai.json<Read>(PROMPT(b.name, `${p.title} ${p.url}`) + `\n\n網頁文字：\n${htmlToText(p.html).text.slice(0, 15000)}`, ITEM_SCHEMA, { preferFlash: true });
+            const r = await ai.json<Read>(PROMPT(b.name, `${p.title} ${p.url}`) + `\n\n網頁文字：\n${priceText(htmlToText(p.html).text).slice(0, 15000)}`, ITEM_SCHEMA, { preferFlash: true });
             read++;
             if (!r.data) {
               failed++;
@@ -280,8 +299,8 @@ export async function checkMenus(ai: GeminiSession, drinks: DrinkState, menus: M
       }
       // ② 菜單圖片：網址清單有變就更新；同網址用 ETag／修改時間問有沒有更新
       const seenImg = new Set<string>();
-      const found = pages
-        .flatMap((p) => menuImages(p.html, p.url).map((x) => ({ ...x, hint: `${x.hint} ${p.title}` })))
+      const found = all
+        .flatMap((p) => (p.image ? [{ url: p.url, hint: `${p.url} ${p.title}` }] : menuImages(p.html, p.url).map((x) => ({ ...x, hint: `${x.hint} ${p.title}` }))))
         .filter((x) => !seenImg.has(x.url.replace(/\?.*$/, "")) && seenImg.add(x.url.replace(/\?.*$/, "")))
         .sort((a, b) => imgScore(b.hint) - imgScore(a.hint))
         .slice(0, MAX_IMAGES);

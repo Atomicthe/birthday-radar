@@ -6,9 +6,10 @@ import { CATEGORIES, type Category } from "./offers";
  * 來源跟壽星優惠是同一批新聞，讀文章時一起整理出來；手搖、咖啡的優惠沿用手搖頁的資料。
  */
 
-/** 超商、超市不屬於任何餐廳類別，另外一類 */
-export type DealCat = Category | "store";
-export const dealCat = (c: DealCat) => (c === "store" ? { label: "超商・超市", emoji: "🏪" } : c === "hotel" ? { label: "飯店餐廳", emoji: "🏨" } : (CATEGORIES[c] ?? CATEGORIES.restaurant));
+/** 超市、超商不屬於任何餐廳類別，另外兩類 */
+export type DealCat = Category | "market" | "store";
+export const isShop = (c: DealCat): c is "market" | "store" => c === "market" || c === "store";
+export const dealCat = (c: DealCat) => (c === "market" ? { label: "超市・量販", emoji: "🛒" } : c === "store" ? { label: "超商", emoji: "🏪" } : c === "hotel" ? { label: "飯店餐廳", emoji: "🏨" } : (CATEGORIES[c] ?? CATEGORIES.restaurant));
 
 export type DealKind = "bogo" | "second" | "off" | "free" | "points" | "other";
 export type Channel = "store" | "delivery" | "app" | "any";
@@ -27,9 +28,13 @@ export type Deal = {
   conditions?: string;
   src: { title: string; url: string; date: string; site: string };
   at: string; // 收錄日期
+  /** 搜尋超市商品找到的單項（只在瀏覽器裡產生） */
+  item?: true;
+  /** 官網逐項特價的總計（「買一送一 154 項：…」），不是單一活動 */
+  sum?: true;
 };
-export type DealBrand = { key: string; name: string; cat: DealCat; /** 有壽星優惠的話，對應的品牌頁 */ slug?: string };
-export type DealData = { brands: DealBrand[]; deals: Deal[] };
+export type DealBrand = { key: string; name: string; cat: DealCat; /** 有壽星優惠的話，對應的品牌頁 */ slug?: string; /** 官網逐項列出的特價有幾項（超市） */ items?: number };
+export type DealData = { brands: DealBrand[]; deals: Deal[]; /** 超市逐項特價：哪一種東西、哪幾家這一檔有 */ compare?: Record<string, string[]>; /** 目前熱門的種類（萬家福熱門搜尋＋熱銷榜） */ hot?: string[] };
 
 export const DEAL_KIND: Record<DealKind, { label: string; emoji: string }> = {
   bogo: { label: "買一送一", emoji: "2️⃣" },
@@ -60,7 +65,7 @@ export function dealOk(d: Deal, f: DealF, day: string): boolean {
 export function dealHits(b: DealBrand, deals: Deal[], q: string): Deal[] {
   const k = searchKey(q);
   if (!k || searchKey(b.name).includes(k) || searchKey(dealCat(b.cat).label).includes(k)) return deals;
-  return deals.filter((d) => searchKey(`${d.text}${d.conditions ?? ""}`).includes(k));
+  return deals.filter((d) => d.item || searchKey(`${d.text}${d.conditions ?? ""}`).includes(k));
 }
 /** 今天能用的排前面，再來是快結束的，最後是沒寫期限的 */
 export const byUrgency = (day: string) => (a: Deal, b: Deal) =>

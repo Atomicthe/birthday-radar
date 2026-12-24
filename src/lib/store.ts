@@ -1,4 +1,5 @@
 import "server-only";
+import type { AskStatus } from "./asks";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 
@@ -33,6 +34,20 @@ const SCHEMA = [
     kind TEXT NOT NULL,
     text TEXT NOT NULL DEFAULT '',
     who TEXT NOT NULL
+  )`,
+  // 「幫我找這家」：同一家店只有一筆；n＝這個人今天的第幾家。(day, who, n) 不能重複，同時送很多次也不會超過上限
+  `CREATE TABLE IF NOT EXISTS asks (
+    key TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    who TEXT NOT NULL,
+    day TEXT NOT NULL,
+    n INT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'wait',
+    note TEXT NOT NULL DEFAULT '',
+    slug TEXT NOT NULL DEFAULT '',
+    site TEXT NOT NULL DEFAULT '',
+    done_on TEXT NOT NULL DEFAULT '',
+    UNIQUE (day, who, n)
   )`,
 ];
 
@@ -211,6 +226,67 @@ export async function reportsAfter(after: number, limit = 500): Promise<Report[]
 /** 清掉太舊的回報（agent 已經統計過） */
 export async function pruneReports(days: number) {
   if (dbUrl() || g.__brDb) await q("DELETE FROM reports WHERE at < now() - make_interval(days => $1)", [days], true);
+}
+
+/* ───────── 幫我找這家 ───────── */
+export type Ask = { key: string; name: string; who: string; day: string; n: number; status: AskStatus; note: string; slug: string; site: string; done_on: string };
+const ASKS = "_asks";
+const readAsks = async () => (await readJson<Ask[]>(ASKS)) ?? [];
+const onPg = () => Boolean(dbUrl() || g.__brDb);
+const toAsk = (r: Row) => ({ ...r, n: Number(r.n) }) as unknown as Ask;
+
+/** 登記一家店。已經有人找過的不佔次數；mine＝這個人今天用掉幾次，total＝全站今天幾家 */
+export async function addAsk(a: Pick<Ask, "key" | "name" | "who" | "day">, perPerson: number, perDay: number): Promise<{ added: boolean; ask?: Ask; mine: number; total: number }> {
+  if (!onPg()) {
+    const all = await readAsks();
+    const mine = all.filter((x) => x.day === a.day && x.who === a.who).length;
+    const total = all.filter((x) => x.day === a.day).length;
+    const old = all.find((x) => x.key === a.key);
+    if (old || mine >= perPerson || total >= perDay) return { added: false, ask: old, mine, total };
+    const ask: Ask = { ...a, n: mine + 1, status: "wait", note: "", slug: "", site: "", done_on: "" };
+    await writeJson(ASKS, [...all, ask]);
+    return { added: true, ask, mine: mine + 1, total: total + 1 };
+  }
+  for (let i = 0; ; i++) {
+    // 查和寫在同一句裡做完；兩個請求同時進來會搶到同一個 n，只有一個寫得進去，另一個重算
+    const rows = await q(
+      `INSERT INTO asks (key, name, who, day, n)
+       SELECT $1, $2, $3, $4, c.mine + 1 FROM (SELECT count(*) FILTER (WHERE who = $3) AS mine, count(*) AS total FROM asks WHERE day = $4) c
+       WHERE c.mine < $5 AND c.total < $6
+       ON CONFLICT DO NOTHING RETURNING *`,
+      [a.key, a.name, a.who, a.day, perPerson, perDay],
+    );
+    const [c] = await q("SELECT count(*) FILTER (WHERE who = $1) AS mine, count(*) AS total FROM asks WHERE day = $2", [a.who, a.day], true);
+    const mine = Number(c.mine);
+    const total = Number(c.total);
+    if (rows.length) return { added: true, ask: toAsk(rows[0]), mine, total };
+    const [ask] = await asksOf([a.key]);
+    if (ask || mine >= perPerson || total >= perDay || i >= 5) return { added: false, ask, mine, total };
+  }
+}
+export async function asksOf(keys: string[]): Promise<Ask[]> {
+  if (!onPg()) return (await readAsks()).filter((x) => keys.includes(x.key));
+  return (await q("SELECT * FROM asks WHERE key = ANY($1)", [keys], true)).map(toAsk);
+}
+/** 還沒查的在前、先登記的先查；status 不給就是全部（後台看） */
+export async function listAsks(limit: number, status?: AskStatus): Promise<Ask[]> {
+  if (!onPg()) return (await readAsks()).filter((x) => !status || x.status === status).sort((a, b) => (status ? a.day.localeCompare(b.day) : b.day.localeCompare(a.day))).slice(0, limit);
+  return (await (status ? q("SELECT * FROM asks WHERE status = $2 ORDER BY day, n LIMIT $1", [limit, status], true) : q("SELECT * FROM asks ORDER BY day DESC, n DESC LIMIT $1", [limit], true))).map(toAsk);
+}
+export async function finishAsk(key: string, r: Pick<Ask, "status" | "note" | "slug" | "site" | "done_on">) {
+  if (!onPg()) return writeJson(ASKS, (await readAsks()).map((x) => (x.key === key ? { ...x, ...r } : x)));
+  await q("UPDATE asks SET status = $2, note = $3, slug = $4, site = $5, done_on = $6 WHERE key = $1", [key, r.status, r.note, r.slug, r.site, r.done_on], true);
+}
+/** 查不到的留 30 天（之後可以再請網站找一次），其他留 90 天 */
+export async function pruneAsks(today: string) {
+  const ago = (n: number) => new Date(Date.parse(today) - n * 86400_000).toISOString().slice(0, 10);
+  if (!onPg()) {
+    const all = await readAsks();
+    const keep = all.filter((x) => x.day >= ago(x.status === "found" ? 90 : 30));
+    if (keep.length < all.length) await writeJson(ASKS, keep);
+    return;
+  }
+  await q("DELETE FROM asks WHERE day < $1 OR (status <> 'found' AND day < $2)", [ago(90), ago(30)], true);
 }
 
 /** 簡單的鎖：同一時間只跑一個每日流程（Vercel Cron 偶爾會重送） */

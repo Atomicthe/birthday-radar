@@ -16,6 +16,7 @@ const PAGE_NAME: Record<string, string> = {
   "/offers": "找優惠",
   "/drinks": "手搖雷達",
   "/deals": "餐廳優惠（不用生日）",
+  "/market": "超市・超商優惠",
   "/party": "聚餐",
   "/near": "附近",
   "/area": "依地區",

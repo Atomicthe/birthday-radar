@@ -1,74 +1,18 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { distance } from "@/lib/geo";
+import type { CakeData } from "@/lib/cakes";
+import { bakeriesNear, KIND_LABEL, loadCakes, mergeShops, type NearShop, type Shop, type ShopKind } from "@/lib/cake-shops";
 import type { Offer } from "@/lib/offers";
 import { useWhere } from "@/lib/prefs";
 import { fmtDist, loadRows, type Row } from "@/lib/where";
+import { ShopCard } from "../CakeShop";
 import OfferCard from "../OfferCard";
+import RadiusBar from "../RadiusBar";
 import WhereBar from "../WhereSheet";
 
-type Shop = { id: string; name: string; lat: number; lon: number; m: number; kind: Kind };
-type Kind = "cake" | "bread" | "sweet";
-const RADII = [1, 2, 3, 5];
-const KIND_LABEL: Record<Kind, { label: string; emoji: string }> = {
-  cake: { label: "蛋糕・甜點", emoji: "🍰" },
-  bread: { label: "麵包・烘焙", emoji: "🥐" },
-  sweet: { label: "巧克力・糖果", emoji: "🍫" },
-};
-const CAKE_NAME = /蛋糕|甜點|甜品|cake|pâtisserie|patisserie|pastry|sweets|dessert|塔|泡芙|千層/i;
-
-/** 地圖資料的類型 → 我們的分類；不是賣甜點的回 null */
-function kindOf(e: { category: string; type: string; name: string }): Kind | null {
-  if (/雞蛋糕/.test(e.name)) return null; // 路邊雞蛋糕不是生日蛋糕
-  if (e.type === "pastry") return "cake";
-  if (e.type === "bakery") return CAKE_NAME.test(e.name) ? "cake" : "bread";
-  if (e.type === "confectionery" || e.type === "chocolate") return CAKE_NAME.test(e.name) ? "cake" : "sweet";
-  if (e.category === "amenity" && e.type === "cafe" && CAKE_NAME.test(e.name)) return "cake";
-  return null;
-}
-
-/**
- * 開放地圖（OpenStreetMap）的地點搜尋，在你的瀏覽器直接查（遵守使用規範：每秒最多 1 次）。
- * 每次查詢最多回 50 筆，所以「bakery」把範圍切成 4 塊分別查，再加上中文關鍵字；查到一批就先顯示。
- * 結果在這個分頁存 1 天，換頁回來不用重查。
- */
-async function bakeriesNear(lat: number, lon: number, r: number, onBatch: (list: Omit<Shop, "m">[]) => void): Promise<void> {
-  const cacheKey = `br:cake:${lat.toFixed(3)},${lon.toFixed(3)},${r}`;
-  try {
-    const c = JSON.parse(sessionStorage.getItem(cacheKey) ?? "null") as { at: number; list: Omit<Shop, "m">[] } | null;
-    if (c && Date.now() - c.at < 86400_000) return onBatch(c.list);
-  } catch {}
-  const dLat = r / 111_000;
-  const dLon = r / (111_000 * Math.cos((lat * Math.PI) / 180));
-  const box = (x0: number, y0: number, x1: number, y1: number) => `${x0},${y1},${x1},${y0}`;
-  const [W, E, S, N] = [lon - dLon, lon + dLon, lat - dLat, lat + dLat];
-  const full = box(W, S, E, N);
-  const quads = [box(W, lat, lon, N), box(lon, lat, E, N), box(W, S, lon, lat), box(lon, S, E, lat)];
-  const plan: [string, string][] = [...quads.map((b) => ["bakery", b] as [string, string]), ["蛋糕", full], ["甜點", full], ["烘焙", full], ["cake", full], ["麵包", full]];
-  const out = new Map<string, Omit<Shop, "m">>();
-  let ok = false;
-  for (const [q, vb] of plan) {
-    try {
-      const res = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=50&bounded=1&accept-language=zh-TW&viewbox=${vb}&q=${encodeURIComponent(q)}`, { signal: AbortSignal.timeout(15_000) });
-      if (res.ok) {
-        ok = true;
-        const list = (await res.json()) as { osm_type: string; osm_id: number; lat: string; lon: string; name: string; category: string; type: string }[];
-        for (const e of list) {
-          const kind = e.name ? kindOf(e) : null;
-          if (kind) out.set(`${e.osm_type}${e.osm_id}`, { id: `${e.osm_type}${e.osm_id}`, name: e.name, lat: Number(e.lat), lon: Number(e.lon), kind });
-        }
-        onBatch([...out.values()]);
-      }
-    } catch {}
-    await new Promise((res) => setTimeout(res, 1100));
-  }
-  if (!ok) throw new Error("地圖資料暫時查不到，請稍後再試");
-  try {
-    sessionStorage.setItem(cacheKey, JSON.stringify({ at: Date.now(), list: [...out.values()] }));
-  } catch {}
-}
+const STOPS = [1, 2, 3, 4, 5]; // 開放地圖一次查太大範圍會很慢，最多 5 公里
 
 /** 蛋糕店：①有壽星優惠的甜點品牌（本站資料）②附近所有蛋糕店（開放地圖，在你的瀏覽器直接查） */
 export default function CakeFinder({ sweet }: { sweet: Offer[] }) {
@@ -77,9 +21,11 @@ export default function CakeFinder({ sweet }: { sweet: Offer[] }) {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [rowsErr, setRowsErr] = useState(false);
   const [radius, setRadius] = useState(3);
-  const [shops, setShops] = useState<Shop[] | null>(null);
+  const [osm, setOsm] = useState<Shop[] | null>(null);
+  const [cakes, setCakes] = useState<CakeData | null>(null);
+  const [priced, setPriced] = useState(false);
   const [searching, setSearching] = useState(false);
-  const [kind, setKind] = useState<Kind | "">("");
+  const [kind, setKind] = useState<ShopKind | "">("");
   const [err, setErr] = useState("");
 
   useEffect(() => {
@@ -98,21 +44,22 @@ export default function CakeFinder({ sweet }: { sweet: Offer[] }) {
 
   useEffect(() => {
     if (cLat == null || cLon == null) return;
-    let alive = true;
+    const stop = new AbortController();
     // 換中心點或範圍時重新查
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setShops(null);
+    setOsm(null);
     setErr("");
     setSearching(true);
-    bakeriesNear(cLat, cLon, radius * 1000, (list) => {
-      if (alive) setShops(list.map((s) => ({ ...s, m: distance({ lat: cLat, lon: cLon }, s) })).filter((s) => s.m <= radius * 1000).sort((a, b) => a.m - b.m));
-    })
-      .catch((e: Error) => alive && setErr(e.message))
-      .finally(() => alive && setSearching(false));
-    return () => {
-      alive = false;
-    };
+    loadCakes().then(setCakes).catch(() => {}); // 載不到就只顯示店名和地圖
+    bakeriesNear(cLat, cLon, radius * 1000, (list) => !stop.signal.aborted && setOsm(list), { full: true, signal: stop.signal })
+      .catch((e: Error) => !stop.signal.aborted && setErr(e.message))
+      .finally(() => !stop.signal.aborted && setSearching(false));
+    return () => stop.abort();
   }, [cLat, cLon, radius]);
+
+  const shops = useMemo<NearShop[] | null>(() => (osm && cLat != null && cLon != null ? mergeShops({ lat: cLat, lon: cLon }, radius * 1000, osm, rows, cakes) : null), [osm, cLat, cLon, radius, rows, cakes]);
+  const hasPrice = (s: NearShop) => Boolean(s.brand && cakes?.brands.some((b) => b.key === s.brand));
+  const nPriced = shops?.filter(hasPrice).length ?? 0;
 
   const sweetSlugs = useMemo(() => new Set(sweet.map((o) => o.slug)), [sweet]);
   const bySlug = useMemo(() => new Map(sweet.map((o) => [o.slug, o])), [sweet]);
@@ -147,16 +94,8 @@ export default function CakeFinder({ sweet }: { sweet: Offer[] }) {
         <WhereBar hint="打開定位，找附近的蛋糕店" />
       )}
 
-      {center && (
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <span className="text-mute">範圍</span>
-          {RADII.map((r) => (
-            <button key={r} type="button" onClick={() => setRadius(r)} className={`rounded-full border px-3 py-1 transition ${radius === r ? "border-accent bg-accent text-on-accent" : "border-oat-300 bg-card"}`}>
-              {r} 公里
-            </button>
-          ))}
-        </div>
-      )}
+      {/* 每次改距離都要查開放地圖：停下來 0.6 秒才查，拉的過程不查 */}
+      {center && <RadiusBar value={radius} onChange={setRadius} stops={STOPS} ticks={STOPS} wait={600} />}
 
       <section className="space-y-3">
         <h2 className="font-bold">🎁 有壽星優惠的甜點品牌{center || w.area ? "（附近）" : ""}</h2>
@@ -189,10 +128,15 @@ export default function CakeFinder({ sweet }: { sweet: Offer[] }) {
           </div>
           {shops && shops.length > 0 && (
             <div className="flex flex-wrap gap-2">
+              {nPriced > 0 && (
+                <button type="button" aria-pressed={priced} onClick={() => setPriced(!priced)} className={`rounded-full border px-3 py-1 text-sm transition ${priced ? "border-accent bg-accent text-on-accent" : "border-oat-300 bg-card"}`}>
+                  💰 看得到口味和價格 {nPriced}
+                </button>
+              )}
               <button type="button" onClick={() => setKind("")} className={`rounded-full border px-3 py-1 text-sm transition ${!kind ? "border-accent bg-accent text-on-accent" : "border-oat-300 bg-card"}`}>
                 全部 {shops.length}
               </button>
-              {(Object.keys(KIND_LABEL) as Kind[])
+              {(Object.keys(KIND_LABEL) as ShopKind[])
                 .filter((k) => shops.some((s) => s.kind === k))
                 .map((k) => (
                   <button key={k} type="button" onClick={() => setKind(kind === k ? "" : k)} className={`rounded-full border px-3 py-1 text-sm transition ${kind === k ? "border-accent bg-accent text-on-accent" : "border-oat-300 bg-card"}`}>
@@ -213,25 +157,11 @@ export default function CakeFinder({ sweet }: { sweet: Offer[] }) {
           {shops && shops.length > 0 && (
             <ul className="grid gap-2.5 sm:grid-cols-2">
               {shops
-                .filter((s) => !kind || s.kind === kind)
+                .filter((s) => (!kind || s.kind === kind) && (!priced || !nPriced || hasPrice(s)))
                 .slice(0, 60)
                 .map((s) => (
-                  <li key={s.id} className="reveal flex items-center gap-3 rounded-3xl border border-oat-300/70 bg-card p-3">
-                    <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-accent-50 text-2xl">{KIND_LABEL[s.kind].emoji}</span>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-semibold">{s.name}</p>
-                      <p className="text-[11px] text-mute">
-                        {KIND_LABEL[s.kind].label}・<b className="text-accent">{fmtDist(s.m)}</b>
-                      </p>
-                      <div className="mt-1 flex gap-1.5 text-[11px]">
-                        <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${s.name} ${s.lat},${s.lon}`)}`} target="_blank" rel="noopener noreferrer" className="rounded-full bg-oat-200 px-2 py-0.5 text-mute hover:text-accent">
-                          🗺️ 地圖・電話
-                        </a>
-                        <Link href={`/near?lat=${s.lat}&lon=${s.lon}&from=${encodeURIComponent(s.name)}`} className="rounded-full bg-oat-200 px-2 py-0.5 text-mute hover:text-accent">
-                          🍽️ 附近壽星餐廳
-                        </Link>
-                      </div>
-                    </div>
+                  <li key={s.id} className="reveal min-w-0">
+                    <ShopCard s={s} data={cakes} near />
                   </li>
                 ))}
             </ul>
@@ -249,7 +179,7 @@ export default function CakeFinder({ sweet }: { sweet: Offer[] }) {
             </span>
             <span className="text-mute">↗</span>
           </a>
-          <p className="text-[11px] text-mute">蛋糕店名單來自開放地圖（© OpenStreetMap 貢獻者），不一定完整、也可能已歇業；有沒有壽星優惠請向店家確認。</p>
+          <p className="text-[11px] text-mute">蛋糕店名單來自開放地圖（© OpenStreetMap 貢獻者），不一定完整、也可能已歇業；招牌、口味和價格來自各品牌官網，以門市為準。</p>
         </section>
       )}
     </div>

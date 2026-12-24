@@ -246,9 +246,9 @@ export async function extractDeals(ai: GeminiSession, a: { title: string; text: 
     required: ["items", "news"],
   };
   const prompt = `下面是一篇台灣的餐飲文章（文章日期 ${a.date}）。列出文中每個「吃的、喝的」品牌目前的優惠活動（一般人都能用的，不用生日）：
-- 要收：餐廳、火鍋、燒肉、吃到飽、速食、早餐、甜點、咖啡、手搖飲、飯店的自助餐與下午茶，還有超商超市的現成餐點、飲料、冰品、甜點。
-- 不要收：只給壽星的優惠；要刷指定信用卡、聯名卡或指定銀行才有的；生活用品、生鮮食材、包裝零食餅乾、泡麵、家電；只在國外的店。
-- cat：${DEAL_CATS.map((c) => `${c}=${c === "store" ? "超商・超市" : CATEGORIES[c as Category].label}`).join("、")}。
+- 要收：餐廳、火鍋、燒肉、吃到飽、速食、早餐、甜點、咖啡、手搖飲、飯店的自助餐與下午茶，還有超商、超市、量販店（全聯、萬家福、樂家康、好市多、美廉社、楓康、LOPIA、唐吉訶德…）的商品特價：生鮮、零食、日用品都算，一則寫清楚是什麼商品。
+- 不要收：只給壽星的優惠；要刷指定信用卡、聯名卡或指定銀行才有的；啤酒等酒類、菸、嬰兒奶粉、家電、3C；餐廳品牌的包裝零食和周邊商品；只在國外的店。
+- cat：${DEAL_CATS.map((c) => `${c}=${c === "store" ? "超商・超市・量販店" : CATEGORIES[c as Category].label}`).join("、")}。
 - 一則只寫一種優惠：買一送一、第二件折扣、特價、多件組合價要分開列，期間不同的也分開。同一種優惠、同一段期間適用好幾個品項時才合成一則（「大薯、薯餅、6 塊雞塊買一送一」是一則），品項很多就寫前 3 個加「等」。
 - 只看文章本身：文末「推薦閱讀」「延伸閱讀」的其他文章標題不要收。
 - kind：買一送一＝bogo；第二件（杯、份）半價或折扣＝second；打折、特價、折價券、幾人同行一人免費＝off；免費招待、贈送＝free；集點、加購＝points；其他＝other
@@ -349,7 +349,7 @@ export function expireDeals(state: DrinkState, today: string): number {
 }
 
 /** ③ 沒有壽星優惠的品牌：用 OpenStreetMap 補分店（一次查 50 個品牌；沒有分店的每週、其他 30 天一次） */
-export async function drinkBranches(state: Pick<DrinkState, "brands">, branches: Record<string, Branch[]>, today: string, timeLeft: () => number, catOf: (key: string) => Category | null = () => "drinks"): Promise<number> {
+export async function drinkBranches(state: Pick<DrinkState, "brands">, branches: Record<string, Branch[]>, today: string, timeLeft: () => number, catOf: (key: string) => Category | null = () => "drinks", keep?: (key: string, name: string) => boolean): Promise<number> {
   const age = (b: DrinkBrand) => ((b.osmV ?? 1) >= OSM_V ? daysSince(b.osmAt) : Infinity);
   const due = Object.entries(state.brands)
     .filter(([k, b]) => !b.slug && catOf(k) && age(b) >= (branches[k]?.length ? 30 : 7))
@@ -360,6 +360,7 @@ export async function drinkBranches(state: Pick<DrinkState, "brands">, branches:
   for (let i = 0; i < due.length && timeLeft() > 70_000; i += OSM_BATCH) {
     const batch = due.slice(i, i + OSM_BATCH).map(([slug, b]) => ({ b, o: { slug, brand: b.name, aliases: [...(b.aliases ?? []), ...otherNames(slug)], category: catOf(slug)! } }));
     const { found, asked } = await osmPlaces(batch.map((x) => x.o));
+    if (keep) for (const [k, l] of found) found.set(k, l.filter((e) => keep(k, e.tags?.name ?? e.tags?.brand ?? "")));
     const before = batch.reduce((c, x) => c + (branches[x.o.slug]?.length ?? 0), 0);
     const after = [...found.values()].reduce((c, l) => c + l.length, 0);
     if (before >= 30 && after < before * 0.3) throw new Error(`結果只有 ${after} 筆（原本 ${before} 筆），不採用`);

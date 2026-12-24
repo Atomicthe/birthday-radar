@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { getBranches, getOffers, sortOffers } from "@/lib/data";
 import { CITIES, cityById } from "@/lib/geo";
 import { cityStats } from "@/lib/places";
-import OfferCard from "../../OfferCard";
+import CardList from "../../CardList";
 import { crumbsLd, itemListLd, JsonLd } from "@/lib/seo";
 
 export const revalidate = 86400; // 1 天（資料更新時 agent 會另外通知重新產生；省 ISR 寫入額度）
@@ -60,12 +60,12 @@ export default async function CityPage({ params }: { params: Promise<{ city: str
         </section>
       )}
       {list.length ? (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {list.map((o) => {
+        <CardList
+          items={list.map((o) => {
             const n = (branches[o.slug] ?? []).filter((b) => b.city === c.name).length;
-            return <OfferCard key={o.slug} o={o} near={n ? `${c.short} ${n} 間分店` : undefined} />;
+            return { o, near: n ? `${c.short} ${n} 間分店` : undefined };
           })}
-        </div>
+        />
       ) : (
         <p className="rounded-2xl border border-dashed border-oat-300 p-4 text-sm text-mute">{c.name}的分店資料還在整理中，每天自動更新。全台連鎖品牌可以先看<Link href="/" className="text-accent underline">全部優惠</Link>。</p>
       )}

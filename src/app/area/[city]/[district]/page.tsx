@@ -5,7 +5,7 @@ import { getBranches, getOffers, sortOffers } from "@/lib/data";
 import { cityById } from "@/lib/geo";
 import { CATEGORIES } from "@/lib/offers";
 import { mapsUrl } from "../../../OfferCard";
-import OfferCard from "../../../OfferCard";
+import CardList from "../../../CardList";
 
 // 行政區頁：有分店資料的才會有（第一次有人看時產生，之後每 6 小時更新）
 export const revalidate = 86400; // 1 天（資料更新時 agent 會另外通知重新產生；省 ISR 寫入額度）
@@ -55,12 +55,13 @@ export default async function DistrictPage({ params }: { params: Promise<{ city:
         <p className="text-sm text-mute">{r.list.length} 個品牌、{r.here.length} 間分店。想用距離找？<Link href="/" className="text-accent underline">打開定位</Link></p>
       </header>
       {!r.list.length && <p className="rounded-2xl border border-dashed border-oat-300 p-4 text-sm text-mute">這一區品牌的活動剛好都結束了，公布新的一檔後會自動更新。可以先看 <Link href={`/area/${city}`} className="text-accent underline">{r.c.name}全部</Link>。</p>}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {r.list.map((o) => {
+      <CardList
+        items={r.list.map((o) => {
           const mine = r.here.filter((b) => b.slug === o.slug);
-          return (
-            <div key={o.slug} className="space-y-2">
-              <OfferCard o={o} near={`${r.d} ${mine.length} 間`} />
+          return {
+            o,
+            near: `${r.d} ${mine.length} 間`,
+            extra: (
               <ul className="space-y-1 px-2 text-xs text-mute">
                 {mine.slice(0, 4).map((b) => (
                   <li key={b.address}>
@@ -69,10 +70,10 @@ export default async function DistrictPage({ params }: { params: Promise<{ city:
                   </li>
                 ))}
               </ul>
-            </div>
-          );
+            ),
+          };
         })}
-      </div>
+      />
     </div>
   );
 }

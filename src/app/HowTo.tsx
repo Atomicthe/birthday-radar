@@ -48,12 +48,12 @@ const STEPS: Step[] = [
   {
     target: ['[data-tour="quick"]'],
     title: "常用條件一鍵篩",
-    text: "壽星免費吃、只限生日當天、不用先加入會員、素食可。更多條件收在下面的「＋ 更多條件」。",
+    text: "壽星免費吃、只限生日當天、不用先加入會員、素食可。其他條件在「＋ 更多條件」裡。",
   },
   {
     target: ['[data-tour="where"]'],
     title: "想看附近的？設定地點",
-    text: "打開定位或選縣市、行政區，優惠就會由近到遠排，還能選幾公里內。位置只在你的手機上計算，不會上傳；也可以略過。",
+    text: "打開定位或選縣市、行政區，優惠就會由近到遠排，還能拉動選幾公里內。位置只在你的手機上計算，不會上傳；也可以略過。",
   },
   {
     target: ['[data-tour="tab-me"]', '[data-tour="nav-me"]'],
@@ -75,7 +75,7 @@ const STEPS: Step[] = [
 /** 「沒有壽星」那邊：同一套導覽，只換跟生日有關的說明 */
 const GENERAL_TEXT: Record<number, Pick<Step, "title" | "text">> = {
   1: { title: "看清楚期限", text: "卡片上寫著今天能不能用、到哪天、要不要會員；點開有完整條件和出處。" },
-  2: { title: "常用條件一鍵篩", text: "今天能用、買一送一、第二件優惠、不用先加入會員。更多條件收在下面的「＋ 更多條件」。" },
+  2: { title: "常用條件一鍵篩", text: "今天能用、買一送一、第二件優惠、不用先加入會員。其他條件在「＋ 更多條件」裡。" },
   6: { title: "隨時可以再看一次", text: "忘記怎麼用，點這裡就會重新導覽。祝你吃得開心！🎉" },
 };
 const GENERAL_STEPS = STEPS.map((s, i) => ({ ...s, ...GENERAL_TEXT[i] }));
@@ -294,6 +294,8 @@ function Tour({ steps, onClose }: { steps: Step[]; onClose: () => void }) {
       <div className={shade} style={{ top: box.top + box.height, left: 0, right: 0, bottom: 0 }} onClick={stay} />
       <div className={shade} style={{ top: box.top, left: 0, width: Math.max(0, box.left), height: box.height }} onClick={stay} />
       <div className={shade} style={{ top: box.top, left: box.left + box.width, right: 0, height: box.height }} onClick={stay} />
+
+      {!step.tap && <div className={shade} style={{ top: box.top, left: box.left, width: box.width, height: box.height }} onClick={stay} />}
 
       {/* 聚光燈：周圍變暗，框線呼吸；換步驟時才滑動 */}
       <div

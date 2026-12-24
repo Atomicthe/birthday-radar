@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
 import { getOffers } from "@/lib/data";
 import { addReport } from "@/lib/store";
+import { limiter, sameOrigin, taipeiDay, whoOf } from "@/lib/who";
 
 /**
  * 網友回報：👍 還有／👎 好像沒有了／📱 App 裡另有優惠（附一句說明）
@@ -10,15 +10,10 @@ import { addReport } from "@/lib/store";
  */
 export const dynamic = "force-dynamic";
 
-const recent = new Map<string, number[]>();
-const LIMIT = 6;
-const WINDOW_MS = 10 * 60_000;
+const ok = limiter(6, 10 * 60_000);
 
 export async function POST(req: Request) {
-  const origin = req.headers.get("origin") ?? "";
-  const host = req.headers.get("host") ?? "";
-  // Origin 可能是字串 "null"（隱私模式、內嵌頁）：當成不是本站，不要噴錯
-  if (!URL.canParse(origin) || new URL(origin).host !== host) return Response.json({ error: "forbidden" }, { status: 403 });
+  if (!sameOrigin(req.headers)) return Response.json({ error: "forbidden" }, { status: 403 });
   if (Number(req.headers.get("content-length") ?? 0) > 2_000) return Response.json({ error: "too large" }, { status: 413 });
 
   const body = (await req.json().catch(() => null)) as { slug?: unknown; kind?: unknown; text?: unknown; website?: unknown } | null;
@@ -28,15 +23,8 @@ export async function POST(req: Request) {
   const text = typeof body.text === "string" ? body.text.replace(/\s+/g, " ").trim().slice(0, 200) : "";
   if (!slug || !kind || (kind === "app" && text.length < 4)) return Response.json({ error: "bad request" }, { status: 400 });
 
-  const ip = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || req.headers.get("x-real-ip") || "?";
-  const day = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
-  const who = createHash("sha256").update(`${ip}|${day}|${process.env.CRON_SECRET ?? ""}`).digest("hex").slice(0, 16);
-  const now = Date.now();
-  const times = (recent.get(who) ?? []).filter((t) => now - t < WINDOW_MS);
-  if (times.length >= LIMIT) return Response.json({ error: "too many" }, { status: 429 });
-  times.push(now);
-  recent.set(who, times);
-  if (recent.size > 5_000) recent.clear();
+  const who = whoOf(req.headers, taipeiDay());
+  if (!ok(who)) return Response.json({ error: "too many" }, { status: 429 });
 
   // 品牌要真的存在（讀的是快取，不會叫醒資料庫）
   // 合併過的舊網址也算（還停在舊頁面的人），agent 統計時會對應到新的品牌

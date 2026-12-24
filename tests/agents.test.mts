@@ -100,7 +100,7 @@ test("資料庫：連線閃斷會重試（讀、覆寫），新增與額度用�
     fail = 1;
     calls.length = 0;
     assert.equal(await store.readJson("a"), 1);
-    assert.equal(calls.filter((c) => c.startsWith("CREATE TABLE")).length, 3);
+    assert.equal(calls.filter((c) => c.startsWith("CREATE TABLE")).length, store.SCHEMA_SQL.length);
   } finally {
     delete (globalThis as { __brDb?: unknown }).__brDb;
   }

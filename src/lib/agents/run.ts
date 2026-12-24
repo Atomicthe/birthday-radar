@@ -1,14 +1,18 @@
+import { checkCakes, type CakeState } from "./cakes";
+import { checkMarkets, marketBranches, type MarketState } from "./market";
+import { checkPlaza } from "./prices";
 import { checkMenus, type MenuState } from "./menus";
 import { emptyArticles, writeArticles, type ArticleState } from "./writer";
 import { checkDeals, emptyFoodDeals, hasBirthdayToo, isFoodDealTitle, linkFood, mergeFoodDeals, splitDeals, tidyFoodDeals, type FoodDealState } from "./food-deals";
 import { applyStyles, canonDrinks, DEAL_KEYWORDS, mergeNews, NEWS_KEYWORDS, drinkBranches, emptyDrinks, expireDeals, extractDeals, findBrand, judgeDrinkChains, mergeDeals, refreshDrinkBrands, stylesTodo, type DrinkState } from "./drinks";
 import "server-only";
-import { CATEGORIES, isFood, reqOf, STYLES, styleVersion, type Branch, type Offer, type Source } from "../offers";
+import { CATEGORIES, isFood, reqOf, STYLES, styleVersion, type Branch, type Category, type Offer, type Source } from "../offers";
 import { SEED_OFFERS } from "../seed";
-import { readJson, readMany, tryLock, unlock, writeJson, writeMany } from "../store";
+import { finishAsk, listAsks, pruneAsks, readJson, readMany, tryLock, unlock, writeJson, writeMany } from "../store";
 import { auditData, checkLinks, joinCoverage, type HealthState } from "./health";
 import { sendAlert } from "./alert";
 import { classifyOffers, classifyStyles, extractOffers, extractRooms } from "./extract";
+import { applyDealPack, applyMenuPack, applyOfferPack, PACK_V, type DealPack, type MenuPack, type OfferPack } from "./backfill";
 import { judgeReqs, mergeDuplicates } from "./quality";
 import { DATE_FIX_V, queueRewrites, repairDates, type DateFix } from "./dates";
 import { fixDistricts, geocodeDue, geocodeRoads, OSM_BATCH, OSM_V, osmPlaces, syncBranches } from "./osm";
@@ -19,14 +23,16 @@ import { guardOffer } from "./guard";
 import { findSame, fixPeriod, mergeOffers, type Change, missedBrands, applyNext, restoreBase } from "./merge";
 import { recheckUntil, requeueDropped } from "./recheck";
 import { reviewOffers } from "./review";
+import { processAsks } from "./asks";
 import { emptyReports, processReports, type ReportsState, type TipDecision } from "./reports";
 import { recordRun } from "./neon-budget";
 import type { Plan } from "./governor";
 import { pingIndexNow } from "./indexnow";
-import { sitesFromAi, sitesFromArticles, sitesFromWikiSearch } from "./sites";
+import { isAbroad, sitesFromAi, sitesFromArticles, sitesFromWikiSearch, verifySite } from "./sites";
 import { crawlOfficial, crawlPlan, findWebsites, type OfficialState } from "./official";
 import { addCandidates, backfillFromTags, collectTagPages, dedupeSources, downSources, feedTrouble, markSource, seedTagPages, emptyDiscovery, pruneSources, recordStat, reviewCandidates, type DiscoveryState } from "./discovery";
-import type { DealCat } from "../deals";
+import { isShop } from "../deals";
+import { marketByKey } from "../market";
 import { siteName } from "../normalize";
 import { FOREIGN, isBirthdayTitle, SIGNAL_QUERIES, SOURCES, TITLE_KEYWORDS } from "./sources";
 import { dayOf, newestDay, allowedByRobots, getText, htmlToText, linksOf, parseFeed, articleDay, isListing } from "./web";
@@ -65,7 +71,7 @@ export type RunLog = {
 };
 export type Signal = { site: string; count: number; inSources: boolean };
 
-export const K = { offers: "offers", queue: "queue", seen: "seen", runs: "runs", history: "history", signals: "signals", meta: "meta", official: "official", branches: "branches", discovery: "discovery", chains: "chains", drinks: "drinks", drinkBranches: "drink-branches", menus: "menus", articles: "articles", perkHistory: "perk-history", reports: "reports-state", health: "health", foodDeals: "food-deals", foodBranches: "food-branches" } as const;
+export const K = { offers: "offers", queue: "queue", seen: "seen", runs: "runs", history: "history", signals: "signals", meta: "meta", official: "official", branches: "branches", discovery: "discovery", chains: "chains", drinks: "drinks", drinkBranches: "drink-branches", menus: "menus", cakes: "cakes", market: "market", articles: "articles", perkHistory: "perk-history", reports: "reports-state", health: "health", foodDeals: "food-deals", foodBranches: "food-branches" } as const;
 
 /** 歷年變化：每個品牌的優惠內容版本（內容變了才多一筆），品牌頁顯示「2026 送 X → 2027 改成 Y」 */
 export type PerkVersion = { since: string; perks: string[]; src?: string };
@@ -254,6 +260,8 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     const drinks0 = load<DrinkState>(K.drinks);
     const drinkBr0 = load<Record<string, Branch[]>>(K.drinkBranches);
     const menus0 = load<MenuState>(K.menus);
+    const cakes0 = load<CakeState>(K.cakes);
+    const market0 = load<MarketState>(K.market);
     const food0 = load<FoodDealState>(K.foodDeals);
     const foodBr0 = load<Record<string, Branch[]>>(K.foodBranches);
     const articles0 = load<ArticleState>(K.articles);
@@ -263,6 +271,8 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     const health0 = load<HealthState>(K.health);
     const health: HealthState = health0 ?? {};
     const menus = menus0 ?? {};
+    const cakes = cakes0 ?? {};
+    const market = market0 ?? {};
     const perkHist: PerkHistory = perkHist0 ?? {};
     const reports: ReportsState = { ...emptyReports(), ...(reports0 ?? {}) };
     const articles = { ...emptyArticles(), ...(articles0 ?? {}) };
@@ -330,6 +340,8 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         [K.foodDeals, food],
         [K.foodBranches, foodBr],
         [K.menus, menus],
+        [K.cakes, cakes],
+        [K.market, market],
         [K.articles, articles],
         [K.perkHistory, perkHist],
         [K.reports, reports],
@@ -411,6 +423,36 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     const aiLeft = () => ai.remaining() > 0;
     const aiPaced = () => ai.pacedLeft() > 0; // 次要工作：照時間平均分配
 
+    // ①-0a 蛋糕目錄（不用 AI、很快，放在補分店前面，才不會時間被用完輪不到）：每個品牌 3 天讀一次官網（品名、尺寸、價格、口味），固定規則、不用 AI
+    try {
+      const r = await checkCakes(cakes, today, timeLeft);
+      if (r.changed) {
+        dirty = true;
+        log.notes.push(`蛋糕目錄：讀了 ${r.checked} 個品牌，${r.changed} 個有更新`);
+      }
+      if (r.failed.length) log.notes.push(`蛋糕目錄讀不到：${r.failed.map((k) => `${k}（${cakes[k]?.note ?? "?"}）`).join("、")}，先保留舊的`);
+    } catch (e) {
+      log.errors.push(`蛋糕目錄：${(e as Error).message.slice(0, 80)}`);
+    }
+    // ①-0b 超市・超商本檔優惠：讀官網的特價清單和檔期，固定規則、不用 AI
+    try {
+      const r = await checkMarkets(market, today, timeLeft);
+      if (r.changed.length) {
+        dirty = true;
+        log.notes.push(`超市・超商：看了 ${r.checked} 家，${r.changed.map((k) => marketByKey(k)?.name).join("、")} 有更新${r.changed.includes("pxmart") ? `（全聯 ${market.pxmart.items?.length ?? 0} 項）` : ""}`);
+      }
+      // 萬家福線上購物的價格：拿來跟全聯比價，一輪讀幾類
+      const p = await checkPlaza(market, today, timeLeft);
+      if (p.read.length) {
+        dirty = true;
+        log.notes.push(`超市比價：讀了萬家福線上 ${p.read.join("、")}${p.left ? `，還有 ${p.left} 類下一輪再讀` : ""}`);
+      }
+      if (p.failed.length) log.notes.push(`超市比價讀不到：${p.failed.join("、")}，先保留舊的`);
+      if (r.failed.length) log.notes.push(`超市・超商讀不到：${r.failed.map((k) => `${marketByKey(k)?.name}（${market[k]?.note ?? "?"}）`).join("、")}，先保留舊的`);
+    } catch (e) {
+      log.errors.push(`超市・超商：${(e as Error).message.slice(0, 80)}`);
+    }
+
     // ①-0 分店（不花 AI，放最前面：沒事時不花時間，有事也只要幾十秒，不會被後面吃時間的步驟擠掉）：行政區切錯的修正 → 地址換約略座標（一批 40 個一起查）→ 地圖資料補齊（一次查 50 個品牌）
     try {
       const fixed = fixDistricts(branches) + fixDistricts(drinkBr) + fixDistricts(foodBr);
@@ -486,10 +528,15 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         }
         // 沒有壽星優惠的餐廳也補分店，才能依距離找；超商超市到處都有，不用
         tidyFoodDeals(food, offers, foodBr, today);
-        const f = await drinkBranches(food, foodBr, today, timeLeft, (k) => (food.brands[k].cat === "store" ? null : (food.brands[k].cat as Exclude<DealCat, "store">)));
+        const f = await drinkBranches(food, foodBr, today, timeLeft, (k) => (isShop(food.brands[k].cat) ? null : (food.brands[k].cat as Category)));
         if (f) {
           dirty = true;
           log.notes.push(`一般優惠的餐廳：從 OpenStreetMap 補了 ${f} 間分店`);
+        }
+        const s = await marketBranches(market, foodBr, [...food.deals, ...drinks.deals], today, timeLeft);
+        if (s) {
+          dirty = true;
+          log.notes.push(`超市：從 OpenStreetMap 補了 ${s} 間分店`);
         }
         const n = await drinkBranches(drinks, drinkBr, today, timeLeft);
         if (n) {
@@ -556,6 +603,20 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         dirty = true;
         log.notes.push(`期限對照原文：看了 ${r.checked} 家，拿掉 ${r.removed.length} 個錯的${r.removed.length ? `（${r.removed.map((o) => o.brand).join("、")}）` : ""}`);
       }
+    }
+
+    // ①-6 一次補齊的資料包（人工整理、對過原文；每個版本只併一次，不花 AI）
+    if ((meta as { pack?: string }).pack !== PACK_V) {
+      const r = applyOfferPack((await import("../../data/backfill/offers.json")).default as unknown as OfferPack, offers, { branches, official, perkHist, links: [...Object.values(drinks.brands), ...Object.values(food.brands), ...Object.values(chains.items)] }, today);
+      (meta as { pack?: string }).pack = PACK_V;
+      changes.push(...r.changes);
+      for (const c of r.changes) touched.add(c.slug);
+      const d = applyDealPack((await import("../../data/backfill/deals.json")).default as unknown as DealPack, drinks, food, offers, today);
+      for (const slug of d.slugs) touched.add(slug);
+      const m = applyMenuPack((await import("../../data/backfill/menus.json")).default as unknown as MenuPack, drinks, menus, today);
+      dirty = true;
+      log.notes.push(`資料包 ${PACK_V}：一般優惠 餐廳 ${d.food} 則、飲料 ${d.drinks} 則；菜單價錢 ${m.length} 個品牌`);
+      log.notes.push(`資料包 ${PACK_V}：新增 ${r.changes.filter((c) => c.type === "new").length} 個品牌、更新 ${r.changes.filter((c) => c.type === "update").length} 個${r.merged.length ? `，合併重複 ${r.merged.join("、")}` : ""}`);
     }
 
     const fixes = meta as { droppedFix?: true };
@@ -838,8 +899,33 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         .filter(([, v]) => (v.offers ?? 0) > 0)
         .sort((a, b) => b[1].at.localeCompare(a[1].at))
         .map(([u]) => u);
+      // 網址一看就是別國的（.gh、/en-us/…）：拿掉重找
+      for (const o of offers) {
+        if (!o.website || !isAbroad(o.website, "")) continue;
+        log.notes.push(`官網配錯：${o.brand} → ${o.website}，拿掉重找`);
+        delete o.website;
+        delete o.join;
+        touched.add(o.slug);
+        dirty = true;
+      }
       const steps: [string, () => Promise<number>][] = [
-        ["維基數據", () => findWebsites(offers, official, today)],
+        [
+          "維基數據",
+          async () => {
+            const had = new Set(offers.filter((o) => o.website));
+            await findWebsites(offers, official, today);
+            // 維基數據常對到同名的外國網站（瓦城 → 迦納的市政府）：打開確認是台灣的、頁面上有品牌名才收
+            let n = 0;
+            for (const o of offers) {
+              if (!o.website || had.has(o)) continue;
+              const ok = timeLeft() > 60_000 ? await verifySite(o, o.website).catch(() => null) : null;
+              if (ok) n++;
+              if (ok) o.website = ok;
+              else delete o.website;
+            }
+            return n;
+          },
+        ],
         ["文章連結", () => sitesFromArticles(ai, offers, articles, m.siteScan!, today, timeLeft)],
         ["維基搜尋", () => sitesFromWikiSearch(ai, offers, official, today, timeLeft)],
         [
@@ -888,6 +974,28 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         if (n) log.notes.push(`Search Console：${n} 個有人在搜的新品牌，排進連鎖品牌清單`);
       } catch (e) {
         log.errors.push(`Search Console：${(e as Error).message.slice(0, 80)}`);
+      }
+    }
+
+    // ④-1b 「幫我找這家」：使用者搜尋不到、請網站找的店（一輪最多 6 家，先登記的先查）
+    if (timeLeft() > 180_000) {
+      try {
+        const asks = await listAsks(6, "wait");
+        if (asks.length) {
+          const r = await processAsks(ai, asks, offers, chains, official, today, () => timeLeft() - 60_000, () => aiPaced() && !aiBroken());
+          aiFails += r.aiFailed;
+          if (r.changes.length) {
+            changes.push(...r.changes);
+            dirty = true;
+            for (const c of r.changes) touched.add(c.slug);
+            await save(); // 品牌先存好，再告訴使用者「找到了」
+          }
+          for (const d of r.done) await finishAsk(d.key, { ...d, done_on: today });
+          log.notes.push(`幫我找這家：${asks.length} 家在等，查完 ${r.done.length} 家${r.added.length ? `，新增 ${r.added.join("、")}` : ""}`);
+        }
+        await pruneAsks(today);
+      } catch (e) {
+        log.errors.push(`幫我找這家：${(e as Error).message.slice(0, 80)}`);
       }
     }
 

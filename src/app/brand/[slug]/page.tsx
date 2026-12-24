@@ -7,6 +7,8 @@ import { getBrand } from "@/lib/data";
 import { CITIES } from "@/lib/geo";
 import { CATEGORIES, DIET_LABEL, periodLabel, TAGS } from "@/lib/offers";
 import { REPORT_URL, SITE_URL } from "@/lib/site";
+import { cakeBrandBySlug } from "@/lib/cakes";
+import { CakeMenuOf } from "../../CakeShop";
 import OfferCard, { mapsUrl, PartyChips, VerifyBadge } from "../../OfferCard";
 import PickButton from "../../PickButton";
 import ReportBox from "../../ReportBox";
@@ -164,6 +166,12 @@ export default async function BrandPage({ params }: { params: Promise<{ slug: st
         </section>
       )}
 
+      {cakeBrandBySlug(o.slug) && (
+        <section className="space-y-2 rounded-2xl border border-oat-300/70 bg-card p-5">
+          <h2 className="font-semibold">🎂 蛋糕招牌・口味・價格</h2>
+          <CakeMenuOf slug={o.slug} />
+        </section>
+      )}
       {(o.diet && o.diet !== "normal") || Object.keys(o.party ?? {}).some((k) => k !== "roomSrc") ? (
         <section className="space-y-2 rounded-2xl border border-oat-300/70 bg-card p-5">
           <h2 className="font-semibold">🍻 聚餐資訊</h2>

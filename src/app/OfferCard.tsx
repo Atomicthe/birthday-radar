@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { Deal } from "@/lib/deals";
 import BrandDeals from "./BrandDeals";
 import { DealSources } from "./DealLine";
-import NearestBranches from "./NearestBranches";
+import CardPlaces from "./CardPlaces";
 import PickButton from "./PickButton";
 import ReportBox from "./ReportBox";
 import ShareCard from "./ShareCard";
@@ -157,7 +157,7 @@ export default function OfferCard({ o, branchCount, near, noBirthday = false, de
         </div>
       </summary>
         <div className="space-y-3 border-t border-oat-300/60 px-4 pb-4 pt-3 text-sm sm:px-5">
-          <NearestBranches slug={o.slug} brand={o.brand} sweet={o.category === "dessert" || o.category === "bakery"} />
+          <CardPlaces slug={o.slug} brand={o.brand} sweet={o.category === "dessert" || o.category === "bakery"} meal={cat.group === "food"} />
           {noBirthday && deals?.length ? <DealSources deals={deals} /> : null}
           {noBirthday && (
             <div className="rounded-2xl bg-oat-200/70 p-3">

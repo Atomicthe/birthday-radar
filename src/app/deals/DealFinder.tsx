@@ -1,22 +1,35 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
-import { daysLeft, dealCat, dealList, DEAL_KIND, EMPTY_DEAL, isLive, usableOn, type Deal, type DealBrand, type DealCat, type DealData, type DealF, type DealKind, type DealSort } from "@/lib/deals";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { daysLeft, dealCat, dealList, DEAL_KIND, EMPTY_DEAL, isLive, isShop, usableOn, type Deal, type DealBrand, type DealCat, type DealData, type DealF, type DealKind, type DealSort } from "@/lib/deals";
 import { buildCtx } from "@/lib/filter";
 import { distance } from "@/lib/geo";
+import { isEverywhere, itemDeals, MARKETS, type ItemKind, type MarketBook } from "@/lib/market";
+import { kindOfQuery } from "@/lib/compare";
+import { loadMarket } from "@/lib/market-client";
 import { useMembers } from "@/lib/mine";
 import { dealNeedsMember } from "@/lib/drink-rules";
 import { CATEGORIES, CATEGORY_GROUPS, type Offer } from "@/lib/offers";
 import { useWhere } from "@/lib/prefs";
 import { dowOf, useDay } from "@/lib/use-day";
+import { useItems } from "@/lib/use-items";
 import { fmtDist, type Row as BranchRow } from "@/lib/where";
+import AskShop from "../AskShop";
 import BirthdaySwitch from "../BirthdaySwitch";
 import { dealCardSpec } from "@/lib/share";
 import DealLine from "../DealLine";
+import NearbyCakes from "../NearbyCakes";
 import ShareCard from "../ShareCard";
-import { CatTiles, chip, MoreBox, Row, WhereBlock } from "../FilterParts";
+import { CatTiles, chip, QuickFilters, Row, WhereBlock, type Quick } from "../FilterParts";
 import DealWizard from "./DealWizard";
+import type { Priced } from "@/lib/my-items";
+import { topicList } from "@/lib/topics";
+import ComparePanel, { CompareHint, ItemCompare, shortName } from "./Compare";
+import { CompareSlot, ItemToast } from "./ItemButtons";
+import MarketItems, { type ItemPick } from "./MarketItems";
+import MyItems, { PriceAlert } from "./MyItems";
+import PriceRank from "./PriceRank";
 
 /** 「沒有壽星」：每個品牌一張卡，列出目前不用生日也能用的優惠 */
 
@@ -31,6 +44,7 @@ const loadRows = () =>
       throw e;
     }));
 
+type View = "shop" | "same" | "rank" | "mine";
 const PAGE = 30;
 /** 最常找的直接放外面，其他收在「更多條件」 */
 const QUICK: DealKind[] = ["bogo", "second", "free"];
@@ -38,7 +52,17 @@ const QUICK: DealKind[] = ["bogo", "second", "free"];
 const SORT_LABEL: Record<DealSort, string> = { "": "推薦", soon: "快結束優先", new: "最新報導" };
 const md = (day: string) => `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}`;
 
-function Card({ b, deals, near, day, rows }: { b: DealBrand; deals: Deal[]; near?: string; day: string; rows: BranchRow[] | null }) {
+/** 卡片上的一則：總計（本檔買一送一 154 項）可以按，按了列出那些品項；其他只是文字 */
+function RowOf({ d, onPick, on, children }: { d: Deal; onPick?: () => void; on: boolean; children: React.ReactNode }) {
+  if (!onPick) return <span className="flex gap-2">{children}</span>;
+  return (
+    <button type="button" aria-expanded={on} aria-label={`${on ? "收起" : "逐項看"}：${d.text}`} onClick={onPick} className={`-mx-2 flex w-[calc(100%+1rem)] gap-2 rounded-xl px-2 py-1 text-left transition ${on ? "bg-accent-50" : "hover:bg-oat-200/60"}`}>
+      {children}
+    </button>
+  );
+}
+
+function Card({ b, deals: all, near, day, rows, q = "", start = false }: { /** 只看這一家：一開始就展開 */ start?: boolean; b: DealBrand; deals: Deal[]; near?: string; day: string; rows: BranchRow[] | null; /** 目前的搜尋字：超市卡片點開直接列符合的商品 */ q?: string }) {
   const cat = dealCat(b.cat);
   const w = useWhere();
   const dow = dowOf(day);
@@ -46,6 +70,37 @@ function Card({ b, deals, near, day, rows }: { b: DealBrand; deals: Deal[]; near
     () => (w.pos && rows ? rows.filter((r) => r[0] === b.key).map((r) => ({ r, m: distance(w.pos!, { lat: r[4]!, lon: r[5]! }) })).sort((x, y) => x.m - y.m).slice(0, 3) : []),
     [rows, w.pos, b.key],
   );
+  const [open, setOpen] = useState(start);
+  /** 搜尋商品找到的單項另外列在商品清單裡，下面的「完整條件」只列活動 */
+  const found = all.filter((d) => d.item);
+  const deals = found.length ? found : all;
+  // 「本檔買一送一 154 項」這種總計，逐項清單已經有了，下面不再重複
+  const events = all.filter((d) => !d.item && !(d.sum && b.items));
+  /** 點卡片上的總計：打開卡片，只列那些品項；再點一次收起來 */
+  const box = useRef<HTMLDetailsElement>(null);
+  const [picked, setPicked] = useState<ItemPick | undefined>();
+  const [isOpen, setIsOpen] = useState(start);
+  const pickOf = (d: Deal): ItemPick => ({ k: d.kind as ItemKind, m: d.id.endsWith("-m") });
+  const isPicked = (d: Deal) => isOpen && picked?.k === d.kind && picked.m === d.id.endsWith("-m");
+  const showItems = (d: Deal) => {
+    const el = box.current;
+    if (!el) return;
+    if (isPicked(d)) return void (el.open = false);
+    setPicked(pickOf(d));
+    setOpen(true);
+    el.open = true;
+    // 清單載好以後，第一項還在畫面外才往下捲，只捲到看得見
+    let n = 0;
+    const look = () => {
+      const li = el.querySelector("[data-items] li");
+      if (!li) return void (n++ < 40 && setTimeout(look, 100));
+      const need = li.getBoundingClientRect().top - (window.innerHeight - 380);
+      if (need > 0) window.scrollBy({ top: need, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+    };
+    setTimeout(look, 380); // 等展開動畫跑完，位置才準
+  };
+  const [cake, setCake] = useState(false);
+  const [cakeAt, setCakeAt] = useState<BranchRow | null>(null);
   const map = (where = "") => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${b.name.split("／")[0]} ${where}`.trim())}`;
   const live = deals.filter((d) => usableOn(d, day, dow));
   const last = deals.some((d) => daysLeft(d, day) === 0);
@@ -54,15 +109,14 @@ function Card({ b, deals, near, day, rows }: { b: DealBrand; deals: Deal[]; near
   /** 期限：寫在內容後面 */
   const when = (d: Deal) => (d.from && d.from > day ? `${md(d.from)} 開始` : !usableOn(d, day, dow) ? `限星期${d.days!.map((x) => "日一二三四五六"[x]).join("、")}` : d.guess ? "" : d.until ? `到 ${md(d.until)}` : "");
   // 樣式跟壽星優惠的卡片（OfferCard）一樣：標題列、優惠列、標籤、點開看完整條件
-  return (
-    <details className="expand reveal group w-full min-w-0 rounded-3xl border border-oat-300/70 bg-card shadow-[0_1px_2px_rgb(0_0_0/0.04)] backdrop-blur transition hover:border-accent/40 hover:shadow-md open:border-accent/40 open:shadow-md">
-      <summary className="flex flex-col gap-3 p-4 sm:p-5">
+  const top = (
+    <>
         <header className="flex items-start gap-3">
           <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-oat-200 text-xl">{cat.emoji}</span>
           <div className="min-w-0 flex-1">
             <div className="flex items-start justify-between gap-2">
               <h3 className="text-[15px] font-bold leading-snug sm:text-base">{b.name}</h3>
-              <span className={`${tag} shrink-0 bg-sky/12 text-sky`}>{deals.length} 則優惠</span>
+              <span className={`${tag} shrink-0 bg-sky/12 text-sky`}>{found.length ? `${found.length} 項商品` : b.items ? `特價 ${b.items.toLocaleString()} 項` : `${deals.length} 則優惠`}</span>
             </div>
             <p className="mt-0.5 truncate text-xs text-mute">
               {cat.label}
@@ -72,22 +126,39 @@ function Card({ b, deals, near, day, rows }: { b: DealBrand; deals: Deal[]; near
         </header>
         <ul className="space-y-1.5">
           {deals.slice(0, 3).map((d) => (
-            <li key={d.id} className="flex gap-2 text-sm leading-relaxed">
-              <span className={`mt-0.5 h-fit shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${usableOn(d, day, dow) ? "bg-accent-50 text-accent" : "bg-oat-200 text-mute"}`}>{DEAL_KIND[d.kind].label}</span>
+            <li key={d.id} className="text-sm leading-relaxed">
+              <RowOf d={d} onPick={d.sum && b.items ? () => showItems(d) : undefined} on={isPicked(d)}>
+              <span className={`mt-0.5 h-fit shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${usableOn(d, day, dow) ? "bg-accent-50 text-accent" : "bg-oat-200 text-mute"}`}>{DEAL_KIND[d.kind].emoji} {DEAL_KIND[d.kind].label}</span>
               <span className="min-w-0 break-words [overflow-wrap:anywhere]">
                 {d.text}
                 {when(d) && <span className="whitespace-nowrap text-xs text-mute">・{when(d)}</span>}
+                {d.sum && b.items && <span className="ml-1.5 whitespace-nowrap text-xs font-semibold text-accent">{isPicked(d) ? "收起 ▴" : "逐項看 ▾"}</span>}
               </span>
+              </RowOf>
             </li>
           ))}
         </ul>
+    </>
+  );
+  /** 優惠列裡有按鈕的卡片：按鈕不能包在 summary 裡（報讀器會讀不到），標題和優惠列就放在 details 外面 */
+  const split = Boolean(b.items) && deals.slice(0, 3).some((d) => d.sum);
+  const shell = "reveal group w-full min-w-0 rounded-3xl border border-oat-300/70 bg-card shadow-[0_1px_2px_rgb(0_0_0/0.04)] backdrop-blur transition hover:border-accent/40 hover:shadow-md";
+  const fold = (
+    <details ref={box} open={start || undefined} onToggle={(e) => {
+      if (e.target !== e.currentTarget) return; // 裡面的小展開也會冒上來
+      setIsOpen(e.currentTarget.open);
+      if (e.currentTarget.open) setOpen(true);
+      else setPicked(undefined);
+    }} className={`expand ${split ? "group" : `${shell} open:border-accent/40 open:shadow-md`}`}>
+      <summary className={`flex flex-col gap-3 ${split ? "px-4 pb-4 pt-3 sm:px-5 sm:pb-5" : "p-4 sm:p-5"}`}>
+        {split ? <span className="sr-only">{b.name}：</span> : top}
         <div className="flex flex-wrap items-center gap-1.5">
           <span className={`${tag} ${live.length ? "bg-leaf/12 text-leaf" : "bg-oat-200 text-mute"}`}>{live.length ? "今天能用" : "今天不適用"}</span>
           {last && <span className={`${tag} bg-warn-bg text-warn`}>⏰ 有今天最後一天的</span>}
           <span className={`${tag} ${member ? "bg-oat-200 text-mute" : "bg-sky/12 text-sky"}`}>{!member ? "免會員" : member === deals.length ? "要會員／App" : "部分要會員／App"}</span>
         </div>
         <div className="flex items-center justify-between text-xs font-medium text-mute">
-          <span>{deals.length > 3 ? `還有 ${deals.length - 3} 則・` : ""}點卡片看完整條件</span>
+          <span>{deals.length > 3 ? `還有 ${deals.length - 3} ${found.length ? "項" : "則"}・` : ""}{b.items ? "點卡片找商品、看價錢" : "點卡片看完整條件"}</span>
           <span className="chev transition-transform duration-300">▾</span>
         </div>
       </summary>
@@ -108,17 +179,24 @@ function Card({ b, deals, near, day, rows }: { b: DealBrand; deals: Deal[]; near
             </ol>
           </div>
         )}
-        <div>
-          <p className="mb-1 text-xs font-semibold text-mute">完整條件與出處</p>
-          <ul className="space-y-1.5">
-            {deals.map((d) => (
-              <DealLine key={d.id} d={d} day={day} dow={dow} />
-            ))}
-          </ul>
-        </div>
+        {b.items && open && <MarketItems key={`${q}${picked?.k}${picked?.m}`} bookKey={b.key} name={b.name} q={found.length ? q : ""} day={day} pick={picked} />}
+        {CATEGORIES[b.cat as Offer["category"]]?.group === "food" && <NearbyCakes slug={b.key} brand={b.name} rows={rows} open={cake} onOpen={setCake} at={cakeAt} onAt={setCakeAt} />}
+        {events.length > 0 && (
+          <div>
+            <p className="mb-1 text-xs font-semibold text-mute">完整條件與出處</p>
+            <ul className="space-y-1.5">
+              {events.map((d) => (
+                <DealLine key={d.id} d={d} day={day} dow={dow} />
+              ))}
+            </ul>
+          </div>
+        )}
         <p className="text-xs text-mute">參加門市與數量以店家公告為準，去之前請先確認。</p>
         <div className="flex flex-wrap gap-2 pt-1 text-xs">
           <ShareCard spec={dealCardSpec(b, deals)} />
+          {isShop(b.cat) && deals[0] && (
+            <a href={deals[0].src.url} target="_blank" rel="noopener noreferrer" className="rounded-full border border-oat-300 px-3 py-1.5">看原始網頁</a>
+          )}
           {b.slug && (
             <Link href={`/brand/${b.slug}`} prefetch={false} className="rounded-full bg-ink px-3 py-1.5 font-medium text-oat">
               品牌頁・壽星優惠
@@ -129,19 +207,38 @@ function Card({ b, deals, near, day, rows }: { b: DealBrand; deals: Deal[]; near
       </div>
     </details>
   );
+  if (!split) return fold;
+  return (
+    <div data-card className={`${shell} self-start ${isOpen ? "border-accent/40 shadow-md" : ""}`}>
+      {/* 點標題那一塊也會展開，跟其他卡片一樣；鍵盤和報讀器用下面的 summary */}
+      <div className="flex cursor-pointer flex-col gap-3 px-4 pt-4 sm:px-5 sm:pt-5" onClick={(e) => {
+        if (box.current && !(e.target as HTMLElement).closest("button, a")) box.current.open = !box.current.open;
+      }}>
+        {top}
+      </div>
+      {fold}
+    </div>
+  );
 }
 
-const GROUPS = [CATEGORY_GROUPS.food, CATEGORY_GROUPS.sweet, "飯店・超商"];
-const groupOf = (c: DealCat) => (c === "store" || CATEGORIES[c].group === "life" ? GROUPS[2] : CATEGORY_GROUPS[CATEGORIES[c].group]);
+const GROUPS = [CATEGORY_GROUPS.food, CATEGORY_GROUPS.sweet, "超市・超商", "飯店"];
+const groupOf = (c: DealCat) => (isShop(c) ? GROUPS[2] : CATEGORIES[c].group === "life" ? GROUPS[3] : CATEGORY_GROUPS[CATEGORIES[c].group]);
 
-export default function DealFinder({ data, day: serverDay, birthday }: { data: DealData; day: string; birthday: number }) {
+export default function DealFinder({ data, day: serverDay, birthday = 0, preset = "", solo = false }: { data: DealData; day: string; birthday?: number; /** 一進來就選好類別 */ preset?: DealCat | ""; /** 超市分頁：只有超市、超商，不放首頁的切換和類別格子 */ solo?: boolean }) {
   const day = useDay(serverDay);
   const w = useWhere();
-  const [f, setF] = useState<DealF>(EMPTY_DEAL);
+  const base = useMemo<DealF>(() => ({ ...EMPTY_DEAL, cat: preset }), [preset]);
+  const [f, setF] = useState<DealF>(base);
   const set = (p: Partial<DealF>) => {
     setF((x) => ({ ...x, ...p }));
     setShown(PAGE);
+    setView("shop"); // 換了條件：看得到篩選結果的那一邊
   };
+  /** 超市特區：看單家（檔期活動、逐項特價）、同類的一起比、價差排行、我的清單 */
+  const [view, setView] = useState<View>("shop");
+  const [my, setMy] = useState<"fav" | "bell">("fav");
+  const saved = useItems().length;
+  const [only, setOnly] = useState("");
   const [members] = useMembers();
   const [shown, setShown] = useState(PAGE);
   const [auto, setAuto] = useState(false); // 網址帶 ?pick=1：直接打開「幫我選」
@@ -170,34 +267,52 @@ export default function DealFinder({ data, day: serverDay, birthday }: { data: D
     // 網址參數只在打開頁面時讀一次
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (Object.keys(p).length) setF((x) => ({ ...x, ...p }));
+    const list = u.get("my");
+    if (solo && (list === "bell" || list === "fav")) {
+      setView("mine");
+      setMy(list);
+    }
     if (u.get("pick") === "1") {
       setAuto(true);
       u.delete("pick"); // 重新整理、分享網址時不再自動打開
       window.history.replaceState(null, "", `${window.location.pathname}${u.size ? `?${u}` : ""}`);
     }
-  }, [data.brands]);
+  }, [data.brands, solo]);
+
+  // 搜尋商品：打了字才下載超市的特價清單（約 120 KB）
+  const [books, setBooks] = useState<MarketBook[]>([]);
+  const asking = Boolean(f.q.trim());
+  useEffect(() => {
+    if (asking) loadMarket().then(setBooks).catch(() => {}); // 載不到就只搜品牌和活動
+  }, [asking]);
+  const withItems = useMemo<DealData>(() => {
+    const found = books.flatMap((b) => itemDeals(b, f.q, day));
+    return found.length ? { ...data, deals: [...data.deals, ...found] } : data;
+  }, [data, books, f.q, day]);
 
   // 距離、地區的算法跟壽星優惠共用
-  const ctx = useMemo(() => buildCtx(data.brands.map((b) => ({ slug: b.key, category: b.cat === "store" ? "shopping" : b.cat })) as unknown as Offer[], rows, w), [data.brands, rows, w]);
+  const ctx = useMemo(() => buildCtx(data.brands.map((b) => ({ slug: b.key, category: isShop(b.cat) ? "shopping" : b.cat })) as unknown as Offer[], rows, w), [data.brands, rows, w]);
   const loading = need && !rows && !failed;
 
   /** 套用全部條件；near＝這一帶有店，far＝還不知道分店位置 */
   const run = useMemo(
     () => (x: DealF) => {
-      const all = dealList(data, x, day).filter(({ b }) => !x.mine || !members.size || members.has(b.slug ?? b.key));
+      const all = dealList(x.q === f.q ? withItems : data, x, day).filter(({ b }) => !x.mine || !members.size || members.has(b.slug ?? b.key));
       if (!ctx.hasPos && !ctx.hasArea) return { near: all, far: [] as typeof all };
       if (ctx.hasPos && !x.radius) return { near: all, far: [] as typeof all };
-      const here = (b: DealBrand) => b.cat === "store" || (ctx.hasPos ? (ctx.dist.get(b.key) ?? Infinity) <= x.radius * 1000 : ctx.area.has(b.key));
+      const here = (b: DealBrand) => isEverywhere(b.key) || (ctx.hasPos ? (ctx.dist.get(b.key) ?? Infinity) <= x.radius * 1000 : ctx.area.has(b.key));
       return { near: all.filter((y) => here(y.b)), far: all.filter((y) => !here(y.b) && ctx.unknown?.has(y.b.key)) };
     },
-    [data, day, ctx, members],
+    [data, withItems, f.q, day, ctx, members],
   );
   const { near, far } = useMemo(() => {
     const r = run(f);
+    const x0 = r.near.some((x) => x.deals.some((d) => d.item));
     const far = (k: string) => ctx.dist.get(k) ?? 1e9;
     const date = (x: { deals: Deal[] }) => x.deals.map((d) => d.src.date).sort().at(-1) ?? "";
-    // 推薦：設了定位就由近到遠，沒設就快結束的在前面（dealList 排好了）
-    const sorted = f.sort === "new" ? [...r.near].sort((a, b) => date(b).localeCompare(date(a))) : f.sort === "" && ctx.hasPos ? [...r.near].sort((a, b) => far(a.b.key) - far(b.b.key)) : r.near;
+    // 推薦：看得到逐項價格的超市最前面，再來設了定位就由近到遠，沒設就快結束的在前面（dealList 排好了）
+    const rich = (b: DealBrand) => (f.cat === "market" || x0 ? Number(Boolean(b.items)) : 0);
+    const sorted = f.sort === "new" ? [...r.near].sort((a, b) => date(b).localeCompare(date(a))) : f.sort === "" && ctx.hasPos ? [...r.near].sort((a, b) => rich(b.b) - rich(a.b) || far(a.b.key) - far(b.b.key)) : f.sort === "" ? [...r.near].sort((a, b) => rich(b.b) - rich(a.b)) : r.near;
     return { near: sorted, far: r.far };
   }, [run, f, ctx]);
 
@@ -210,7 +325,7 @@ export default function DealFinder({ data, day: serverDay, birthday }: { data: D
   /** 類別：吃飯 → 甜點飲料 → 飯店・超商，順序跟有壽星那邊一樣 */
   const allCats = useMemo(() => {
     const have = new Set(data.brands.map((b) => b.cat));
-    return ([...Object.keys(CATEGORIES), "store"] as DealCat[]).filter((c) => have.has(c)).sort((a, b) => GROUPS.indexOf(groupOf(a)) - GROUPS.indexOf(groupOf(b)));
+    return ([...Object.keys(CATEGORIES), "market", "store"] as DealCat[]).filter((c) => have.has(c)).sort((a, b) => GROUPS.indexOf(groupOf(a)) - GROUPS.indexOf(groupOf(b)));
   }, [data.brands]);
   const kinds = useMemo(() => (Object.keys(DEAL_KIND) as DealKind[]).filter((k) => data.deals.some((d) => d.kind === k && isLive(d, day))), [data.deals, day]);
   const total = useMemo(() => new Set(data.deals.filter((d) => isLive(d, day)).map((d) => d.key)).size, [data.deals, day]);
@@ -219,62 +334,147 @@ export default function DealFinder({ data, day: serverDay, birthday }: { data: D
   const relax = near.length || loading ? [] : (
     [
       f.q.trim() && { label: `清掉搜尋「${f.q.trim()}」`, p: { q: "" } },
-      f.cat && { label: "不限類別", p: { cat: "" } },
+      f.cat && !solo && { label: "不限類別", p: { cat: "" } },
       f.kind && { label: "不限優惠種類", p: { kind: "" } },
       f.today && { label: "不限今天", p: { today: false } },
       f.noMember && { label: "要會員的也看", p: { noMember: false } },
       f.mine && { label: "不只看我的會員", p: { mine: false } },
       ctx.hasPos && f.radius && { label: "不限距離", p: { radius: 0 } },
-      { label: "清掉全部條件", p: { ...EMPTY_DEAL, radius: 0 } },
+      { label: "清掉全部條件", p: { ...EMPTY_DEAL, cat: solo ? f.cat : "", radius: 0 } },
     ].filter(Boolean) as { label: string; p: Partial<DealF> }[]
   )
     .map((r) => ({ ...r, n: count({ ...f, ...r.p }) }))
     .filter((r) => r.n > 0)
     .slice(0, 3);
 
+  /** 搜尋的字在全部優惠裡都對不上（不是被其他條件擋掉）：可以請網站去找 */
+  const unknown = Boolean(f.q.trim()) && !loading && !near.length && !far.length && !dealList(withItems, { ...EMPTY_DEAL, q: f.q }, day).length;
+
   const label = (b: DealBrand) => {
     const m = ctx.dist.get(b.key);
     if (ctx.hasPos && m != null) return `最近 ${fmtDist(m)}`;
     const a = ctx.area.get(b.key);
     if (a?.confirmed) return `${w.area?.district ?? w.area?.city ?? ""} ${a.n} 間`;
-    return b.cat === "store" && need ? "附近多半就有" : undefined;
+    return isEverywhere(b.key) && need ? "附近多半就有" : undefined;
   };
-  const kindChip = (k: DealKind) => (
-    <button key={k} type="button" className={chip(f.kind === k)} onClick={() => set({ kind: f.kind === k ? "" : k })}>
-      {DEAL_KIND[k].emoji} {DEAL_KIND[k].label}
-    </button>
+  const pickKind = (k: DealKind) => set({ kind: f.kind === k ? "" : k });
+  // 常用條件放外面，其他種類在「更多條件」；同一個條件不要兩邊都放
+  const rest = kinds.filter((k) => !QUICK.includes(k));
+  const quick: Quick[] = [
+    { key: "today", label: "✅ 今天能用", on: f.today, toggle: () => set({ today: !f.today }) },
+    ...kinds.filter((k) => QUICK.includes(k)).map((k) => ({ key: k, label: `${DEAL_KIND[k].emoji} ${DEAL_KIND[k].label}`, on: f.kind === k, toggle: () => pickKind(k) })),
+    { key: "join", label: "不用先加入會員", on: f.noMember, toggle: () => set({ noMember: !f.noMember }) },
+    ...(members.size > 0 ? [{ key: "mine", label: "🪪 我的會員能用", on: f.mine, toggle: () => set({ mine: !f.mine }) }] : []),
+  ];
+  const active = JSON.stringify(f) !== JSON.stringify(base);
+  /** 搜尋的是常買的東西（鮮奶、衛生紙）：多給一條單價比較 */
+  const topics = useMemo(() => {
+    const shops = new Set(data.brands.filter((b) => isShop(b.cat)).map((b) => b.key));
+    return topicList(data.compare ?? {}, data.deals.filter((d) => shops.has(d.key)), day, data.hot);
+  }, [data, day]); // 兩家以上都有的才有得比
+  /** 每一項商品的「比價」按下去放什麼；其他超市的活動裡有同一種東西的也附上 */
+  const slot = useCallback((i: Priced) => <ItemCompare item={i} day={day} acts={topics.find((t) => t.key === i.x)?.deals} />, [topics, day]);
+  const hit = f.cat === "" || f.cat === "market" ? kindOfQuery(f.q, !f.cat) : undefined;
+  const asked = hit && topics.find((t) => t.key === hit.key);
+  const zone = isShop(f.cat as DealCat) && !f.q.trim();
+  /** 逐項價格只有超市有（全聯、萬家福） */
+  const priced = f.cat === "market" && data.brands.some((b) => b.items);
+  const tabs = ([["shop", "🏬", "看單家"], ["same", "⚖️", "同類一起比"], ["rank", "📉", "價差排行"], ["mine", "❤️", "我的清單"]] as [View, string, string][]).filter(([k]) => (k === "same" ? topics.length > 0 : k === "shop" || priced));
+  const at: View = zone && tabs.some(([k]) => k === view) ? view : "shop";
+  /** 不是看單家：下面不列品牌卡片 */
+  const same = at !== "shop";
+  const openMine = () => {
+    set({ ...EMPTY_DEAL, cat: "market" });
+    setMy("bell");
+    setView("mine");
+    setTimeout(() => document.getElementById("zone")?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" }), 60);
+  };
+  /** 只看哪一家；換了條件那家不在結果裡就回到全部 */
+  const one = zone && !same ? near.find((x) => x.b.key === only) : undefined;
+  const list = one ? [one] : near;
+  /** 選了超市、超商：目前沒有本檔資料的也講清楚，不要讓人以為漏了 */
+  const missing = isShop(f.cat as DealCat) && !f.q.trim() && !f.kind ? MARKETS.filter((m) => m.cat === f.cat && !data.brands.some((b) => b.key === m.key)) : [];
+
+  const where = (
+    <div data-tour="where" className="space-y-4">
+      <WhereBlock radius={f.radius} onRadius={(radius) => set({ radius })} note={loading ? undefined : `${near.length} 個品牌`} hint="設定地點（可略過），附近的優惠由近到遠排" />
+    </div>
   );
-  const active = JSON.stringify(f) !== JSON.stringify(EMPTY_DEAL);
 
   return (
+    <CompareSlot.Provider value={slot}>
     <div className="space-y-4">
+      <ItemToast />
+      {solo && <PriceAlert day={serverDay} onOpen={openMine} />}
+      {solo ? (
+        <div role="group" aria-label="超市或超商" className="grid grid-cols-2 gap-1 rounded-2xl bg-oat-200/70 p-1 text-sm">
+          {(["market", "store"] as const).map((c) => (
+            <button key={c} type="button" aria-pressed={f.cat === c} onClick={() => (set({ cat: c }), setOnly(""))} className={`rounded-xl py-2.5 transition ${f.cat === c ? "bg-accent font-semibold text-on-accent" : "text-ink"}`}>
+              {dealCat(c).emoji} {dealCat(c).label} {cats.get(c) ?? 0} 家
+            </button>
+          ))}
+        </div>
+      ) : <>
       <BirthdaySwitch birthday={false} cat={f.cat} counts={{ birthday, general: total }} />
       <CatTiles
-        items={allCats.filter((c) => cats.get(c) || f.cat === c).map((c) => ({ key: c, ...dealCat(c), n: cats.get(c) ?? 0, total: data.brands.filter((b) => b.cat === c).length, group: groupOf(c), href: `/deals?cat=${c}` }))}
+        items={allCats.filter((c) => data.brands.some((b) => b.cat === c)).map((c) => ({ key: c, ...dealCat(c), n: cats.get(c) ?? 0, total: data.brands.filter((b) => b.cat === c).length, group: groupOf(c), href: c === "market" ? "/market" : `/deals?cat=${c}`, pin: c === "market" }))}
         selected={f.cat}
         onPick={(c) => set({ cat: c as DealCat | "" })}
       />
-      <div data-tour="where" className="space-y-4">
-        <WhereBlock radius={f.radius} onRadius={(radius) => set({ radius })} hint="設定地點（可略過），附近的優惠由近到遠排" />
-      </div>
+      {where}
+      </>}
 
-      <div className="space-y-4 rounded-3xl border border-oat-300/70 bg-card p-4">
-        <input value={f.q} onChange={(e) => set({ q: e.target.value })} aria-label="搜尋品牌或優惠" placeholder="搜尋品牌或類別，例如：麥當勞、火鍋、牛排" className="w-full rounded-xl border border-oat-300 bg-card px-3 py-2 text-sm outline-none focus:border-accent" />
-        <div data-tour="quick" className="flex flex-wrap gap-2">
-          <button type="button" className={chip(f.today)} onClick={() => set({ today: !f.today })}>✅ 今天能用</button>
-          {kinds.filter((k) => QUICK.includes(k)).map(kindChip)}
-          <button type="button" className={chip(f.noMember)} onClick={() => set({ noMember: !f.noMember })}>不用先加入會員</button>
-          {members.size > 0 && <button type="button" className={chip(f.mine)} onClick={() => set({ mine: !f.mine })}>🪪 我的會員能用</button>}
-        </div>
-        <MoreBox label="折扣、集點、其他" open={Boolean(f.kind && !QUICK.includes(f.kind))}>
-          <Row label="優惠種類">{kinds.map(kindChip)}</Row>
-        </MoreBox>
+      {/* 首頁的「超市優惠」直接捲到這裡：搜尋框和清單同一個畫面看得到 */}
+      <div id="find" className="scroll-mt-20 space-y-4 rounded-3xl border border-oat-300/70 bg-card p-4">
+        <input value={f.q} onChange={(e) => set({ q: e.target.value })} aria-label="搜尋品牌、類別或超市商品" placeholder={solo ? "找商品或店家，例如：衛生紙、鮮奶、全聯" : "搜尋品牌或商品，例如：麥當勞、火鍋、衛生紙"} className="w-full rounded-xl border border-oat-300 bg-card px-3 py-2 text-sm outline-none focus:border-accent" />
+        <QuickFilters items={quick} picked={f.kind && !QUICK.includes(f.kind) ? [{ label: `${DEAL_KIND[f.kind].emoji} ${DEAL_KIND[f.kind].label}`, off: () => set({ kind: "" }) }] : []} n={near.length} loading={loading}>
+          {rest.length > 0 && <Row label="優惠種類">{rest.map((k) => <button key={k} type="button" aria-pressed={f.kind === k} className={chip(f.kind === k)} onClick={() => pickKind(k)}>{DEAL_KIND[k].emoji} {DEAL_KIND[k].label}</button>)}</Row>}
+        </QuickFilters>
         {f.mine && <p className="text-xs text-mute">只列你在「我的生日 → 我的會員」標記過的 {members.size} 個品牌。</p>}
       </div>
 
-      <div id="results" className="flex scroll-mt-20 items-center justify-between">
+      {zone && total > 0 && (
+        <section id="zone" aria-label={f.cat === "store" ? "超商優惠特區" : "超市優惠特區"} className="scroll-mt-20 space-y-3 rounded-3xl border border-oat-300/70 bg-card p-4">
+          <h2 className="text-[15px] font-bold">
+            {f.cat === "store" ? "🏪 超商優惠特區" : "🛒 超市優惠特區"}<span className="ml-2 text-xs font-normal text-mute">這一檔在辦什麼</span>
+          </h2>
+          {tabs.length > 1 && (
+            <div role="group" aria-label="怎麼看" className={`grid gap-1 rounded-2xl bg-oat-200/70 p-1 ${tabs.length > 2 ? "grid-cols-4" : "grid-cols-2"}`}>
+              {tabs.map(([k, e, l]) => (
+                <button key={k} type="button" aria-pressed={at === k} onClick={() => setView(k)} className={`relative flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-xs transition sm:flex-row sm:justify-center sm:gap-1.5 sm:py-2 sm:text-sm ${at === k ? "bg-accent-50 font-semibold text-accent ring-1 ring-accent/40" : "text-ink"}`}>
+                  <span aria-hidden className="text-base leading-5">{e}</span>
+                  {l}
+                  {k === "mine" && saved > 0 && <span className="absolute right-1 top-1 min-w-4 rounded-full bg-accent px-1 text-center text-[10px] font-bold leading-4 text-on-accent sm:static">{saved}</span>}
+                </button>
+              ))}
+            </div>
+          )}
+          {at === "rank" ? (
+            <PriceRank day={day} />
+          ) : at === "mine" ? (
+            <MyItems day={day} tab={my} onTab={setMy} onFind={() => setView("rank")} />
+          ) : same ? (
+            <ComparePanel key={f.cat} day={day} topics={topics} />
+          ) : (
+            !loading && near.length > 1 && (
+              <div role="group" aria-label="看哪一家" className="flex flex-wrap gap-1.5">
+                <button type="button" aria-pressed={!one} onClick={() => setOnly("")} className={chip(!one)}>全部 {near.length} 家</button>
+                {near.map(({ b }) => (
+                  <button key={b.key} type="button" aria-pressed={one?.b.key === b.key} onClick={() => setOnly(one?.b.key === b.key ? "" : b.key)} className={chip(one?.b.key === b.key)}>
+                    {shortName(b.name)}
+                  </button>
+                ))}
+              </div>
+            )
+          )}
+        </section>
+      )}
+      {solo && !same && where}
+      {hit && asked && <CompareHint key={asked.key} kind={hit} day={day} acts={asked.deals} />}
+
+      {!same && <div id="results" className="flex scroll-mt-20 items-center justify-between">
         <p className="text-sm text-mute">
-          {loading ? "載入分店位置中…" : <>共 <b className="text-ink">{near.length}</b> 個品牌</>}
+          {loading ? "載入分店位置中…" : <>共 <b className="text-ink">{list.length}</b> 個品牌</>}
         </p>
         <label className="ml-auto mr-3 flex items-center gap-1 text-xs text-mute">
           排序
@@ -285,37 +485,54 @@ export default function DealFinder({ data, day: serverDay, birthday }: { data: D
           </select>
         </label>
         {active && (
-          <button type="button" onClick={() => set(EMPTY_DEAL)} className="text-xs text-mute underline">清除條件</button>
+          <button type="button" onClick={() => set(base)} className="text-xs text-mute underline">清除條件</button>
         )}
-      </div>
+      </div>}
       {failed && <p role="status" className="rounded-2xl bg-warn-bg p-3 text-sm text-warn">分店位置暫時載入失敗，先列出全部品牌（沒有依距離篩選）。重新整理頁面可以再試一次。</p>}
 
       <h2 className="sr-only">優惠清單</h2>
       {!total ? (
         <p className="rounded-2xl bg-oat-200/60 p-4 text-sm text-mute">一般優惠剛開始收集：每小時讀新的報導，第一批大約一天內出現。</p>
-      ) : (
-        <div data-tour="results" className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 [&>*]:min-w-0">
-          {!loading && near.slice(0, shown).map((x) => <Card key={x.b.key} {...x} near={label(x.b)} day={day} rows={rows} />)}
+      ) : same ? null : (
+        <div data-tour="results" className={`grid grid-cols-1 gap-3 [&>*]:min-w-0 ${one ? "" : "sm:grid-cols-2 lg:grid-cols-3"}`}>
+          {!loading && list.slice(0, shown).map((x) => <Card key={one ? `only-${x.b.key}` : x.b.key} {...x} near={label(x.b)} day={day} rows={rows} q={f.q.trim()} start={Boolean(one)} />)}
         </div>
       )}
-      {!loading && near.length > shown && (
+      {!loading && !same && list.length > shown && (
         <button type="button" onClick={() => setShown(near.length)} className="w-full rounded-2xl border border-oat-300 py-3 text-sm">看全部 {near.length} 個</button>
+      )}
+      {!loading && !same && !one && missing.length > 0 && (
+        <p className="rounded-2xl border border-dashed border-oat-300 px-4 py-3 text-xs leading-relaxed text-mute">
+          目前沒有本檔資料：
+          {missing.map((m, i) => (
+            <span key={m.key}>
+              {i > 0 && "、"}
+              {m.site ? (
+                <a href={m.site} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">{m.name}</a>
+              ) : (
+                m.name
+              )}
+            </span>
+          ))}
+          。官網沒有公開文字版的檔期，有新聞報導優惠時會自動列出來。
+        </p>
       )}
       {total > 0 && !near.length && !loading && (
         <div className="space-y-2 py-6 text-center text-sm text-mute">
           <p>{far.length ? "這一帶還沒有確定的店，下面這幾家還不知道分店位置 ↓" : `${need ? "這一帶" : ""}沒有同時符合這些條件的優惠。`}</p>
+          {unknown && <AskShop q={f.q} />}
           {relax.length > 0 && (
             <div className="flex flex-wrap justify-center gap-2">
               {relax.map((r) => (
                 <button key={r.label} type="button" onClick={() => set(r.p)} className="rounded-full bg-accent px-4 py-2 font-medium text-on-accent">
-                  {r.label} <span className="opacity-80">{r.n} 家</span>
+                  {r.label} <span>{r.n} 家</span>
                 </button>
               ))}
             </div>
           )}
         </div>
       )}
-      {!loading && far.length > 0 && (
+      {!loading && !same && !one && far.length > 0 && (
         <details key={near.length ? "some" : "none"} open={!near.length || undefined} className="rounded-3xl border border-dashed border-oat-300 p-4">
           <summary className="cursor-pointer text-sm font-semibold">📍 條件符合、但分店位置還沒收錄的（{far.length}）</summary>
           <p className="mt-1 text-xs text-mute">你附近可能也有店，網站還不知道位置。點卡片裡的「Google 地圖」就能查。</p>
@@ -326,7 +543,8 @@ export default function DealFinder({ data, day: serverDay, birthday }: { data: D
           </div>
         </details>
       )}
-      {total > 0 && <DealWizard f={f} setF={(x) => set(x)} run={(x) => run(x).near} day={day} cats={allCats} hasPos={ctx.hasPos} loading={loading} auto={auto} />}
+      {total > 0 && !solo && <DealWizard f={f} setF={(x) => set(x)} run={(x) => run(x).near} day={day} cats={allCats} hasPos={ctx.hasPos} loading={loading} auto={auto} />}
     </div>
+    </CompareSlot.Provider>
   );
 }

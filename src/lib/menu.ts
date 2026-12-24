@@ -43,10 +43,13 @@ export function catOf(name: string): string {
 /** 各品牌的點餐規定（從菜單讀到的） */
 export type MenuRules = { sugar?: string; ice?: string; toppings?: { name: string; price: number }[]; notes?: string[] };
 
-/** 依地區挑價目：同地區 → 全台 → 未標示 → 其他地區（要標出是哪一區） */
+/** 沒有這一區的價目時，先看價錢最接近的鄰區（很多品牌只分「北部」和「中南部」） */
+const NEAR: Partial<Record<Region, Region[]>> = { central: ["south"], south: ["central"], east: ["north"] };
+
+/** 依地區挑價目：同地區 → 全台 → 未標示 → 鄰區 → 其他地區（要標出是哪一區） */
 export function pickRegion(rows: MenuRow[], region: Region): { rows: MenuRow[]; region: Region } {
   // 不知道你在哪：先看全台價，再看北部（有分區的品牌多半以北部為主）
-  for (const r of (region === "unknown" ? ["all", "north", "unknown"] : [region, "all", "unknown"]) as Region[]) {
+  for (const r of (region === "unknown" ? ["all", "north", "unknown"] : [region, "all", "unknown", ...(NEAR[region] ?? [])]) as Region[]) {
     const hit = rows.filter((x) => x[1] === r);
     if (hit.length) return { rows: hit, region: r };
   }

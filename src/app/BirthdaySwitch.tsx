@@ -12,7 +12,7 @@ export default function BirthdaySwitch({ birthday, cat = "", counts }: { birthda
   const router = useRouter();
   const [to, setTo] = useState<boolean | null>(null);
   const now = to ?? birthday;
-  const q = cat && cat !== "store" ? `?cat=${cat}` : "";
+  const q = cat && cat !== "store" && cat !== "market" ? `?cat=${cat}` : "";
   const item = (side: boolean, path: string, label: string, sub: string) => {
     const href = `${path}${q}`;
     const warm = () => side !== birthday && router.prefetch(href);

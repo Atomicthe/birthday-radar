@@ -1,7 +1,8 @@
 // 菜單價錢 agent：AI 失敗、官網少載圖片、官網改版時，價錢不能消失、也不能永遠停在舊的
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { checkMenus, menuItems, MENU_V, type MenuState } from "../src/lib/agents/menus";
+import { checkMenus, hasPrices, menuItems, MENU_V, priceText, type MenuState } from "../src/lib/agents/menus";
+import { pickRegion, type MenuRow } from "../src/lib/menu";
 
 const realFetch = globalThis.fetch;
 const realTimeout = globalThis.setTimeout;
@@ -96,4 +97,32 @@ test("文字價目：只讀到一半不算讀完；改成圖片菜單後舊的�
   site = { ...page('<img src="/menu-9.jpg" alt="價目表">'), "/menu-9.jpg": jpg(9) };
   await day(menus, "2026-12-05", [data(["圖片茶"])]);
   assert.deepEqual(names(menus), ["圖片茶"]);
+});
+
+test("價目頁認得出來：$55、55 元、中：55／大：70、整排只有數字的表格；電話、年份不算", () => {
+  assert.ok(hasPrices(Array.from({ length: 10 }, (_, i) => `茶${i}\n中：${40 + i} / 大：${50 + i}`).join("\n")));
+  assert.ok(hasPrices(Array.from({ length: 13 }, (_, i) => `茶${i}\n${40 + i}\n${50 + i}`).join("\n")));
+  assert.ok(!hasPrices(Array.from({ length: 30 }, (_, i) => `第 ${i} 門市 02-2345-67${10 + i} 營業 10:00–22:00\n2026\n5`).join("\n")));
+});
+
+test("給 AI 讀的文字：熱量、咖啡因那幾行拿掉，有價錢的留著", () => {
+  assert.equal(priceText("熟成紅茶\n中：35 / 大：40\n糖量：45 g；熱量：180 kcal\n咖啡因總含量 101-200 mg\n低咖啡因烏龍 $45"), "熟成紅茶\n中：35 / 大：40\n低咖啡因烏龍 $45");
+});
+
+test("「下載菜單」打開直接是圖片、product.html 裡的 product1.jpg：都要讀得到", async () => {
+  const menus: MenuState = {};
+  site = { "/": { body: '<a href="/download/menu/">北區菜單</a>' }, "/download/menu/": jpg(7) };
+  await day(menus, "2026-12-20", [{ ...data(["功夫紅茶"]), region: "unknown" }]);
+  assert.deepEqual(menuItems(menus.tea).map((i) => [i.name, i.region]), [["功夫紅茶", "north"]]);
+  const other: MenuState = {};
+  site = { "/": { body: '<a href="/product.html">產品</a>' }, "/product.html": { body: '<img src="images/product1.jpg"><img src="images/photo.jpg">' }, "/images/product1.jpg": jpg(8), "/images/photo.jpg": jpg(9) };
+  assert.equal((await day(other, "2026-12-20", [data(["粉圓冰"])])).asked, 1);
+  assert.deepEqual(names(other), ["粉圓冰"]);
+});
+
+test("沒有這一區的價目：中南互相參考、東部看北部，會標出是哪一區", () => {
+  const row = (r: string): MenuRow => ["tea", r as never, "紅茶", 0, 30, 0, 0];
+  assert.equal(pickRegion([row("north"), row("south")], "central").region, "south");
+  assert.equal(pickRegion([row("south"), row("north")], "east").region, "north");
+  assert.equal(pickRegion([row("north"), row("all")], "central").region, "all");
 });

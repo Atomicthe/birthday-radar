@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { isDrinkBrand, isDrinkDeal, isMixedShop, sameDealText } from "../drink-rules";
+import { isAlcohol, marketOf } from "../market";
 import type { Deal, DealCat } from "../deals";
 import type { Offer } from "../offers";
 import { addDays, daysSince, findBrand, guessUntil, isDay, keyOf, type DealItem, type DrinkBrand } from "./drinks";
@@ -24,14 +25,16 @@ export const emptyFoodDeals = (): FoodDealState => ({ brands: {}, deals: [] });
 /* ───────── 標題 ───────── */
 
 const FOOD =
-  "火鍋|鍋物|麻辣鍋|涮涮鍋|燒肉|烤肉|燒烤|牛排|鐵板燒|壽司|拉麵|丼|日料|居酒屋|吃到飽|自助餐|buffet|百匯|餐廳|餐飲|美食|小吃|早餐|早午餐|下午茶|便當|速食|漢堡|炸雞|披薩|比薩|義大利麵|韓式|泰式|港式|飲茶|甜點|蛋糕|甜甜圈|麵包|冰淇淋|霜淇淋|冰品|大餐|超商|麥當勞|肯德基|摩斯|漢堡王|必勝客|達美樂|頂呱呱|丹丹|subway|胖老爹|拿坡里|王品|饗賓|瓦城|鼎泰豐|壽司郎|藏壽司|爭鮮|石二鍋|築間|乾杯|肉多多|八方雲集|四海遊龍|吉野家|すき家|sukiya|mister donut|cold stone|哈根達斯";
+  "火鍋|鍋物|麻辣鍋|涮涮鍋|燒肉|烤肉|燒烤|牛排|鐵板燒|壽司|拉麵|丼|日料|居酒屋|吃到飽|自助餐|buffet|百匯|餐廳|餐飲|美食|小吃|早餐|早午餐|下午茶|便當|速食|漢堡|炸雞|披薩|比薩|義大利麵|韓式|泰式|港式|飲茶|甜點|蛋糕|甜甜圈|麵包|冰淇淋|霜淇淋|冰品|大餐|超商|麥當勞|肯德基|摩斯|漢堡王|必勝客|達美樂|頂呱呱|丹丹|subway|胖老爹|拿坡里|王品|饗賓|瓦城|鼎泰豐|壽司郎|藏壽司|爭鮮|石二鍋|築間|乾杯|肉多多|八方雲集|四海遊龍|吉野家|すき家|sukiya|mister donut|cold stone|哈根達斯|超市|量販|全聯(?!會|社)|家樂福|萬家福|樂家康|美廉社|楓康|lopia|唐吉[訶軻]德|donki|好市多|costco|(?<![最喜])愛買(?![的了])|7-?eleven|7-11|小七|全家便利|萊爾富|ok ?mart";
 const DEAL =
   "買一送一|買1送1|買.{1,3}送.{1,3}|第[二2][件份客]|半價|\\d{1,2}\\s?折|[一二三四五六七八九]{1,2}折|優惠|特價|銅板價|免費吃|免費送|免費領|請客|折價券|折扣|加價購|[週周]年慶|同行.{0,4}免費|下殺|\\d+元(?:吃|起|有找)";
 const FOOD_DEAL = new RegExp(`(?:${FOOD}).{0,30}(?:${DEAL})|(?:${DEAL}).{0,30}(?:${FOOD})`, "i");
 /** 有「餐廳、優惠」字樣但不是在講優惠：社會新聞、股市、國外旅遊、信用卡 */
 const NOT_FOOD_DEAL = /信用卡|刷卡|股[市價票]|營收|投資|房[價市]|保險|詐騙|食安|中毒|稽查|裁罰|警[方察]|死亡|酒駕|肇事|撞死|判刑|起訴|傷者|選舉|補助|津貼|機票|手機|家電|演唱會|星座|減肥|香港|(?:日本|韓國|東京|大阪|首爾|泰國).{0,6}(?:旅|遊|自由行)/;
 /** 標題像不像餐廳優惠文章（2026-12-23 用 23 個來源、1.1 萬個標題試過：一天約 15 篇，幾乎都是真的優惠） */
-export const isFoodDealTitle = (t: string) => FOOD_DEAL.test(t) && !NOT_FOOD_DEAL.test(t);
+/** 超市、量販的「尾牙家電祭」也是大家會用到的檔期 */
+const MARKET_APPLIANCE = /(?:全聯|萬家福|家樂福|樂家康|愛買|好市多|costco).{0,20}家電/i;
+export const isFoodDealTitle = (t: string) => FOOD_DEAL.test(t) && !NOT_FOOD_DEAL.test(MARKET_APPLIANCE.test(t) ? t.replace(/家電/g, "") : t);
 /** 一般優惠文章裡也常順便寫壽星優惠（「生日吃到飽免費、姓名對中送牛排」）：兩種都整理 */
 export const hasBirthdayToo = (title: string, text: string) => /壽星|生日/.test(title) || (text.match(/壽星/g)?.length ?? 0) >= 2;
 
@@ -39,7 +42,8 @@ export const hasBirthdayToo = (title: string, text: string) => /壽星|生日/.t
 
 /** 超商、速食店的飲料優惠歸手搖頁（跟以前一樣），其他吃的歸這裡；同一則只放一邊 */
 export function splitDeals(items: DealItem[]): { drinks: DealItem[]; food: DealItem[] } {
-  const isDrink = (e: DealItem) => isDrinkDeal(e.brand, e.text) && (e.cat === "drinks" || e.cat === "cafe" || isMixedShop(e.brand));
+  // 超市的杯麵、茶包、冬瓜不是手搖飲
+  const isDrink = (e: DealItem) => isDrinkDeal(e.brand, e.text) && !(marketOf(e.brand) && GROCERY.test(e.text)) && (e.cat === "drinks" || e.cat === "cafe" || isMixedShop(e.brand));
   return { drinks: items.filter(isDrink), food: items.filter((e) => !isDrink(e)) };
 }
 
@@ -56,11 +60,9 @@ export function beforeDay(text: string, day: string): string {
 }
 
 /** 超商超市的別稱：文章寫「7-11」「小七」、AI 寫「7-ELEVEN」，是同一家 */
-const STORE_ALIAS = [/7-?eleven|7-?11|小七|統一超商/i, /全家/, /萊爾富|hi-?life/i, /ok ?(?:mart|超商)|okmart/i, /全聯|px ?mart/i, /好市多|costco/i, /家樂福|carrefour/i];
-/** 超商超市的包裝零食、食材不是「餐廳優惠」 */
-const GROCERY = /餅乾|零食|洋芋片|果乾|地瓜片|海苔|堅果|泡麵|湯底|冷凍|生鮮|白米|雞蛋[^糕捲]|衛生紙|魚(?:片|乾)|調味.{0,3}魚|糖果|巧克力(?:磚|棒|片)|香料|調味料|[果辣]醬/;
-
-const STORE = /7-?eleven|7-?11|統一超商|全家便利|^全家$|萊爾富|ok ?mart|全聯|美廉社|家樂福|大潤發|好市多|costco|愛買/i;
+const STORE_ALIAS = [/7-?eleven|7-?11|小七|統一超商/i, /全家/, /萊爾富|hi-?life/i, /ok ?(?:mart|超商)|okmart/i, /全聯|px ?mart/i, /好市多|costco/i, /萬家福|家樂福|carrefour/i, /大全聯|大潤發/, /唐吉[訶軻]德|donki/i, /lopia|樂比亞/i];
+/** 包裝商品、食材、日用品：超市、超商的可以收（放「超市・量販」「超商」），但不是手搖飲、也不是餐廳優惠 */
+const GROCERY = /餅乾|零食|洋芋片|果乾|地瓜片|海苔|堅果|[泡杯碗桶]麵|湯底|冷凍|生鮮|白米|雞蛋[^糕捲]|衛生紙|洗[衣髮碗潔]|沐浴|魚(?:片|乾)|調味.{0,3}魚|糖果|巧克力(?:磚|棒|片)|香料|調味料|[果辣]醬|茶包|茶葉[^蛋]|三合一|即溶|禮盒|火鍋料|冬瓜(?!茶|檸|鮮|拿)/;
 
 /** 全形數字換半形；「買 1 送 1」「第 2 杯 5 折」：中文和數字之間的空白拿掉，寫法一致、也比較短 */
 const tight = (s: string) => s.replace(/[０-９％＋]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/(?<=\p{Script=Han})\s+(?=\d)|(?<=\d)\s+(?=\p{Script=Han})/gu, "").trim();
@@ -80,16 +82,17 @@ export function guardDeal(raw: DealItem, articleText: string, day: string, today
   if (/壽星|生日/.test(all)) return { why: `${brand}：壽星優惠，不放一般優惠` };
   // 飲料、超商的「29 元」「組合價 99 元」本來就是活動價，只查餐廳
   if ((e.kind === "other" || e.kind === "off") && !["drinks", "cafe", "store"].includes(e.cat) && !REAL_DEAL.test(all)) return { why: `${brand}：「${e.text}」只是定價` };
-  if ((e.cat === "store" || STORE.test(brand)) && GROCERY.test(e.text) && !isDrinkDeal(brand, e.text)) return { why: `${brand}：「${e.text}」是零食、食材` };
+  const shop = marketOf(brand);
+  if (shop && (isAlcohol(all) || /嬰兒奶粉|香菸/.test(all))) return { why: `${brand}：「${e.text}」是酒類、菸或嬰兒奶粉，不列` };
   const due = beforeDay(all, day);
   if (due && due < today) return { why: `${brand}：${due} 已截止` };
   const nums = new Set(numbersIn(articleText));
   if (!numbersIn(e.text).every((n) => nums.has(n))) return { why: `${brand}：「${e.text}」的數字原文沒有` };
   const ok = (d: string) => isDay(d) && dateInText(d, articleText);
-  const until = ok(e.until) && e.until <= addDays(day, 370) ? e.until : isDay(due) ? due : "";
+  const until = ok(e.until) && e.until <= addDays(day, 400) ? e.until : isDay(due) ? due : "";
   if (until && until < today) return { why: `${brand}：${until} 已結束` };
   const from = ok(e.from) && (!until || e.from <= until) ? e.from : "";
-  return { item: { ...e, brand, from, until, cat: STORE.test(brand) ? "store" : e.cat, conditions: numbersIn(e.conditions).every((n) => nums.has(n)) ? e.conditions : "" } };
+  return { item: { ...e, brand, from, until, cat: shop ? "store" : e.cat, conditions: numbersIn(e.conditions).every((n) => nums.has(n)) ? e.conditions : "" } };
 }
 
 /** 一句優惠的結尾：「…第2杯5元」「…買1送1」「…12杯480元」「…75折」 */

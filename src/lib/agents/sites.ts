@@ -27,8 +27,29 @@ function namesOf(o: Offer) {
   return [...new Set(raw.map((n) => normalize(n).toLowerCase().replace(/\s+/g, "")).filter((n) => n.length >= 2 && !/^(餐廳|火鍋|燒肉|飯店|酒店|大飯店)$/.test(n)))];
 }
 
-/** 打開網址確認：狀態 200、不是社群／平台／媒體、標題或內容開頭有品牌名 → 回傳乾淨的網址 */
-export async function verifySite(o: Offer, url: string, ai?: GeminiSession): Promise<string | null> {
+const HOME = /台灣|臺灣|taiwan|[台臺][北中南東]|新北|桃園|新竹|苗栗|彰化|南投|雲林|嘉義|屏東|宜蘭|花蓮|高雄|基隆|統一編號|統編|\+?886[-\s)]|0800[-\s]?\d|\(0\d{1,2}\)\s?\d{3,4}/i;
+const ABROAD = /\(\d{3}\)\s?\d{3}-\d{4}|\+(?!886)\d{1,3}[-\s(]\d|香港|九龍|新加坡|馬來西亞|吉隆坡|加州|華盛頓州?|紐約|hong kong|singapore|malaysia|california|new york|united states|US\$|HK\$|S\$|円|東京都|大阪府/i;
+/** 網址裡寫明是別國版本（/zh-us、/hk/、us.brand.com） */
+const LOCALE = /^\/(?:[a-z]{2}[-_])(?:us|hk|sg|jp|kr|my|cn|ca|au|uk|gb|th|vn|ph|id|mo)(?:\/|$)|^\/(?:us|hk|sg|jp|kr|cn|ca|au|uk|gb|th|vn|ph|mo)(?:[-_][a-z]{2})?(?:\/|$)/i;
+const KANA = /[\u3041-\u3096\u30a1-\u30fa]/g;
+/** 別國的網域（.gh、.it、.jp…）；.co、.io、.me 這些大家都在用的不算 */
+const CC = /\.(?!(?:tw|co|io|me|tv|cc|ai|to|ly|gg|so|sh|fm|am|im|la|eu)$)[a-z]{2}$|\.gov(?:\.[a-z]{2})?$|\.edu$/i;
+/** 國外分公司的網站：價錢、活動都跟台灣無關（鼎泰豐的 dtf.com 是美國的） */
+export function isAbroad(url: string, text: string): boolean {
+  const u = new URL(url);
+  if (/(?:^|[./_-])(?:tw|taiwan|taipei)(?:[./_-]|$)/i.test(`${u.hostname}${u.pathname}`)) return false;
+  if (CC.test(u.hostname) || LOCALE.test(u.pathname) || /^(?:us|hk|sg|jp|kr|my|cn|ca|au|uk)\./i.test(u.hostname)) return true;
+  return !HOME.test(text) && (ABROAD.test(text) || (text.match(KANA)?.length ?? 0) > 150);
+}
+/** 網頁自己標的台灣版網址（hreflang） */
+export function taiwanLink(html: string, base: string): string | null {
+  const tag = (html.match(/<link\b[^>]*>/gi) ?? []).find((t) => /hreflang=["'](?:zh-(?:hant-)?tw|[a-z]{2}-tw)["']/i.test(t));
+  const href = tag?.match(/href=["']([^"']+)/i)?.[1];
+  return href && URL.canParse(href, base) ? new URL(href, base).href : null;
+}
+
+/** 打開網址確認：不是國外版、狀態 200、不是社群／平台／媒體、標題或內容開頭有品牌名 → 回傳乾淨的網址 */
+export async function verifySite(o: Offer, url: string, ai?: GeminiSession, again = true): Promise<string | null> {
   let u: URL;
   try {
     u = new URL(url.trim());
@@ -44,6 +65,10 @@ export async function verifySite(o: Offer, url: string, ai?: GeminiSession): Pro
   const siteName = p.text.match(/<meta[^>]+property=["']og:site_name["'][^>]+content=["']([^"']+)/i)?.[1] ?? "";
   const { title, text } = htmlToText(p.text);
   const hay = normalize(`${title} ${siteName} ${text.slice(0, 6000)}`).toLowerCase().replace(/\s+/g, "");
+  if (isAbroad(final.href, text)) {
+    const tw = again ? taiwanLink(p.text, final.href) : null;
+    return tw && tw !== final.href ? verifySite(o, tw, ai, false) : null;
+  }
   if (!namesOf(o).some((n) => hay.includes(n))) return null;
   // Gemini Decision 2 再確認一次：是品牌自己的網站，不是媒體、代理商、團購或同名的別家
   if (ai) {

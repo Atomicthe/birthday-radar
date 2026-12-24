@@ -43,7 +43,7 @@ export default async function AboutPage() {
       )}
       <p className="text-xs text-mute">讀不到或停止更新的網站不算在內，數量會隨時變動。本站與這些媒體、品牌沒有合作關係。</p>
       <h2 className="pt-2 font-semibold">隱私</h2>
-      <p>本站不需要註冊。你輸入的生日只存在這台裝置的瀏覽器（localStorage）裡，不會傳到任何伺服器；清除瀏覽器資料就會刪除。使用「附近」時，你的位置只在手機上計算距離，不會傳到本站。</p>
+      <p>本站不需要註冊。你輸入的生日只存在這台裝置的瀏覽器（localStorage）裡，不會傳到任何伺服器；清除瀏覽器資料就會刪除。超市頁追蹤、收藏的商品也一樣。使用「附近」時，你的位置只在手機上計算距離，不會傳到本站。</p>
       <h2 className="pt-2 font-semibold">發現過期或錯誤？</h2>
       {REPORT_URL ? (
         <a href={REPORT_URL} target="_blank" rel="noopener noreferrer" className="inline-block rounded-full bg-accent px-4 py-2 text-on-accent">回報給我們</a>

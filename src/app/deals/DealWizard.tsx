@@ -25,7 +25,7 @@ const steps = (hasPos: boolean, cats: DealCat[]): Step[] => [
       { key: "any", emoji: "🚗", label: "不限距離", p: { radius: 0 } },
     ],
   },
-  { id: "cat", q: "想吃什麼？", skip: (f) => Boolean(f.cat), options: [...cats.map((c) => ({ key: c, ...dealCat(c), p: { cat: c } })), ANY] },
+  { id: "cat", q: "想找什麼？", skip: (f) => Boolean(f.cat), options: [...cats.map((c) => ({ key: c, ...dealCat(c), p: { cat: c } })), ANY] },
   {
     id: "when",
     q: "什麼時候去？",

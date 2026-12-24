@@ -3,6 +3,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { discover } from "../src/lib/agents/run";
 import { addCandidates, dedupeSources, emptyDiscovery, feedTrouble, markSource, downSources, pruneSources } from "../src/lib/agents/discovery";
+import { isAbroad, taiwanLink } from "../src/lib/agents/sites";
 import { SOURCES } from "../src/lib/agents/sources";
 import { newestDay } from "../src/lib/agents/web";
 
@@ -104,4 +105,22 @@ test("標題過濾和媒體名稱：政府生日禮金不收；名稱不帶標�
   for (const t of ["幼兒生日送大紅包！明年元旦起「這地每人領3600元」", "政府發錢記得申請！這地區兒童生日禮金3600元", "金城鎮幼兒生日送大禮！鎮長添政績"]) assert.equal(isBirthdayTitle(t), false, t);
   for (const t of ["1月壽星優惠懶人包", "信義區市府站燒肉壽星免費", "長榮桂冠酒店壽星優惠", "兒童生日禮、壽星餐一次看"]) assert.equal(isBirthdayTitle(t), true, t);
   assert.deepEqual(["LIFE 生活網 — 每日新聞、生活、健", ">經濟日報：不僅新聞速度 更有脈絡深度", "首頁 - 輕旅行", "ETtoday新聞雲 | Today i", "TVBS新聞網 - 最受信任的台灣新聞媒", "Yahoo 新聞"].map(siteName), ["LIFE 生活網", "經濟日報", "輕旅行", "ETtoday新聞雲", "TVBS新聞網", "Yahoo 新聞"]);
+});
+
+test("官網只認台灣的：國外版網址、只有國外地址電話的不收；台灣官網和看不出地點的照收", () => {
+  assert.ok(isAbroad("https://dtf.com/zh-us", "鼎泰豐 小籠包"));
+  assert.ok(isAbroad("https://brand.test/hk/", "品牌"));
+  assert.ok(isAbroad("https://www.mcdonalds.com/us/en-us.html", "McDonald's"));
+  assert.ok(!isAbroad("https://www.mcdonalds.com/tw/zh-tw.html", "麥當勞"));
+  for (const u of ["https://wamunicipal.gov.gh/", "https://www.comune.napoli.it/"]) assert.ok(isAbroad(u, "台灣"), u);
+  for (const u of ["https://brand.co/", "https://www.hyatt.com/en-US/hotel/taiwan/grand-hyatt-taipei/", "https://tw.brand.test/", "https://hotel.test/my-post8efcf463"]) assert.ok(!isAbroad(u, "品牌"), u);
+  assert.ok(isAbroad("https://katsu.test/", "牛カツのおいしいおみせ".repeat(20)));
+  assert.ok(isAbroad("https://brand.test/", "鼎泰豐 Bellevue P. (425) 698-1095 華盛頓"));
+  assert.ok(!isAbroad("https://www.dintaifung.com.tw/", "紐約 加州分店"));
+  assert.ok(!isAbroad("https://brand.test/zh-tw/", "品牌"));
+  assert.ok(!isAbroad("https://brand.test/", "台北信義店 (02) 2345-6789，紐約也有分店"));
+  assert.ok(!isAbroad("https://brand.test/", "歡迎光臨"));
+  assert.ok(!isAbroad("https://brand.test/menu/", "菜單"));
+  assert.equal(taiwanLink('<link rel="alternate" hreflang="en-us" href="/us"><link rel="alternate" hreflang="zh-TW" href="/zh-tw/">', "https://b.test/us"), "https://b.test/zh-tw/");
+  assert.equal(taiwanLink("<p>沒有</p>", "https://b.test/"), null);
 });

@@ -21,7 +21,9 @@ export function normalize(s: string) {
 }
 
 const canon = (n: string) => String(Number(n)); // 01 → 1
-export const numbersIn = (s: string) => (normalize(s).match(/\d+(?:\.\d+)?/g) ?? []).map(canon);
+// 兩個數字中間有空白或換行就是兩個數字（「滿 1,500 元⏎30 天」不能黏成 150030，「週四 15:00」不能變成 415:00）
+const apart = (s: string) => s.replace(/([\d零一二兩三四五六七八九十\uff10-\uff19])\s+(?=[\d零一二兩三四五六七八九十\uff10-\uff19])/g, "$1|");
+export const numbersIn = (s: string) => (normalize(apart(s)).match(/\d+(?:\.\d+)?/g) ?? []).map(canon);
 
 /**
  * 截止日要「月和日寫在一起」才算原文有寫：12/31、12月31日、12.31、12/1～31、12月底、年底。
@@ -30,7 +32,7 @@ export const numbersIn = (s: string) => (normalize(s).match(/\d+(?:\.\d+)?/g) ??
 export function dateInText(ymd: string, articleText: string): boolean {
   const [y, m, d] = ymd.split("-").map(Number);
   if (!y || !m || !d || m > 12 || d > new Date(Date.UTC(y, m, 0)).getUTCDate()) return false;
-  const t = normalize(articleText);
+  const t = normalize(apart(articleText)); // 「買一送一 12/16」不能黏成 112/16
   const M = `(?:^|[^\\d])0?${m}`;
   const last = d === new Date(Date.UTC(y, m, 0)).getUTCDate();
   return (

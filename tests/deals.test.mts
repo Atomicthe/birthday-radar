@@ -59,8 +59,10 @@ test("查核：品牌、數字、日期原文要有；信用卡、壽星、定�
   assert.ok(guardDeal(item({ brand: "壽司郎", cat: "japanese", text: "生鮭魚2+1貫60元", kind: "off" }), "壽司郎 生鮭魚 2+1 貫 60 元", TODAY, TODAY).item);
   assert.ok(guardDeal(item({ brand: "7-ELEVEN", cat: "store", text: "霜淇淋買1送1" }), "小七霜淇淋買1送1", TODAY, TODAY).item);
   assert.match(guardDeal(item({ brand: "7-ELEVEN", cat: "store", text: "霜淇淋買1送1" }), "全家霜淇淋買1送1", TODAY, TODAY).why!, /原文找不到/);
-  assert.match(guardDeal(item({ brand: "美廉社", cat: "store", text: "黑雷神餅乾2包30元", kind: "off" }), "美廉社 黑雷神餅乾 2 包 30 元", TODAY, TODAY).why!, /零食/);
-  assert.match(guardDeal(item({ brand: "美廉社", cat: "store", text: "開心果醬優惠價159元", kind: "off" }), "美廉社 開心果醬優惠價159元", TODAY, TODAY).why!, /零食/);
+  // 有「超市・超商」分類之後，餅乾、果醬這些買菜會買的也收；酒類不收
+  assert.ok(guardDeal(item({ brand: "美廉社", cat: "store", text: "黑雷神餅乾2包30元", kind: "off" }), "美廉社 黑雷神餅乾 2 包 30 元", TODAY, TODAY).item);
+  assert.ok(guardDeal(item({ brand: "美廉社", cat: "store", text: "開心果醬優惠價159元", kind: "off" }), "美廉社 開心果醬優惠價159元", TODAY, TODAY).item);
+  assert.equal(guardDeal(item({ brand: "美廉社", cat: "store", text: "啤酒第2件6折", kind: "off" }), "美廉社 啤酒第2件6折", TODAY, TODAY).item, undefined);
   assert.ok(guardDeal(item({ brand: "美廉社", cat: "store", text: "大杯拿鐵搭餅乾組合價69元", kind: "off" }), "美廉社 大杯拿鐵搭餅乾組合價69元", TODAY, TODAY).item); // 咖啡的組合照收
   // 原文沒有的日期當沒寫，不照 AI 說的
   assert.equal(g({ until: "2027-03-31" }).item?.until, "");

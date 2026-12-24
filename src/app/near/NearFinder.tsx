@@ -7,9 +7,10 @@ import type { Offer } from "@/lib/offers";
 import { useWhere } from "@/lib/prefs";
 import { fmtDist, loadRows, type Row } from "@/lib/where";
 import OfferCard from "../OfferCard";
+import RadiusBar, { RADII } from "../RadiusBar";
 import WhereBar from "../WhereSheet";
 
-const RADII = [1, 3, 5, 10, 20, 50];
+const STOPS = RADII.filter(Boolean); // 這頁一定要有範圍，沒有「不限」
 
 /**
  * 附近的壽星優惠：以「目前位置」或網址帶的點（?lat=&lon=&from=，例如從蛋糕店找附近餐廳）為中心，
@@ -57,7 +58,7 @@ export default function NearFinder({ offers }: { offers: Offer[] }) {
   }, [rows, center, w.area, bySlug, offers]);
 
   const cityId = CITIES.find((c) => c.name === w.area?.city)?.id;
-  const nextRadius = RADII[RADII.indexOf(radius) + 1];
+  const nextRadius = STOPS[STOPS.indexOf(radius) + 1];
 
   return (
     <div className="space-y-5">
@@ -75,16 +76,7 @@ export default function NearFinder({ offers }: { offers: Offer[] }) {
         <WhereBar hint="打開定位或選地區，找你附近的壽星優惠" />
       )}
 
-      {center && (
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <span className="text-mute">範圍</span>
-          {RADII.map((r) => (
-            <button key={r} type="button" onClick={() => setRadius(r)} className={`rounded-full border px-3 py-1 transition ${radius === r ? "border-accent bg-accent text-on-accent" : "border-oat-300 bg-card"}`}>
-              {r} 公里
-            </button>
-          ))}
-        </div>
-      )}
+      {center && <RadiusBar value={radius} onChange={setRadius} stops={STOPS} ticks={[1, 5, 10, 20, 50]} note={rows ? `${nearby.length} 個品牌` : undefined} />}
 
       {loadErr && <p className="rounded-2xl bg-warn-bg p-3 text-sm text-warn">分店資料暫時載入失敗，請稍後再試。</p>}
       {!rows && !loadErr && <p className="text-sm text-mute">載入分店資料中…</p>}

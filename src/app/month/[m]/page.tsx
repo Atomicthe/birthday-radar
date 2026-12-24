@@ -5,7 +5,7 @@ import { notFound } from "next/navigation";
 import { getOffers, sortOffers } from "@/lib/data";
 import { nextYm, trustOf, usableIn, type Offer } from "@/lib/offers";
 import CalendarSubscribe from "../../CalendarSubscribe";
-import OfferCard from "../../OfferCard";
+import CardList from "../../CardList";
 import { crumbsLd, itemListLd, JsonLd } from "@/lib/seo";
 
 export const dynamicParams = false;
@@ -75,17 +75,13 @@ export default async function MonthPage({ params }: { params: Promise<{ m: strin
       <CalendarSubscribe month={m} />
       <section className="space-y-3">
         <h2 className="font-bold">{m} 月壽星可以用的優惠（{OFFERS.length}）</h2>
-        <div className="grid gap-3 sm:grid-cols-2">
-          {OFFERS.map((o) => <OfferCard key={o.slug} o={o} />)}
-        </div>
+        <CardList className="sm:grid-cols-2" items={OFFERS.map((o) => ({ o }))} />
       </section>
       {EARLIER.length > 0 && (
         <section className="space-y-3">
           <h2 className="font-bold">目前這一檔在 {m} 月前就結束（{EARLIER.length}）</h2>
           <p className="text-sm text-mute">這些品牌常常換新的一檔再辦，公布後會自動更新；{m} 月要用之前再回來看一次。</p>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {EARLIER.map((o) => <OfferCard key={o.slug} o={o} />)}
-          </div>
+          <CardList className="sm:grid-cols-2" first={10} items={EARLIER.map((o) => ({ o }))} />
         </section>
       )}
     </div>

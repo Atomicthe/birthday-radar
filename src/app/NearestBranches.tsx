@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { askPos, fmtDist, loadPos, loadRows, nearest, type Pos, type Row } from "@/lib/where";
 
 /** 卡片展開後：離你最近的 3 間分店與距離（有定位才顯示；位置只在你的手機上計算） */
-export default function NearestBranches({ slug, brand, sweet = false }: { slug: string; brand: string; /** 甜點蛋糕店：改成找附近餐廳 */ sweet?: boolean }) {
+export default function NearestBranches({ slug, brand, sweet = false, onCake, cakeAt }: { slug: string; brand: string; /** 甜點蛋糕店：改成找附近餐廳 */ sweet?: boolean; /** 餐廳：在卡片裡展開這間分店附近的蛋糕 */ onCake?: (r: Row) => void; cakeAt?: Row | null }) {
   const [pos, setPos] = useState<Pos | null>(null);
   const [rows, setRows] = useState<Row[] | null>(null);
   const [msg, setMsg] = useState("");
@@ -52,7 +52,7 @@ export default function NearestBranches({ slug, brand, sweet = false }: { slug: 
       <p className="mb-1.5 text-xs font-semibold text-mute">📍 離你最近的分店</p>
       <ol className="space-y-1.5">
         {list.map(({ row, m }) => (
-          <li key={row[7]} className="flex items-baseline justify-between gap-2 text-sm">
+          <li key={`${row[4]},${row[5]}`} className="flex items-baseline justify-between gap-2 text-sm">
             <a
               href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${brand.split("／")[0]} ${row[7]}`)}`}
               target="_blank"
@@ -63,12 +63,15 @@ export default function NearestBranches({ slug, brand, sweet = false }: { slug: 
               <span className="text-xs text-mute">・{row[3]}</span>
             </a>
             <span className="flex shrink-0 items-baseline gap-2">
-              <a
-                href={sweet ? `/near?lat=${row[4]}&lon=${row[5]}&from=${encodeURIComponent(row[1])}` : `/cake?lat=${row[4]}&lon=${row[5]}&from=${encodeURIComponent(`${brand.split("／")[0]} ${row[1]}`)}`}
-                className="rounded-full bg-card px-2 py-0.5 text-[11px] text-mute hover:text-accent"
-              >
-                {sweet ? "🍽️ 附近餐廳" : "🎂 附近蛋糕"}
-              </a>
+              {onCake ? (
+                <button type="button" onClick={() => onCake(row)} aria-pressed={cakeAt === row} aria-label={`${row[1]}附近蛋糕`} className={`rounded-full px-2 py-0.5 text-[11px] transition ${cakeAt === row ? "bg-accent text-on-accent" : "bg-card text-mute hover:text-accent"}`}>
+                  🎂 附近蛋糕
+                </button>
+              ) : sweet ? (
+                <a href={`/near?lat=${row[4]}&lon=${row[5]}&from=${encodeURIComponent(row[1])}`} className="rounded-full bg-card px-2 py-0.5 text-[11px] text-mute hover:text-accent">
+                  🍽️ 附近餐廳
+                </a>
+              ) : null}
               <span className="font-semibold tabular-nums text-accent">
                 {row[6] >= 2 ? "約 " : ""}
                 {fmtDist(m)}

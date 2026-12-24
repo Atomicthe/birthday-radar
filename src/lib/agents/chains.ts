@@ -25,7 +25,7 @@ export type Chain = {
   name: string;
   aliases?: string[];
   count: number; // OpenStreetMap 上的分店數
-  from: "osm" | "wikidata" | "search"; // search＝Google 搜尋有人在找、網站還沒有的品牌（Search Console）
+  from: "osm" | "wikidata" | "search" | "ask"; // search＝Google 搜尋有人在找、網站還沒有的品牌（Search Console）；ask＝使用者按「幫我找這家」
   /** 優先度加分（Search Console 曝光次數）：有人在搜的先查 */
   boost?: number;
   site?: string;

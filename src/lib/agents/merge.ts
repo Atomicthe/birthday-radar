@@ -97,7 +97,9 @@ export function keepConditions(oldPerks: Perk[], oldCond: string[], perks: Perk[
  */
 export function findSame(offers: Offer[], e: Named) {
   const keys = names(e);
-  const exact = offers.find((o) => names(o).some((n) => keys.includes(n)));
+  // 正式名稱一樣的優先：「粵亮廣式料理」要對到粵亮，不是把它寫成別名的那家飯店
+  const own = keyOf(e.brand);
+  const exact = (own && offers.find((o) => keyOf(o.brand) === own)) || offers.find((o) => names(o).some((n) => keys.includes(n)));
   if (exact) return exact;
   // 同樣的字只是順序不同（香格里拉台北遠東 ↔ 台北遠東香格里拉）：6 個字以上才比，短的容易撞名
   const bag = (n: string) => [...n].sort().join("");
@@ -120,6 +122,24 @@ export function fixPeriod(p: Perk, conditions: string[] = []): Perk {
   if (!f || (p.period === "window" && f.period !== "window")) return p;
   const { before, after, period } = f;
   return { text: p.text, period, ...(before && { before }), ...(after && { after }) };
+}
+
+/**
+ * 別名其實是另一家已經收錄的品牌（一篇文章講一個集團時，AI 會把旗下品牌都寫成別名）：拿掉，不然那一家的優惠會寫到這裡來。
+ * own＝另外指定的獨立品牌名。
+ */
+export function dropBorrowedAliases(offers: Offer[], own: string[] = []): number {
+  const taken = new Map<string, Offer | null>(own.map((n) => [keyOf(n), null]));
+  for (const o of offers) taken.set(keyOf(o.brand), o);
+  let n = 0;
+  for (const o of offers) {
+    const keep = o.aliases?.filter((a) => !taken.has(keyOf(a)) || taken.get(keyOf(a)) === o);
+    if (!keep || keep.length === o.aliases!.length) continue;
+    n += o.aliases!.length - keep.length;
+    if (keep.length) o.aliases = keep;
+    else delete o.aliases;
+  }
+  return n;
 }
 
 export function mergeOffers(offers: Offer[], found: Extracted[], source: Source, today: string): Change[] {
@@ -165,7 +185,7 @@ export function mergeOffers(offers: Offer[], found: Extracted[], source: Source,
     const known = hit.sources.some((s) => s.url === source.url);
     if (!known) hit.sources = [source, ...hit.sources].sort(bySourceDate).slice(0, 20);
     if (!source.undated && source.date > hit.lastSeen) hit.lastSeen = source.date;
-    hit.aliases = [...new Set([...(hit.aliases ?? []), ...e.aliases.filter((a) => keyOf(a) !== keyOf(hit.brand))])];
+    hit.aliases = [...new Set([...(hit.aliases ?? []), ...e.aliases.filter((a) => keyOf(a) !== keyOf(hit.brand) && !offers.some((o) => o !== hit && keyOf(o.brand) === keyOf(a)))])];
     if (!hit.aliases.length) delete hit.aliases;
     if (!hit.website && e.website) hit.website = e.website;
     if (e.cities?.length) hit.cities = [...new Set([...(hit.cities ?? []), ...e.cities])];
