@@ -55,7 +55,10 @@ export const daysLeft = (d: Pick<Deal, "until" | "guess">, day: string) => (d.un
 
 export type DealSort = "" | "soon" | "new";
 export type DealF = { q: string; cat: DealCat | ""; kind: DealKind | ""; today: boolean; noMember: boolean; radius: number; sort: DealSort; /** 只看我標記過會員的品牌 */ mine: boolean };
-export const EMPTY_DEAL: DealF = { q: "", cat: "", kind: "", today: false, noMember: false, radius: 5, sort: "", mine: false };
+export const AUTO_RADIUS = -1;
+export const EMPTY_DEAL: DealF = { q: "", cat: "", kind: "", today: false, noMember: false, radius: AUTO_RADIUS, sort: "", mine: false };
+/** 沒有自己拉過距離：超市、超商不限（買菜先看哪家划算），其他先看 5 公里內 */
+export const radiusOf = (f: Pick<DealF, "radius" | "cat">) => (f.radius !== AUTO_RADIUS ? f.radius : f.cat && isShop(f.cat) ? 0 : 5);
 
 /** 一則優惠符不符合條件（品牌類別、地點另外看） */
 export function dealOk(d: Deal, f: DealF, day: string): boolean {

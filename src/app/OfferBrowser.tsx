@@ -11,6 +11,7 @@ import { fmtDist } from "@/lib/where";
 import AskShop from "./AskShop";
 import BirthdaySwitch from "./BirthdaySwitch";
 import OfferCard from "./OfferCard";
+import Unplaced, { UnplacedHint } from "./Unplaced";
 import { CatTiles, chip, QuickFilters, Row, WhereBlock, type Quick } from "./FilterParts";
 import { RADII } from "./RadiusBar";
 import Wizard from "./Wizard";
@@ -263,7 +264,7 @@ export default function OfferBrowser({ offers: all, party = false, initial = {},
 
       <div id="results" className="flex scroll-mt-20 items-center justify-between">
         <p className="text-sm text-mute">
-          {loading ? "載入分店位置中…" : <>共 <b className="text-ink">{list.length}</b> 個品牌</>}
+          {loading ? "載入分店位置中…" : <>共 <b className="text-ink">{list.length}</b> 個品牌<UnplacedHint n={elsewhere.length} /></>}
         </p>
         {!(party && !f.hasBirthday) && (
           <label className="ml-auto mr-3 flex items-center gap-1 text-xs text-mute">
@@ -342,18 +343,7 @@ export default function OfferBrowser({ offers: all, party = false, initial = {},
         </section>
       )}
 
-      {elsewhere.length > 0 && !loading && (
-        <details key={list.length ? "some" : "none"} open={!list.length || undefined} className="rounded-3xl border border-dashed border-oat-300 p-4">
-          <summary className="cursor-pointer text-sm font-semibold">📍 條件符合、但分店位置還沒收錄的（{elsewhere.length}）</summary>
-          <p className="mt-1 text-xs text-mute">你附近可能也有店，網站還不知道位置。點卡片裡的「Google 地圖」就能查。</p>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {elsewhere.slice(0, 30).map((o) => (
-              <OfferCard key={o.slug} o={o} near="位置未收錄" noBirthday={party && !f.hasBirthday} deals={deals?.[o.slug]} day={day} />
-            ))}
-          </div>
-          {elsewhere.length > 30 && <p className="mt-2 text-xs text-mute">只列前 30 個，加上類別或其他條件可以縮小範圍。</p>}
-        </details>
-      )}
+      {!loading && <Unplaced items={elsewhere} card={(o) => <OfferCard key={o.slug} o={o} near="位置未收錄" noBirthday={party && !f.hasBirthday} deals={deals?.[o.slug]} day={day} />} />}
 
       {f.room === "need" && maybeRoom.length > 0 && (
         <details className="rounded-3xl border border-dashed border-oat-300 p-4">

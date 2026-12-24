@@ -77,7 +77,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             </div>
             <div className="space-y-1.5">
               <p className="font-semibold text-ink">資料與圖資</p>
-              <p>行政區查詢：內政部國土測繪中心。分店約略座標：© OpenStreetMap 貢獻者（ODbL）。</p>
+              <p>行政區查詢：內政部國土測繪中心。分店約略座標：© OpenStreetMap 貢獻者（ODbL）。超市、超商分店另參考經濟部「全國 5 大超商資料集」（政府資料開放授權）與各品牌官網。</p>
               <p>
                 <Link href="/about" className="underline">資料來源與回報</Link>
               </p>

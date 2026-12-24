@@ -48,7 +48,7 @@ export type Ctx = {
 };
 
 /** 依地點算出每個品牌的最近分店、在不在選的地區、哪些還不知道分店位置（純計算，畫面和測試共用） */
-export function buildCtx(offers: Offer[], rows: Row[] | null, w: { pos: { lat: number; lon: number } | null; area: { city: string; district?: string } | null }, party = false): Ctx {
+export function buildCtx(offers: Offer[], rows: Row[] | null, w: { pos: { lat: number; lon: number } | null; area: { city: string; district?: string } | null }, party = false, /** 分店資料完整的連鎖：附近沒列到就是沒有，不算「不知道」 */ known?: Set<string>): Ctx {
   const dist = new Map<string, number>();
   const area = new Map<string, { n: number; confirmed: boolean }>();
   const unknown = new Set<string>();
@@ -72,7 +72,7 @@ export function buildCtx(offers: Offer[], rows: Row[] | null, w: { pos: { lat: n
     const located = new Set(rows.filter((r) => !w.pos || (r[4] != null && r[5] != null)).map((r) => r[0]));
     const city = w.area?.city;
     for (const o of offers) {
-      if (located.has(o.slug) || (!w.pos && area.has(o.slug))) continue;
+      if (located.has(o.slug) || known?.has(o.slug) || (!w.pos && area.has(o.slug))) continue;
       // 知道只在別的縣市有店，就不用列了
       if (city && o.cities?.length && !o.cities.some((c) => norm(c) === city)) continue;
       unknown.add(o.slug);

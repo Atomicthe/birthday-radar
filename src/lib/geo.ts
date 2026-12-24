@@ -61,7 +61,7 @@ export function parseAddress(address: string): { city?: string; district?: strin
   if (!city) return {};
   let rest = a.slice(city.name.length);
   while (rest.startsWith(city.name)) rest = rest.slice(city.name.length); // 「新竹市新竹市北大路」
-  const m = city.name.endsWith("縣") ? rest.match(/^(.{1,3}?[鄉鎮市])/) : (rest.match(/^([^路街道號]{1,3}?區)/) ?? rest.match(/^([^路街道號]{1,3}?)[鄉鎮市]/));
+  const m = city.name.endsWith("縣") ? rest.match(/^(.{1,3}?[鄉鎮市])/) : (rest.match(/^(路竹區|[^路街道號]{1,3}?區)/) ?? rest.match(/^([^路街道號]{1,3}?)[鄉鎮市]/));
   if (!m) return { city: city.name };
   // 舊寫法「臺中縣大里市」→ 大里區
   const d = city.name.endsWith("縣") ? (OLD_TOWN[m[1]] ?? m[1]) : m[1].endsWith("區") ? m[1] : `${m[1]}區`;
