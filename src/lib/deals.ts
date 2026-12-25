@@ -54,15 +54,17 @@ export const isLive = (d: Pick<Deal, "until">, day: string) => !d.until || d.unt
 export const daysLeft = (d: Pick<Deal, "until" | "guess">, day: string) => (d.until && !d.guess ? Math.round((Date.parse(d.until) - Date.parse(day)) / 86400_000) : null);
 
 export type DealSort = "" | "soon" | "new";
-export type DealF = { q: string; cat: DealCat | ""; kind: DealKind | ""; today: boolean; noMember: boolean; radius: number; sort: DealSort; /** 只看我標記過會員的品牌 */ mine: boolean };
+export type DealF = { q: string; /** 可以多選；空的＝不限 */ cats: DealCat[]; kinds: DealKind[]; today: boolean; noMember: boolean; radius: number; sort: DealSort; /** 只看我標記過會員的品牌 */ mine: boolean };
 export const AUTO_RADIUS = -1;
-export const EMPTY_DEAL: DealF = { q: "", cat: "", kind: "", today: false, noMember: false, radius: AUTO_RADIUS, sort: "", mine: false };
-/** 沒有自己拉過距離：超市、超商不限（買菜先看哪家划算），其他先看 5 公里內 */
-export const radiusOf = (f: Pick<DealF, "radius" | "cat">) => (f.radius !== AUTO_RADIUS ? f.radius : f.cat && isShop(f.cat) ? 0 : 5);
+export const EMPTY_DEAL: DealF = { q: "", cats: [], kinds: [], today: false, noMember: false, radius: AUTO_RADIUS, sort: "", mine: false };
+/** 沒有自己拉過距離：超市、超商不限（買菜先看哪家划算），其他先看 5 公里內。這是距離條上顯示的 */
+export const radiusOf = (f: Pick<DealF, "radius" | "cats">) => (f.radius !== AUTO_RADIUS ? f.radius : f.cats.length && f.cats.every(isShop) ? 0 : 5);
+/** 某一類實際用的距離：火鍋和超市一起選，超市照樣不限、火鍋照樣 5 公里 */
+export const radiusFor = (f: Pick<DealF, "radius" | "cats">, cat: DealCat) => (f.radius !== AUTO_RADIUS ? f.radius : isShop(cat) && f.cats.includes(cat) ? 0 : 5);
 
 /** 一則優惠符不符合條件（品牌類別、地點另外看） */
 export function dealOk(d: Deal, f: DealF, day: string): boolean {
-  return isLive(d, day) && (!f.kind || d.kind === f.kind) && (!f.today || usableOn(d, day)) && (!f.noMember || !dealNeedsMember(d));
+  return isLive(d, day) && (!f.kinds.length || f.kinds.includes(d.kind)) && (!f.today || usableOn(d, day)) && (!f.noMember || !dealNeedsMember(d));
 }
 /** 搜尋：品牌名、類別名對得上就列全部優惠；不然只列內容對得上的那幾則 */
 export function dealHits(b: DealBrand, deals: Deal[], q: string): Deal[] {
@@ -79,8 +81,42 @@ export function dealList(data: DealData, f: DealF, day: string): { b: DealBrand;
   const by = new Map<string, Deal[]>(); // 不用 Map.groupBy：舊手機沒有
   for (const d of data.deals) if (dealOk(d, f, day)) (by.get(d.key) ?? by.set(d.key, []).get(d.key)!).push(d);
   return data.brands
-    .filter((b) => !f.cat || b.cat === f.cat)
+    .filter((b) => !f.cats.length || f.cats.includes(b.cat))
     .map((b) => ({ b, deals: dealHits(b, by.get(b.key) ?? [], f.q).sort(byUrgency(day)) }))
     .filter((x) => x.deals.length)
     .sort((x, y) => byUrgency(day)(x.deals[0], y.deals[0]));
+}
+
+/** 網址 ↔ 條件（跟 filter.ts 的 readUrl／writeUrl 同一套寫法） */
+export function readDealUrl(search: string, have: (c: string) => boolean): Partial<DealF> {
+  const u = new URLSearchParams(search);
+  const out: Partial<DealF> = {};
+  const list = (k: string) => [...new Set((u.get(k) ?? "").split(","))];
+  // 從「有壽星」帶過來的類別，這裡沒有優惠就不套用
+  const cats = list("cat").filter(have) as DealCat[];
+  if (cats.length) out.cats = cats;
+  const kinds = list("kind").filter((k) => Object.hasOwn(DEAL_KIND, k)) as DealKind[];
+  if (kinds.length) out.kinds = kinds;
+  if (u.get("today") === "1") out.today = true;
+  if (u.get("nojoin") === "1") out.noMember = true;
+  if (u.get("mine") === "1") out.mine = true;
+  const sort = u.get("sort");
+  if (sort === "soon" || sort === "new") out.sort = sort;
+  const km = Number(u.get("km") ?? "x");
+  if (Number.isInteger(km) && km >= 0 && km <= 100) out.radius = km;
+  if (u.get("q")) out.q = u.get("q")!.slice(0, 60);
+  return out;
+}
+export function writeDealUrl(f: DealF, base: DealF, search = ""): string {
+  const u = new URLSearchParams(search);
+  const put = (k: string, v: string) => (v ? u.set(k, v) : u.delete(k));
+  put("cat", JSON.stringify(f.cats) === JSON.stringify(base.cats) ? "" : f.cats.join(","));
+  put("kind", f.kinds.join(","));
+  put("today", f.today ? "1" : "");
+  put("nojoin", f.noMember ? "1" : "");
+  put("mine", f.mine ? "1" : "");
+  put("sort", f.sort);
+  put("km", f.radius === base.radius ? "" : String(f.radius));
+  put("q", f.q.trim());
+  return u.toString().replace(/%2C/g, ",");
 }

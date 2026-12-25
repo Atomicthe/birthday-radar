@@ -1,11 +1,14 @@
 import "server-only";
 import { withPack } from "./branch-pack";
 import { isLive, type Deal, type DealBrand, type DealCat, type DealData } from "./deals";
+import { brandName } from "./brand-names";
+import { dedupeDeals } from "./deal-dedupe";
 import { isDrinkBrand, isDrinkDeal, sameDealText, searchKey } from "./drink-rules";
 import { hotKinds } from "./hot";
 import { bookDeals, isAlcohol, marketByKey, marketOf, type MarketBook, type MarketItem } from "./market";
 import { unstable_cache } from "next/cache";
 import { cache } from "react";
+import { readable } from "./article-check";
 import { dealEnds, fixArticleDays, lastEnd } from "./article-dates";
 import { normalizeOffer, relatedTo, unifyGroups } from "./normalize";
 import { trustOf, type Branch, type Offer } from "./offers";
@@ -89,7 +92,7 @@ export function getBrand(slug: string) {
       const { by, list } = relatedTo(o, offers);
       return { o, branches: branches[slug] ?? [], related: sortOffers(list).slice(0, 4), relatedBy: by, history: hist?.[slug] ?? [], deals: general.deals.filter((d) => d.key === slug) };
     },
-    ["brand-v4", slug],
+    ["brand-v5", slug],
     { revalidate: 7 * 86400, tags: [brandTag(slug)] },
   )();
 }
@@ -147,10 +150,11 @@ async function loadDeals(offersNow = loadOffers()): Promise<DealData> {
       for (const d of list) {
         const b = of(d.key);
         if (!isLive(d, today) || !isDrinkBrand(b?.name ?? d.brand)) continue;
-        const o = (b?.slug ? slugs.get(b.slug) : undefined) ?? byName.get(searchKey(b?.name ?? d.brand));
-        const m = marketOf(b?.name ?? d.brand);
+        const raw = brandName(b?.name ?? d.brand);
+        const o = (b?.slug ? slugs.get(b.slug) : undefined) ?? byName.get(searchKey(raw));
+        const m = marketOf(raw);
         if (m && isAlcohol(d.text)) continue; // 酒類促銷有法規限制
-        const name = m?.name ?? o?.brand ?? b?.name ?? d.brand;
+        const name = m?.name ?? o?.brand ?? raw;
         const key = m?.key ?? o?.slug ?? keyOf.get(searchKey(name)) ?? d.key; // 有品牌頁的用同一個代稱：分店資料直接沿用
         keyOf.set(searchKey(name), key);
         if (!brands.has(key)) brands.set(key, { key, name, cat: m?.cat ?? o?.category ?? (b?.cat === "store" ? (/超市|量販|生鮮|mart/i.test(name) ? "market" : "shopping") : b?.cat) ?? (FAST_NAME.test(name) ? "fastfood" : CAFE_NAME.test(name) ? "cafe" : "drinks"), ...(o && { slug: o.slug }) });
@@ -166,16 +170,17 @@ async function loadDeals(offersNow = loadOffers()): Promise<DealData> {
       if (list.length) brands.set(b.key, { ...(brands.get(b.key) ?? { key: b.key, name: m.name, cat: m.cat }), ...(b.items?.length && { items: b.items.length }) });
       deals.push(...list);
     }
+    const unique = dedupeDeals(deals);
     // 每一種東西有哪幾家在特價；頁面再加上活動裡提到的，兩家以上才列出來比
     const compare: Record<string, string[]> = {};
     for (const b of books) for (const x of new Set((b.items ?? []).filter((i) => !i.e || i.e >= today).flatMap((i) => (i.x ? [i.x] : [])))) (compare[x] ??= []).push(b.key);
-    return { brands: [...brands.values()], deals, ...(Object.keys(compare).length && { compare }), ...(hot && { hot: hotKinds(hot) }) };
+    return { brands: [...brands.values()], deals: unique, ...(Object.keys(compare).length && { compare }), ...(hot && { hot: hotKinds(hot) }) };
   } catch (e) {
     if (e instanceof StorageError && process.env.NEXT_PHASE === "phase-production-build") return { brands: [], deals: [] };
     throw e;
   }
 }
-export const getDeals = unstable_cache(() => loadDeals(), ["deals-v7"], { revalidate: 86400, tags: [OFFERS_TAG] });
+export const getDeals = unstable_cache(() => loadDeals(), ["deals-v8"], { revalidate: 86400, tags: [OFFERS_TAG] });
 
 /** 一般優惠的分店（只送目前有優惠的品牌）：[品牌 key, 分店名, 縣市, 行政區, 緯度, 經度] */
 async function loadDealRows(): Promise<[string, string, string, string, number, number][]> {
@@ -217,7 +222,7 @@ async function loadReach(): Promise<Reach> {
     const slugs = new Set(live.map((o) => o.slug));
     return {
       media: activeMedia(SOURCES, disc?.extra ?? [], disc?.down),
-      official: [...new Set(offers.flatMap((o) => o.sources.filter((s) => s.type === "official").map((s) => new URL(s.url).hostname.replace(/^www\./, ""))))].sort(),
+      official: [...new Set(offers.flatMap((o) => o.sources.filter((s) => s.type === "official").flatMap((s) => (URL.canParse(s.url) ? new URL(s.url).hostname.replace(/^www\./, "") : []))))].sort(),
       brands: live.length + general.brands.filter((b) => !slugs.has(b.key)).length,
       deals: live.reduce((n, o) => n + o.perks.length, 0) + general.deals.length,
       branches: countBranches(main, food, drinks),
@@ -288,7 +293,8 @@ export type ArticleCard = Pick<import("./agents/writer").Article, "slug" | "kind
 async function loadArticles(): Promise<import("./agents/writer").Article[]> {
   try {
     // 舊文章的「今天」也在讀取時換成實際日期（不用改資料庫）
-    return ((await readJson<import("./agents/writer").ArticleState>("articles"))?.list ?? []).map(fixArticleDays);
+    // 空殼版面、沒寫到的品牌、已經過了的截止日也在這裡處理（article-check.ts）
+    return ((await readJson<import("./agents/writer").ArticleState>("articles"))?.list ?? []).map(fixArticleDays).flatMap((a) => readable(a) ?? []);
   } catch (e) {
     if (e instanceof StorageError && process.env.NEXT_PHASE === "phase-production-build") return [];
     throw e;
@@ -301,11 +307,11 @@ export const getArticleCards = unstable_cache(
       const end = lastEnd(dealEnds(a));
       return { slug, kind, title, desc, date, cover, ...(image && { image }), ...(prev && { prev }), ...(end && { end }) };
     }),
-  ["article-cards-v2"],
+  ["article-cards-v3"],
   { revalidate: 604800, tags: ["articles"] },
 );
 export const getArticle = (slug: string) =>
-  unstable_cache(async () => (await loadArticles()).find((a) => a.slug === slug) ?? null, ["article-v2", slug], { revalidate: 604800, tags: ["articles"] })();
+  unstable_cache(async () => (await loadArticles()).find((a) => a.slug === slug) ?? null, ["article-v3", slug], { revalidate: 604800, tags: ["articles"] })();
 
 /** 超市・超商官網的本檔資料（酒類已在 agent 濾掉），以及只拿來比價的平常價 */
 async function loadMarket(): Promise<{ books: MarketBook[]; more: MarketItem[]; hot?: string[] }> {

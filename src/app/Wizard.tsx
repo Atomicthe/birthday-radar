@@ -2,13 +2,13 @@
 
 import { useMemo, useState } from "react";
 import { CATEGORIES, CATEGORY_GROUPS, GIFTS, STYLES, giftKinds, isFood, type Category, type GiftKind, type Offer } from "@/lib/offers";
-import { filterOffers, NO_BIRTHDAY, type Ctx, type F } from "@/lib/filter";
+import { filterOffers, NO_BIRTHDAY, styleKey, toggled, type Ctx, type F } from "@/lib/filter";
 import { useWhere } from "@/lib/prefs";
 import { WherePicker, Sheet } from "./WhereSheet";
-import { WizCards, WizFab, WizHead } from "./WizardParts";
+import { WizCards, WizFab, WizHead, WizNext } from "./WizardParts";
 
 type Opt = { key: string; emoji: string; label: string; apply?: (f: F) => F; href?: string; note?: string };
-type Step = { id: string; q: string; sub?: string; skip: (f: F) => boolean; options: (f: F) => Opt[] };
+type Step = { id: string; q: string; sub?: string; /** 可以選好幾個 */ multi?: true; skip: (f: F) => boolean; options: (f: F) => Opt[] };
 
 const GROUP_EMOJI = { food: "🍽️", sweet: "🍰", life: "🎡" } as const;
 
@@ -23,7 +23,9 @@ export default function Wizard({ offers, f, setF, ctx, party, roomData = false }
   const [done, setDone] = useState<string[]>([]);
   const [history, setHistory] = useState<{ f: F; done: string[] }[]>([]);
   const w = useWhere();
-  const groupPick = done.find((d) => d.startsWith("group:"))?.slice(6) ?? "";
+  const groupPick = done.find((d) => d.startsWith("group:"))?.slice(6).replace("any", "") ?? "";
+  /** 多選題目前勾了哪些（按「選好了」才套用） */
+  const [picks, setPicks] = useState<string[]>([]);
 
   const steps: Step[] = useMemo(
     () => [
@@ -40,7 +42,7 @@ export default function Wizard({ offers, f, setF, ctx, party, roomData = false }
         skip: () => party,
         options: (x) => [
           { key: "self", emoji: "🎂", label: "壽星去吃", apply: (y) => y },
-          { key: "none", emoji: "🍽️", label: "沒有壽星，找一般優惠", href: `/deals?pick=1${x.cat ? `&cat=${x.cat}` : ""}` },
+          { key: "none", emoji: "🍽️", label: "沒有壽星，找一般優惠", href: `/deals?pick=1${x.cats.length ? `&cat=${x.cats.join(",")}` : ""}` },
           { key: "party", emoji: "🍻", label: "揪朋友、同事聚餐", href: "/party" },
           { key: "cake", emoji: "🍰", label: "找生日蛋糕", href: "/cake" },
         ],
@@ -78,27 +80,31 @@ export default function Wizard({ offers, f, setF, ctx, party, roomData = false }
       {
         id: "group",
         q: "想要哪一類？",
-        skip: (x) => Boolean(x.cat),
-        options: () =>
-          (Object.keys(CATEGORY_GROUPS) as (keyof typeof CATEGORY_GROUPS)[])
+        skip: (x) => x.cats.length > 0,
+        options: () => [
+          ...(Object.keys(CATEGORY_GROUPS) as (keyof typeof CATEGORY_GROUPS)[])
             .filter((g) => !party || g !== "life")
-            .map((g) => ({ key: g, emoji: GROUP_EMOJI[g], label: CATEGORY_GROUPS[g], apply: (x: F) => x, note: g })),
+            .map((g) => ({ key: g as string, emoji: GROUP_EMOJI[g] as string, label: CATEGORY_GROUPS[g] as string, apply: (x: F) => x, note: g })),
+          { key: "any", emoji: "🤷", label: "都可以", apply: (x: F) => x },
+        ],
       },
       {
         id: "cat",
         q: "吃什麼？",
-        skip: (x) => Boolean(x.cat),
+        sub: "可以選好幾類，結果會依類別分開列",
+        multi: true,
+        skip: (x) => x.cats.length > 0,
         options: () =>
           (Object.keys(CATEGORIES) as Category[])
             .filter((c) => !groupPick || CATEGORIES[c].group === groupPick)
-            .map((c) => ({ key: c, emoji: CATEGORIES[c].emoji, label: CATEGORIES[c].label, apply: (x: F) => ({ ...x, cat: c, style: "" }) })),
+            .map((c) => ({ key: c, emoji: CATEGORIES[c].emoji, label: CATEGORIES[c].label, apply: (x: F) => ({ ...x, cats: [c], styles: [] }) })),
       },
       {
         id: "style",
         q: "哪一種？",
-        skip: (x) => !x.cat || Boolean(x.style) || !STYLES[x.cat as Category],
+        skip: (x) => x.cats.length !== 1 || x.styles.length > 0 || !STYLES[x.cats[0]],
         options: (x) => [
-          ...(STYLES[x.cat as Category] ?? []).map((s) => ({ key: s, emoji: "✨", label: s, apply: (y: F) => ({ ...y, style: s }) })),
+          ...(STYLES[x.cats[0]] ?? []).map((s) => ({ key: s, emoji: "✨", label: s, apply: (y: F) => ({ ...y, styles: [styleKey(x.cats[0], s)] }) })),
           { key: "any", emoji: "🤷", label: "都可以", apply: (y: F) => y },
         ],
       },
@@ -106,38 +112,38 @@ export default function Wizard({ offers, f, setF, ctx, party, roomData = false }
         id: "when",
         q: "哪天去？",
         sub: "只列出那天能用的優惠",
-        skip: (x) => Boolean(x.when) || (party && !x.hasBirthday),
+        skip: (x) => x.whens.length > 0 || (party && !x.hasBirthday),
         options: () => [
-          { key: "day", emoji: "🎯", label: "生日當天", apply: (x) => ({ ...x, when: "day" }) },
-          { key: "near", emoji: "📆", label: "生日前後幾天", apply: (x) => ({ ...x, when: "near" }) },
-          { key: "month", emoji: "🗓️", label: "生日月其他天", apply: (x) => ({ ...x, when: "month" }) },
+          { key: "day", emoji: "🎯", label: "生日當天", apply: (x) => ({ ...x, whens: ["day"] }) },
+          { key: "near", emoji: "📆", label: "生日前後幾天", apply: (x) => ({ ...x, whens: ["near"] }) },
+          { key: "month", emoji: "🗓️", label: "生日月其他天", apply: (x) => ({ ...x, whens: ["month"] }) },
           { key: "any", emoji: "🤷", label: "都可以", apply: (x) => x },
         ],
       },
       {
         id: "perk",
         q: "最想要哪種優惠？",
-        skip: (x) => Boolean(x.tag) || (party && !x.hasBirthday),
+        skip: (x) => x.tags.length > 0 || (party && !x.hasBirthday),
         options: () => [
-          { key: "free", emoji: "🆓", label: "壽星免費吃", apply: (x) => ({ ...x, tag: "free-meal" }) },
-          { key: "gift", emoji: "🎁", label: "送東西", apply: (x) => ({ ...x, tag: "gift" }) },
-          { key: "discount", emoji: "💸", label: "打折", apply: (x) => ({ ...x, tag: "discount" }) },
+          { key: "free", emoji: "🆓", label: "壽星免費吃", apply: (x) => ({ ...x, tags: ["free-meal"] }) },
+          { key: "gift", emoji: "🎁", label: "送東西", apply: (x) => ({ ...x, tags: ["gift"] }) },
+          { key: "discount", emoji: "💸", label: "打折", apply: (x) => ({ ...x, tags: ["discount"] }) },
           { key: "any", emoji: "🤷", label: "都可以", apply: (x) => x },
         ],
       },
       {
         id: "gift",
         q: "想收到什麼？",
-        skip: (x) => x.tag !== "gift" || Boolean(x.gift),
+        skip: (x) => !x.tags.includes("gift") || x.gifts.length > 0,
         options: () => [
-          ...(Object.keys(GIFTS) as GiftKind[]).map((g) => ({ key: g, emoji: GIFTS[g].emoji, label: GIFTS[g].label, apply: (x: F) => ({ ...x, gift: g }) })),
+          ...(Object.keys(GIFTS) as GiftKind[]).map((g) => ({ key: g, emoji: GIFTS[g].emoji, label: GIFTS[g].label, apply: (x: F) => ({ ...x, gifts: [g] }) })),
           { key: "any", emoji: "🤷", label: "都可以", apply: (x: F) => x },
         ],
       },
       {
         id: "diet",
         q: "葷素？",
-        skip: (x) => Boolean(x.diet) || (Boolean(x.cat) && !isFood({ category: x.cat as Category })),
+        skip: (x) => Boolean(x.diet) || (x.cats.length > 0 && !x.cats.some((c) => isFood({ category: c }))),
         options: () => [
           { key: "meat", emoji: "🍖", label: "葷食", apply: (x) => ({ ...x, diet: "meat" }) },
           { key: "veg", emoji: "🥬", label: "要有素食", apply: (x) => ({ ...x, diet: "veg" }) },
@@ -185,6 +191,7 @@ export default function Wizard({ offers, f, setF, ctx, party, roomData = false }
     setDraft(f);
     setDone([]);
     setHistory([]);
+    setPicks([]);
     setOpen(true);
   };
   const pick = (o: Opt) => {
@@ -193,15 +200,25 @@ export default function Wizard({ offers, f, setF, ctx, party, roomData = false }
     setDraft(o.apply ? o.apply(draft) : draft);
     setDone([...done, step.id, `${step.id}:${o.key}`]);
   };
+  /** 多選題：全部勾好才往下 */
+  const next = () => {
+    if (!step) return;
+    setHistory([...history, { f: draft, done }]);
+    if (picks.length) setDraft({ ...draft, cats: picks as Category[], styles: [] });
+    setDone([...done, step.id]);
+    setPicks([]);
+  };
   const back = () => {
     const h = history.at(-1);
     if (!h) return;
     setDraft(h.f);
     setDone(h.done);
     setHistory(history.slice(0, -1));
+    setPicks([]);
   };
   const finish = () => {
-    setF(draft);
+    // 多選題勾到一半就直接看結果：勾的也算
+    setF(step?.multi && picks.length ? { ...draft, cats: picks as Category[], styles: [] } : draft);
     setOpen(false);
     setTimeout(() => document.getElementById("results")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
   };
@@ -210,7 +227,7 @@ export default function Wizard({ offers, f, setF, ctx, party, roomData = false }
     <>
       <WizFab onClick={start} />
       <Sheet open={open} onClose={() => setOpen(false)} title="✨ 幫我選">
-        <WizHead n={results.length} onBack={history.length ? back : undefined} />
+        <WizHead n={step?.multi && picks.length ? filterOffers(offers, { ...draft, cats: picks as Category[] }, ctx).length : results.length} onBack={history.length ? back : undefined} />
         {step?.id === "where" ? (
           <div className="space-y-2">
             <p className="text-lg font-bold">{step.q}</p>
@@ -223,9 +240,10 @@ export default function Wizard({ offers, f, setF, ctx, party, roomData = false }
               <p className="text-lg font-bold">{step.q}</p>
               {step.sub && <p className="text-xs text-mute">{step.sub}</p>}
             </div>
-            <WizCards options={options} onPick={pick} onLeave={() => setOpen(false)} />
+            <WizCards options={options} chosen={step.multi && picks} onPick={(o) => (step.multi ? setPicks(toggled(picks, o.key)) : pick(o))} onLeave={() => setOpen(false)} />
+            {step.multi && <WizNext n={filterOffers(offers, { ...draft, cats: picks as Category[] }, ctx).length} picked={picks.length} onNext={next} />}
             <button type="button" onClick={finish} className="w-full rounded-2xl border border-oat-300 py-2.5 text-sm text-mute">
-              不用再問了，直接看 {results.length} 家
+              不用再問了，直接看 {step.multi && picks.length ? filterOffers(offers, { ...draft, cats: picks as Category[] }, ctx).length : results.length} 家
             </button>
           </div>
         ) : (

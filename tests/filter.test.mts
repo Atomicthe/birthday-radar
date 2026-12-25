@@ -12,11 +12,11 @@ const cake = offer("cake", { perks: [{ period: "month", text: "送蛋糕" }] });
 const gone = offer("gone", { expired: true });
 const all = [near, far, nowhere, cake, gone];
 const ctx: Ctx = { hasPos: true, hasArea: false, dist: new Map([["near", 800], ["far", 8000], ["cake", 900]]), area: new Map(), unknown: new Set(["nowhere"]), party: false };
-const f = { ...EMPTY, gift: "meat" as const, noAdvance: true };
+const f = { ...EMPTY, gifts: ["meat" as const], noAdvance: true };
 
 test("按鈕數字＝點下去的家數（跟著地點、其他條件變）", () => {
   const g = giftCounts(all, { ...EMPTY, noAdvance: true }, ctx);
-  for (const k of ["meat", "cake"] as const) assert.equal(g.get(k) ?? 0, filterOffers(all, { ...EMPTY, noAdvance: true, gift: k }, ctx).length);
+  for (const k of ["meat", "cake"] as const) assert.equal(g.get(k) ?? 0, filterOffers(all, { ...EMPTY, noAdvance: true, gifts: [k] }, ctx).length);
   assert.equal(g.get("meat"), undefined);
 });
 
@@ -46,16 +46,16 @@ const check = (list: Offer[], f: F, c: Ctx, lock = false) => {
 };
 test("沒有死路：只要有收錄，任何條件組合都給得出下一步", () => {
   // 一個條件不夠 → 兩個一起放寬
-  const two = check(all, { ...EMPTY, radius: 1, cat: "thai", gift: "voucher" }, ctx);
+  const two = check(all, { ...EMPTY, radius: 1, cats: ["thai"], gifts: ["voucher"] }, ctx);
   assert.ok(two.length && two.every((x) => x.label.includes("＋")), JSON.stringify(two));
   // 三個以上都不合 → 只留地點
-  const bare = check(all, { ...EMPTY, radius: 5, cat: "thai", gift: "voucher", tag: "points", diet: "veg" }, ctx);
+  const bare = check(all, { ...EMPTY, radius: 5, cats: ["thai"], gifts: ["voucher"], tags: ["points"], diet: "veg" }, ctx);
   assert.deepEqual(bare.map((x) => x.label), ["只看地點，其他條件都拿掉"]);
   // 這個縣市一家都沒有 → 看全台灣
   const empty: Ctx = { hasPos: false, hasArea: true, dist: new Map(), area: new Map(), unknown: new Set(), party: false };
   assert.equal(check(all, EMPTY, empty)[0].anywhere, true);
   // 類別頁不能建議拿掉類別
-  assert.ok(!check(all, { ...EMPTY, cat: "thai" }, ctx, true).some((x) => "cat" in x.patch && !x.label.includes("只看地點")));
+  assert.ok(!check(all, { ...EMPTY, cats: ["thai"] }, ctx, true).some((x) => "cats" in x.patch && !x.label.includes("只看地點")));
 });
 
 test("沒有壽星的聚餐：壽星優惠的人數、低消限制不能拿來擋餐廳", () => {

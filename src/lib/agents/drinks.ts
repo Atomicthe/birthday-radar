@@ -1,3 +1,4 @@
+import { brandKey, DISPLAY, KEY_ALIAS } from "../brand-names";
 import { isDrinkBrand, isDrinkDeal, sameDealText } from "../drink-rules";
 import "server-only";
 import { createHash } from "node:crypto";
@@ -55,45 +56,12 @@ export const emptyDrinks = (): DrinkState => ({ brands: {}, deals: [], judged: {
 /** 手搖優惠文章：標題有飲料字樣＋優惠字樣 */
 export const DEAL_KEYWORDS = /(手搖|飲料|飲品|茶飲|珍奶|奶茶|咖啡|50嵐|可不可|迷客夏|清心|CoCo|五桐號|得正|麻古|大苑子|茶湯會|鶴茶樓|萬波|龜記|再睡5分鐘|UG|COMEBUY|一沐日|珍煮丹|老賴|八曜|丸作|先喝道|日出茶太|星巴克|路易莎|cama).{0,30}(買一送一|買1送1|第二杯|第2杯|半價|優惠|折|特價|免費|送)|(買一送一|第二杯半價|第2杯半價).{0,20}(手搖|飲料|飲品|茶|咖啡)/i;
 
-/** 同一個品牌的不同寫法（85℃／85°C／85度C、7-11／7-ELEVEN、全家便利商店…）→ 同一個 key */
-const KEY_ALIAS: Record<string, string> = {
-  "85": "85度c",
-  "85c": "85度c",
-  "85度": "85度c",
-  "711": "7eleven",
-  "統一超商": "7eleven",
-  "seveneleven": "7eleven",
-  "familymart": "全家",
-  "pxmart": "全聯",
-  "hilife": "萊爾富",
-  "ok超商": "okmart",
-  "ok": "okmart",
-  "starbucks": "星巴克",
-  "louisacoffee": "路易莎咖啡",
-  "路易莎": "路易莎咖啡",
-  "cama": "camacafé",
-  "camacafe": "camacafé",
-  "coco": "coco都可",
-  "都可": "coco都可",
-  "迷克夏": "迷客夏",
-  "大茗": "大茗本位製茶堂",
-  "手作功夫茶": "功夫茶",
-  "kungfutea": "功夫茶",
-  "cafereservetea不可思議茶bar": "不可思議茶bar",
-};
 /** 同一個品牌的其他寫法（查地圖用；太短的會抓到別家，不用） */
 const otherNames = (key: string) => Object.entries(KEY_ALIAS).filter(([a, k]) => k === key && (/^\p{Script=Han}{2,}$/u.test(a) || (a.length >= 3 && !/^\d+$/.test(a)))).map(([a]) => a);
-/** 顯示用的名稱（合併後用這個） */
-const DISPLAY: Record<string, string> = { "85度c": "85度C", "7eleven": "7-ELEVEN", "coco都可": "CoCo都可", okmart: "OK mart", "camacafé": "cama café" };
 /** 新品文章：標題有餐飲字樣＋新品字樣（跟手搖優惠文章走同一條路，一次讀出優惠和新品） */
 export const NEWS_KEYWORDS = /(手搖|飲料|飲品|茶飲|奶茶|咖啡|甜點|蛋糕|麵包|冰品|速食|漢堡|炸雞|火鍋|拉麵|餐廳|超商|星巴克|路易莎|麥當勞|肯德基|摩斯|漢堡王|85度C|可不可|迷客夏|50嵐|清心|CoCo|五桐號|得正|麻古|大苑子|龜記|鶴茶樓|萬波|一沐日|珍煮丹).{0,30}(新品|新口味|新菜單|限定|聯名|開賣|上市|回歸|首賣|登場)|(新品|新口味|聯名|期間限定).{0,20}(手搖|飲料|飲品|茶|咖啡|甜點|蛋糕)/i;
 
-export const keyOf = (s: string) => {
-  const k = normalize(s).toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
-  const bare = k.replace(/(便利商店|福利中心|手搖飲|飲料店|茶飲專賣店)$/u, "");
-  const base = bare.length >= 2 ? bare : k;
-  return KEY_ALIAS[base] ?? base;
-};
+export const keyOf = brandKey;
 
 /**
  * 合併重複的品牌（舊資料用舊的 key 存）：品牌、優惠、菜單、分店都搬到新 key。

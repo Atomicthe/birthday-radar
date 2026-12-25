@@ -2,13 +2,14 @@
 
 import { useEffect, useState } from "react";
 import { byUrgency, dealCat, DEAL_KIND, type Deal, type DealBrand, type DealCat, type DealF, type DealKind } from "@/lib/deals";
+import { toggled } from "@/lib/filter";
 import { useWhere } from "@/lib/prefs";
 import { WherePicker, Sheet } from "../WhereSheet";
-import { WizCards, WizFab, WizHead, type WizOpt } from "../WizardParts";
+import { WizCards, WizFab, WizHead, WizNext, type WizOpt } from "../WizardParts";
 
 type Hit = { b: DealBrand; deals: Deal[] };
 type Opt = WizOpt & { p: Partial<DealF> };
-type Step = { id: string; q: string; sub?: string; skip: (f: DealF) => boolean; options: { key: string; emoji: string; label: string; p: Partial<DealF> }[] };
+type Step = { id: string; q: string; sub?: string; /** 可以選好幾個 */ multi?: true; skip: (f: DealF) => boolean; options: { key: string; emoji: string; label: string; p: Partial<DealF> }[] };
 
 const ANY = { key: "any", emoji: "🤷", label: "都可以", p: {} };
 
@@ -25,7 +26,7 @@ const steps = (hasPos: boolean, cats: DealCat[]): Step[] => [
       { key: "any", emoji: "🚗", label: "不限距離", p: { radius: 0 } },
     ],
   },
-  { id: "cat", q: "想找什麼？", skip: (f) => Boolean(f.cat), options: [...cats.map((c) => ({ key: c, ...dealCat(c), p: { cat: c } })), ANY] },
+  { id: "cat", q: "想找什麼？", sub: "可以選好幾類，結果會依類別分開列", multi: true, skip: (f) => f.cats.length > 0, options: cats.map((c) => ({ key: c, ...dealCat(c), p: { cats: [c] } })) },
   {
     id: "when",
     q: "什麼時候去？",
@@ -35,7 +36,7 @@ const steps = (hasPos: boolean, cats: DealCat[]): Step[] => [
       { key: "any", emoji: "🗓️", label: "改天，先看看", p: {} },
     ],
   },
-  { id: "kind", q: "最想要哪種優惠？", skip: (f) => Boolean(f.kind), options: [...(Object.keys(DEAL_KIND) as DealKind[]).filter((k) => k !== "other").map((k) => ({ key: k, ...DEAL_KIND[k], p: { kind: k } })), ANY] },
+  { id: "kind", q: "最想要哪種優惠？", skip: (f) => f.kinds.length > 0, options: [...(Object.keys(DEAL_KIND) as DealKind[]).filter((k) => k !== "other").map((k) => ({ key: k, ...DEAL_KIND[k], p: { kinds: [k] } })), ANY] },
   {
     id: "member",
     q: "可以用 App 或加入會員嗎？",
@@ -58,11 +59,14 @@ export default function DealWizard({ f, setF, run, day, cats, hasPos, loading, a
   const [draft, setDraft] = useState<DealF>(f);
   const [done, setDone] = useState<string[]>([]);
   const [history, setHistory] = useState<{ f: DealF; done: string[] }[]>([]);
+  /** 多選題目前勾了哪些（按「選好了」才套用） */
+  const [picks, setPicks] = useState<string[]>([]);
 
   const start = () => {
     setDraft(f);
     setDone([]);
     setHistory([]);
+    setPicks([]);
     setOpen(true);
   };
   useEffect(() => {
@@ -95,24 +99,35 @@ export default function DealWizard({ f, setF, run, day, cats, hasPos, loading, a
     setDraft({ ...draft, ...o.p });
     setDone([...done, step.id]);
   };
+  const wide = (f: DealF): DealF => (step?.multi && picks.length ? { ...f, cats: picks as DealCat[] } : f);
+  const next = () => {
+    if (!step) return;
+    setHistory([...history, { f: draft, done }]);
+    setDraft(wide(draft));
+    setDone([...done, step.id]);
+    setPicks([]);
+  };
   const back = () => {
     const h = history.at(-1);
     if (!h) return;
     setDraft(h.f);
     setDone(h.done);
     setHistory(history.slice(0, -1));
+    setPicks([]);
   };
   const finish = () => {
-    setF(draft);
+    setF(wide(draft)); // 多選題勾到一半就直接看結果：勾的也算
     setOpen(false);
     setTimeout(() => document.getElementById("results")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
   };
+
+  const now = step?.multi && picks.length ? run(wide(draft)).length : results.length;
 
   return (
     <>
       <WizFab onClick={start} />
       <Sheet open={open} onClose={() => setOpen(false)} title="✨ 幫我選">
-        <WizHead n={results.length} onBack={history.length ? back : undefined} />
+        <WizHead n={now} onBack={history.length ? back : undefined} />
         {askWhere ? (
           <div className="space-y-2">
             <p className="text-lg font-bold">你在哪裡附近？</p>
@@ -127,9 +142,10 @@ export default function DealWizard({ f, setF, run, day, cats, hasPos, loading, a
               <p className="text-lg font-bold">{step.q}</p>
               {step.sub && <p className="text-xs text-mute">{step.sub}</p>}
             </div>
-            <WizCards options={options} onPick={pick} onLeave={() => setOpen(false)} />
+            <WizCards options={options} chosen={step.multi && picks} onPick={(o) => (step.multi ? setPicks(toggled(picks, o.key)) : pick(o))} onLeave={() => setOpen(false)} />
+            {step.multi && <WizNext n={now} picked={picks.length} onNext={next} />}
             <button type="button" onClick={finish} className="w-full rounded-2xl border border-oat-300 py-2.5 text-sm text-mute">
-              不用再問了，直接看 {results.length} 家
+              不用再問了，直接看 {now} 家
             </button>
           </div>
         ) : (

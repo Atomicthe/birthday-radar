@@ -1,6 +1,7 @@
 import "server-only";
 import { normalizeOffer, unifyGroups } from "../normalize";
 import { createHash } from "node:crypto";
+import { brandsIn, factCount, fillThin, hasFix, hollow, overlap, pastDeadline, rebuild, sectionsOf, thinHeads } from "../article-check";
 import { fixArticleDays } from "../article-dates";
 import { CATEGORIES, periodLabel, usableIn, type Offer } from "../offers";
 import { catOf } from "../menu";
@@ -46,6 +47,8 @@ export type Article = {
   model?: string;
   /** 編輯排好的版面；沒有就用原本的段落顯示 */
   layout?: Block[];
+  /** 人工改寫過的時間 */
+  updated?: string;
   /** 編輯紀錄：版本、試過幾次 */
   edit?: { v: number; tries: number; model?: string; at?: string };
 };
@@ -61,20 +64,33 @@ const weekOf = (day: string) => addDays(day, -((dow(day) + 6) % 7));
 const KIND_LABEL: Record<DrinkDeal["kind"], string> = { bogo: "買一送一", second: "第二杯優惠", off: "折扣特價", free: "免費", points: "集點加購", other: "優惠" };
 const NEWS_LABEL: Record<BrandNews["kind"], string> = { new: "新品", collab: "聯名", limited: "期間限定", return: "回歸" };
 
-type Topic = { key: string; kind: ArticleKind; score: number; angle: string; facts: Record<string, unknown>; brands: Article["brands"]; sources: Article["sources"]; site?: string; keywords?: string[]; what?: string; prev?: Article };
+type Topic = { key: string; kind: ArticleKind; score: number; angle: string; facts: Record<string, unknown>; brands: Article["brands"]; sources: (Article["sources"][number] & { /** 這個來源提供了什麼：寫完只留真的用到的 */ about?: string })[]; site?: string; keywords?: string[]; what?: string; prev?: Article };
 
 /* ───────── 題目：每個候選都附上「只能用這些資料」的事實包 ───────── */
 
 function dealFact(d: DrinkDeal) {
   return { 品牌: d.brand, 優惠: d.text, 方式: KIND_LABEL[d.kind], ...(d.from && { 開始: d.from }), ...(d.until && { 結束: d.until }), ...(d.days?.length && { 限星期: d.days.map((x) => "日一二三四五六"[x]).join("、") }), ...(d.channel !== "any" && { 通路: { store: "限門市", delivery: "限外送平台", app: "限 App／會員" }[d.channel] }), ...(d.conditions && { 條件: d.conditions }), 來源: d.src.site };
 }
-function offerFact(o: Offer) {
+/** 生日月 ym（YYYY-MM）的前一個月 */
+const monthBefore = (ym: string) => addDays(`${ym}-01`, -1).slice(0, 7);
+/** 這件事最晚哪天要做；過了就回傳 past，文章不能寫成「還來得及」 */
+export function advanceBy(a: { kind: string; day?: number }, ym: string, today: string): { by?: string; past?: true } {
+  const prev = monthBefore(ym);
+  const by = a.kind === "beforeMonth" ? addDays(`${ym}-01`, -1) : a.kind === "prevMonthDay" && a.day ? `${prev}-${String(a.day).padStart(2, "0")}` : undefined;
+  return by ? { by, ...(by < today && { past: true as const }) } : {};
+}
+const advanceText = (a: NonNullable<Offer["advance"]>[number], when?: { ym: string; today: string }) => {
+  const d = when ? advanceBy(a, when.ym, when.today) : {};
+  if (d.by) return `${a.what}（${d.past ? `${md(d.by)} 已經過了，不要寫成還來得及` : `${md(d.by)} 前`}）`;
+  return a.kind === "beforeMonth" ? `${a.what}（生日月開始前）` : a.kind === "prevMonthDay" ? `${a.what}（生日前一個月 ${a.day} 日前）` : `${a.what}（${a.days} 天前）`;
+};
+function offerFact(o: Offer, when?: { ym: string; today: string }) {
   return {
     品牌: o.brand,
     類別: CATEGORIES[o.category]?.label,
     壽星優惠: o.perks.map((p) => `${periodLabel(p)}：${p.text}`),
     ...(o.conditions.length && { 條件: o.conditions }),
-    ...(o.advance?.length && { 要先準備: o.advance.map((a) => (a.kind === "beforeMonth" ? `${a.what}（生日月開始前）` : a.kind === "prevMonthDay" ? `${a.what}（生日前一個月 ${a.day} 日前）` : `${a.what}（${a.days} 天前）`)) }),
+    ...(o.advance?.length && { 要先準備: o.advance.map((a) => advanceText(a, when)) }),
     ...(o.party?.minSpend && { 低消: `${o.party.minSpend} 元` }),
     ...(o.party?.minPeople && { 人數: `${o.party.minPeople} 人以上` }),
     ...(o.validUntil && { 活動到: o.validUntil }),
@@ -115,9 +131,9 @@ export function candidates({ drinks, offers, menus, state, today, hour }: { drin
         kind: "weekly",
         score: 100,
         angle: `本週（${md(wk)}～${md(end)}）必喝必吃優惠整理：先挑最划算、最多人能用的，再補新品和新收錄的壽星優惠。`,
-        facts: { 這週: `${wk} 到 ${end}`, 手搖與咖啡優惠: deals.map(dealFact), 新品: news.map((n) => ({ 品牌: n.brand, 內容: n.what, 類型: NEWS_LABEL[n.kind], ...(n.price && { 價錢: n.price }), ...(n.until && { 到: n.until }) })), 這週新收錄的壽星優惠: fresh.map(offerFact) },
+        facts: { 這週: `${wk} 到 ${end}`, 手搖與咖啡優惠: deals.map(dealFact), 新品: news.map((n) => ({ 品牌: n.brand, 內容: n.what, 類型: NEWS_LABEL[n.kind], ...(n.price && { 價錢: n.price }), ...(n.until && { 到: n.until }) })), 這週新收錄的壽星優惠: fresh.map((o) => offerFact(o)) },
         brands: [...deals.map((d) => ({ name: d.brand, key: d.key })), ...fresh.map((o) => ({ name: o.brand, slug: o.slug }))],
-        sources: [...deals.map((d) => srcOf(d.src)), ...news.map((n) => srcOf(n.src))],
+        sources: [...deals.map((d) => ({ ...srcOf(d.src), about: `${d.brand}${d.text}` })), ...news.map((n) => ({ ...srcOf(n.src), about: `${n.brand}${n.what}` }))],
       });
   }
   // 每月 1～3 日：本月壽星必吃
@@ -132,24 +148,24 @@ export function candidates({ drinks, offers, menus, state, today, hour }: { drin
         kind: "monthly",
         score: 100,
         angle: `${month} 月壽星必吃優惠：免費、招待的先講，標出哪些要先加入會員、要提前訂位；最後附上這個月的手搖優惠。`,
-        facts: { 月份: `${month} 月`, 壽星優惠: top.map(offerFact), 本月手搖優惠: deals.map(dealFact) },
+        facts: { 月份: `${month} 月`, 壽星優惠: top.map((o) => offerFact(o)), 本月手搖優惠: deals.map(dealFact) },
         brands: [...top.map((o) => ({ name: o.brand, slug: o.slug })), ...deals.map((d) => ({ name: d.brand, key: d.key }))],
-        sources: top.flatMap((o) => o.sources.slice(0, 1).map((s) => srcOf({ title: s.title, url: s.url, site: s.site ?? new URL(s.url).hostname }))),
+        sources: top.flatMap((o) => o.sources.slice(0, 1).map((s) => ({ ...srcOf({ title: s.title, url: s.url, site: s.site ?? new URL(s.url).hostname }), about: o.brand }))),
       });
   }
   // 每月 24 日後：下個月壽星，月底前要先做的事
   const next = new Date(Date.UTC(Number(today.slice(0, 4)), month, 1)).toISOString().slice(0, 7);
   if (!written.has(`prep:${next}`) && Number(today.slice(8, 10)) >= 24 && hour >= 7) {
-    const prep = live.filter((o) => usableIn(o, next) && o.advance?.some((a) => a.kind !== "daysBefore")).slice(0, 20);
+    const prep = live.filter((o) => usableIn(o, next) && o.advance?.some((a) => a.kind !== "daysBefore" && !advanceBy(a, next, today).past)).slice(0, 20);
     if (prep.length >= 5)
       out.push({
         key: `prep:${next}`,
         kind: "prep",
         score: 90,
         angle: `${Number(next.slice(5, 7))} 月壽星注意：這些品牌要在生日月開始前或指定日期前加入會員、領券，月底前先做好。依截止時間排序，最後提醒訂位。`,
-        facts: { 下個月: `${Number(next.slice(5, 7))} 月`, 要先準備的品牌: prep.map(offerFact) },
+        facts: { 下個月: `${Number(next.slice(5, 7))} 月`, 要先準備的品牌: prep.map((o) => offerFact(o, { ym: next, today })) },
         brands: prep.map((o) => ({ name: o.brand, slug: o.slug })),
-        sources: prep.flatMap((o) => o.sources.slice(0, 1).map((s) => srcOf({ title: s.title, url: s.url, site: s.site ?? new URL(s.url).hostname }))),
+        sources: prep.flatMap((o) => o.sources.slice(0, 1).map((s) => ({ ...srcOf({ title: s.title, url: s.url, site: s.site ?? new URL(s.url).hostname }), about: o.brand }))),
       });
   }
 
@@ -181,7 +197,7 @@ export function candidates({ drinks, offers, menus, state, today, hour }: { drin
       angle: prev ? `跟進：${brand} 又有新消息（上一篇 ${md(prev.date)}「${prev.title}」）。先講這次新的，再簡短回顧上次。` : `${brand} ${list.map((n) => NEWS_LABEL[n.kind]).join("、")}：推出什麼、什麼時候開賣、多少錢，搭配現有優惠怎麼點最划算。`,
       facts: { ...facts, ...(prev && { 上一篇: { 標題: prev.title, 日期: prev.date } }) },
       brands: [{ name: brand, ...(key && { key }), ...(offer && { slug: offer.slug }) }],
-      sources: list.map((n) => srcOf(n.src)),
+      sources: [...list.map((n) => ({ ...srcOf(n.src), about: n.what })), ...deals.map((d) => ({ ...srcOf(d.src), about: d.text }))],
       site: (key && drinks.brands[key]?.site) || offer?.website,
       keywords: kw,
       what: `${brand} ${list.map((n) => n.what).join("、")}`.slice(0, 100),
@@ -208,14 +224,21 @@ export function candidates({ drinks, offers, menus, state, today, hour }: { drin
       angle: prev ? `跟進：${b.name} 優惠有更新（上一篇 ${md(prev.date)}「${prev.title}」），講清楚哪裡變了。` : `${b.name} ${KIND_LABEL[list[0].kind]}：哪天、怎麼領、限制是什麼，點哪杯最划算。`,
       facts: { 品牌: b.name, 優惠: list.map(dealFact), ...(menuFact(menus, key) && { 官網菜單價錢: menuFact(menus, key) }), ...(offer && { 壽星優惠: offerFact(offer) }), ...(prev && { 上一篇: { 標題: prev.title, 日期: prev.date } }) },
       brands: [{ name: b.name, key, ...(b.slug && { slug: b.slug }) }],
-      sources: list.map((d) => srcOf(d.src)),
+      sources: list.map((d) => ({ ...srcOf(d.src), about: d.text })),
       site: b.site,
       keywords: keywordsOf(list.map((d) => d.text).join(" ")),
       what: `${b.name} ${list.map((d) => d.text).join("、")}`.slice(0, 100),
       prev,
     });
   }
-  return out.map((t) => ({ ...t, brands: dedupe(t.brands, (b) => b.name).slice(0, 30), sources: dedupe(t.sources, (s) => s.url).slice(0, 12) })).sort((a, b) => b.score - a.score);
+  return out.map((t) => ({ ...t, brands: dedupe(t.brands, (b) => b.name).slice(0, 30), sources: t.sources })).sort((a, b) => b.score - a.score);
+}
+/** 資料來源只留文章真的用到的（一篇懶人包會提到很多家，沒寫進文章的不列） */
+export function sourcesIn(sources: Topic["sources"], text: string): Article["sources"] {
+  const used = sources.filter((s) => !s.about || overlap(s.about, text) >= 0.5);
+  return dedupe(used.length ? used : sources, (s) => s.url)
+    .slice(0, 12)
+    .map(({ title, url, site }) => ({ title, url, site }));
 }
 function dedupe<T>(l: T[], k: (x: T) => string) {
   const seen = new Set<string>();
@@ -341,6 +364,8 @@ const PROMPT = (t: Topic, today: string) => `你是台灣美食優惠部落格�
 寫法：
 - 口吻親切、像熟悉優惠的朋友在整理重點；開頭兩三句就講結論（最划算的是什麼、什麼時候），不要寒暄。
 - 3～6 個段落，每段有小標題；適合條列的（品牌清單、步驟、注意事項）放 items。全文約 900～1600 字。
+- 每一段都要有具體內容：講到優惠就把品項、價錢或折數、到哪一天、限制寫出來，不要只寫「多款優惠」「好康登場」「抓緊機會」這種空話。資料裡有的優惠至少寫進 6 則（不到 6 則就全寫）。
+- 資料標了「已經過了」的截止日，不能寫成還來得及。
 - 給實用建議：怎麼點最划算、哪些要先加入會員或下載 App、哪些限門市、什麼時候截止。
 - 只能用下面「資料」裡有的事實。價錢、日期、優惠內容、條件一個字都不能自己編；資料沒寫的就不要提。
 - 資料裡沒有的人物、角色、品牌、商品名稱都不要寫（包括你自己知道的背景知識）。
@@ -386,7 +411,7 @@ export async function writeArticle(ai: GeminiSession, t: Topic, today: string): 
     .map((s) => {
       const keep = (x: string) => {
         total++;
-        const bad = [...badNumbers(x, ok), ...badWords(x, factText)];
+        const bad = [...badNumbers(x, ok), ...badWords(x, factText), ...(pastDeadline(x, today) ? ["過期的截止日"] : [])];
         if (bad.length) dropped++;
         return !bad.length && x.trim().length > 0;
       };
@@ -394,10 +419,12 @@ export async function writeArticle(ai: GeminiSession, t: Topic, today: string): 
     })
     .filter((s) => s.p.length || s.items.length);
   if (!total || dropped / total > 0.3 || sections.length < 2) return { error: `查核沒過：${dropped}/${total} 段有資料裡沒有的數字或名字` };
+  if (factCount(sections) < 4) return { error: `內容太空：只有 ${factCount(sections)} 句有寫到價錢、日期或優惠` };
   const head = [d.title, d.desc, d.headline, d.sub].join(" ");
   const badHead = [...badNumbers(head, ok), ...badWords(head, factText)];
   if (badHead.length) return { error: `標題或摘要有資料裡沒有的數字或名字：${badHead.join("、")}` };
   const slug = `${today}-${t.kind}-${sha(t.key).slice(0, 6)}`;
+  const text = [d.title, d.desc, ...sections.flatMap((s) => [s.h, ...s.p, ...s.items])].join("\n");
   return {
     article: fixArticleDays({
       slug,
@@ -410,8 +437,8 @@ export async function writeArticle(ai: GeminiSession, t: Topic, today: string): 
       at: new Date().toISOString(),
       cover: { emoji: [...d.emoji][0] ?? "🧋", kicker: d.kicker.slice(0, 10), headline: d.headline.slice(0, 16), sub: d.sub.slice(0, 28) },
       sections,
-      brands: t.brands,
-      sources: t.sources,
+      brands: brandsIn(t.brands, text),
+      sources: sourcesIn(t.sources, text),
       ...(t.prev && { prev: t.prev.slug }),
       model: r.model,
     }),
@@ -420,7 +447,7 @@ export async function writeArticle(ai: GeminiSession, t: Topic, today: string): 
 
 /* ───────── 編輯 agent：把查核過的草稿重新編排成好讀的版面 ───────── */
 
-export const EDIT_V = 1;
+export const EDIT_V = 2;
 const BLOCK_SCHEMA = {
   type: "OBJECT",
   properties: {
@@ -441,7 +468,8 @@ const BLOCK_SCHEMA = {
             },
           },
         },
-        required: ["t"],
+        // 全部必填：只要求 t 的話，AI 會交回沒有卡片的「優惠卡片」積木（2026-12-25 的空文章）
+        required: ["t", "text", "items", "deals"],
       },
     },
   },
@@ -449,14 +477,17 @@ const BLOCK_SCHEMA = {
 };
 type RawBlock = { t: Block["t"]; text?: string; items?: string[]; deals?: Deal[] };
 
-const EDIT_PROMPT = (draft: unknown) => `你是台灣美食優惠部落格「壽星雷達」的資深編輯兼版面設計。下面是一篇已經查核過的草稿，請重新編排成「手機上一眼就看得懂」的版面。
+const EDIT_PROMPT = (draft: unknown, again = "") => `你是台灣美食優惠部落格「壽星雷達」的資深編輯兼版面設計。下面是一篇已經查核過的草稿，請重新編排成「手機上一眼就看得懂」的版面。
 
 鐵則：
 - 只能用草稿裡的事實、數字、日期、名稱；不可以新增、推測或改動任何事實。重複的可以刪。
 - 不要一大段文字：每個 p 最多 2 句、60 字內。整篇讀起來要輕快。
 - 日期寫「12/28」，不要寫「2026-12-28」，也不要寫「今天」「明天」。
 - 有寫結束日的優惠，until 一定要填（「到 12/28」；只有一天的寫「只有 12/22」）。
-
+- 草稿裡的每一則優惠都要留著（品項、價錢或折數、期限、限制），不可以濃縮成「多款優惠」這種空話。
+- 每個小標（h）底下一定要有 deals、list 或 steps，不能只放一句話。
+- 每個積木四個欄位都要寫：用不到的 text 填空字串，用不到的 items、deals 填空陣列。t 是 deals 就一定要把卡片放進 deals。
+${again}
 版面積木（blocks，依閱讀順序排）：
 - tldr：第一個一定是它，「30 秒看重點」。items 放 2～4 點，每點 28 字內，開頭一個 emoji。
 - h：小標題。text 開頭一個 emoji，14 字內。每個主題段落前放一個。
@@ -477,10 +508,31 @@ const EDIT_PROMPT = (draft: unknown) => `你是台灣美食優惠部落格「壽
 草稿：
 ${JSON.stringify(draft, null, 1).slice(0, 14000)}`;
 
+/** 積木放錯欄位（t 寫 deals、內容放在 items）就照內容歸位；完全空的回傳 undefined */
+export function fixBlock(b: RawBlock): RawBlock | undefined {
+  const items = (b.items ?? []).filter((x) => x?.trim());
+  const deals = (b.deals ?? []).filter((d) => d?.name?.trim() && d.offer?.trim());
+  const text = b.text?.trim() ?? "";
+  if (b.t === "deals") return deals.length ? { t: "deals", deals } : items.length ? { t: "list", items } : undefined;
+  if (b.t === "tldr" || b.t === "list" || b.t === "steps") return items.length ? { t: b.t, items } : deals.length ? { t: "deals", deals } : text ? { t: b.t, items: [text] } : undefined;
+  return text ? { t: b.t, text } : undefined;
+}
+
 /** 編排一篇；任何一段有草稿裡沒有的數字或名字就刪掉，刪太多就不用（保留原本的段落） */
 export async function editArticle(ai: GeminiSession, a: Article, facts?: unknown): Promise<{ layout?: Block[]; model?: string; error?: string }> {
+  const first = await layoutOnce(ai, a, facts);
+  if (!first.thin?.length) return first;
+  // 有小標底下是空的：說清楚哪裡空、重排一次；還是空的就用草稿的內容補上，絕不留空殼
+  const again = await layoutOnce(ai, a, facts, `- 上一次你排的這幾段底下是空的：${first.thin.join("、")}。這次一定要把草稿裡的內容放進去。\n`);
+  const best = again.layout && (again.thin?.length ?? 0) < first.thin.length ? again : first;
+  if (!best.thin?.length) return best;
+  const filled = fillThin(best.layout!, a.sections);
+  const layout = hollow(filled) || thinHeads(filled).length ? rebuild(a) : filled;
+  return hollow(layout) ? { error: `編輯版面是空的：${best.thin.join("、")}` } : { layout, model: best.model };
+}
+async function layoutOnce(ai: GeminiSession, a: Article, facts?: unknown, again = ""): Promise<{ layout?: Block[]; model?: string; error?: string; /** 底下沒有內容的小標 */ thin?: string[] }> {
   const draft = { title: a.title, desc: a.desc, sections: a.sections };
-  const r = await ai.json<{ blocks: RawBlock[] }>(EDIT_PROMPT(draft), BLOCK_SCHEMA, { timeoutMs: 90_000 });
+  const r = await ai.json<{ blocks: RawBlock[] }>(EDIT_PROMPT(draft, again), BLOCK_SCHEMA, { timeoutMs: 90_000 });
   if (!r.data?.blocks?.length) return { error: r.error ?? "編輯沒有回應" };
   const src = JSON.stringify(draft) + (facts ? JSON.stringify(facts) : "");
   const ok = allowedNumbers(src, a.date);
@@ -495,7 +547,9 @@ export async function editArticle(ai: GeminiSession, a: Article, facts?: unknown
   };
   const clip = (s: string, n: number) => [...s.trim()].slice(0, n).join("");
   const out: Block[] = [];
-  for (const b of r.data.blocks) {
+  for (const raw of r.data.blocks) {
+    const b = fixBlock(raw);
+    if (!b) continue;
     if (b.t === "tldr" || b.t === "list" || b.t === "steps") {
       const items = (b.items ?? []).filter(pass).map((x) => clip(x, 60));
       if (items.length) out.push({ t: b.t, items: items.slice(0, 8) });
@@ -508,7 +562,7 @@ export async function editArticle(ai: GeminiSession, a: Article, facts?: unknown
   }
   if (!total || dropped / total > 0.2) return { error: `編輯版面查核沒過：${dropped}/${total} 段有草稿裡沒有的數字或名字` };
   if (out.length < 3 || out[0].t !== "tldr") return { error: "編輯版面不完整" };
-  return { layout: out, model: r.model };
+  return { layout: out, model: r.model, thin: hollow(out) ? sectionsOf(out).map((s) => s.h) : thinHeads(out) };
 }
 
 /** 草稿寫完後交給編輯；失敗就先用原本的段落，下一輪再補 */
@@ -533,7 +587,8 @@ export async function writeArticles(ai: GeminiSession, ctx: { drinks: DrinkState
   const t = pool[0];
   if (!t) {
     // 沒有新題目：把還沒編排過的舊文章交給編輯（一輪 1 篇，最多試 3 次）
-    const old = state.list.find((a) => !a.layout && (a.edit?.v !== EDIT_V || a.edit.tries < 3));
+    // 版面有空段落的舊文章也重排（人工改寫過的不用）
+    const old = state.list.find((a) => (!a.layout || thinHeads(a.layout).length > 0) && !hasFix(a.slug) && (a.edit?.v !== EDIT_V || a.edit.tries < 3));
     if (!old) return { wrote: undefined as Article | undefined, note: "" };
     const e = await runEditor(ai, old);
     return { wrote: undefined, edited: e.layout ? old.slug : undefined, note: e.layout ? `編輯重新排版：${old.title}` : `編輯排版沒成功（${old.title.slice(0, 16)}…）：${e.error}` };

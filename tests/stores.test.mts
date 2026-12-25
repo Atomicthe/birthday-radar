@@ -13,11 +13,11 @@ const ix = read<StoreIndex>("index");
 
 test("超市、超商的距離預設不限，其他 5 公里；自己拉過就照拉的", () => {
   assert.equal(radiusOf(EMPTY_DEAL), 5);
-  assert.equal(radiusOf({ ...EMPTY_DEAL, cat: "hotpot" }), 5);
-  assert.equal(radiusOf({ ...EMPTY_DEAL, cat: "market" }), 0);
-  assert.equal(radiusOf({ ...EMPTY_DEAL, cat: "store" }), 0);
-  assert.equal(radiusOf({ cat: "market", radius: 3 }), 3);
-  assert.equal(radiusOf({ cat: "", radius: 0 }), 0);
+  assert.equal(radiusOf({ ...EMPTY_DEAL, cats: ["hotpot"] }), 5);
+  assert.equal(radiusOf({ ...EMPTY_DEAL, cats: ["market"] }), 0);
+  assert.equal(radiusOf({ ...EMPTY_DEAL, cats: ["store"] }), 0);
+  assert.equal(radiusOf({ cats: ["market"], radius: 3 }), 3);
+  assert.equal(radiusOf({ cats: [], radius: 0 }), 0);
   assert.notEqual(AUTO_RADIUS, 0);
 });
 

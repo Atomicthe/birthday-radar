@@ -5,7 +5,7 @@ import { getOffers, sortOffers } from "@/lib/data";
 import OfferBrowser from "../../OfferBrowser";
 import { crumbsLd, itemListLd, JsonLd } from "@/lib/seo";
 
-export const dynamicParams = false;
+export const dynamicParams = true; // 設 false 時，打錯的網址會出現渲染錯誤
 // 每 6 小時最多重新產生一次；資料庫連不上時保留上一版
 export const revalidate = 86400; // 1 天（資料更新時 agent 會另外通知重新產生；省 ISR 寫入額度）
 

@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { dealEnds } from "@/lib/article-dates";
 import { getArticle, getArticleCards } from "@/lib/data";
 import { crumbsLd, JsonLd } from "@/lib/seo";
+import { marketOf } from "@/lib/market";
 import { SITE_NAME, SITE_URL } from "@/lib/site";
 import Cover, { TONE } from "../Cover";
 import ShareCard from "../../ShareCard";
@@ -11,6 +12,12 @@ import { articleCardSpec } from "@/lib/share";
 import ArticleBody from "../ArticleBody";
 import { EndedNotice } from "../Ended";
 import OfficialImage from "../OfficialImage";
+
+/** 超市、超商沒有品牌頁：連到超市優惠那一頁 */
+const shop = (name: string) => {
+  const m = marketOf(name);
+  return m && `/market?${m.cat === "store" ? "cat=store&" : ""}q=${encodeURIComponent(m.name.split("（")[0])}`;
+};
 
 // 文章發出後內容不變；有新文章時 agent 通知更新（tag "articles"）
 export const revalidate = 604800;
@@ -45,7 +52,7 @@ export default async function ArticlePage({ params }: { params: Promise<{ slug: 
     headline: a.title,
     description: a.desc,
     datePublished: a.at,
-    dateModified: a.at,
+    dateModified: a.updated ?? a.at,
     inLanguage: "zh-Hant-TW",
     author: { "@type": "Organization", name: SITE_NAME, url: SITE_URL },
     publisher: { "@type": "Organization", name: SITE_NAME, url: SITE_URL },
@@ -68,6 +75,7 @@ export default async function ArticlePage({ params }: { params: Promise<{ slug: 
         <h1 className="text-2xl font-extrabold leading-snug">{a.title}</h1>
         <p className="text-sm text-mute">
           {a.date.replace(/-/g, "/")}・{SITE_NAME}
+          {a.updated && "・內容已更新"}
         </p>
         {a.layout?.length ? <p className="leading-relaxed text-mute">{a.desc}</p> : <p className="rounded-2xl bg-accent-50 p-3 text-sm">💡 {a.desc}</p>}
         <ShareCard spec={articleCardSpec(a, TONE[a.kind] ?? TONE.daily)} label="📤 分享這篇" className="rounded-full border border-oat-300 bg-card px-3 py-1.5 text-sm hover:border-accent" />
@@ -104,7 +112,7 @@ export default async function ArticlePage({ params }: { params: Promise<{ slug: 
             {a.brands.map((b) => (
               <Link
                 key={b.name}
-                href={b.slug ? `/brand/${b.slug}` : b.key ? `/drinks?view=menu&b=${encodeURIComponent(b.key)}` : `/?q=${encodeURIComponent(b.name)}`}
+                href={shop(b.name) ?? (b.slug ? `/brand/${b.slug}` : b.key ? `/drinks?view=menu&b=${encodeURIComponent(b.key)}` : `/?q=${encodeURIComponent(b.name)}`)}
                 className="rounded-full border border-oat-300 bg-card px-3 py-1 text-sm hover:border-accent"
               >
                 {b.name} →

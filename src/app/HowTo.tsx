@@ -32,14 +32,14 @@ const STEPS: Step[] = [
   {
     target: ['[data-tour="cats"]'],
     title: "先挑想吃的類別",
-    text: "格子上的數字是目前條件下有幾家符合，0 家的會自動藏起來。手機點「全部類別」看全部。",
+    text: "可以一次選好幾類。格子上的數字是目前條件下有幾家符合，0 家的會變灰；手機點「全部類別」看全部。",
     tap: "點一個類別試試看",
     // 「全部類別」會打開面板，導覽中不算（面板會被導覽的暗幕蓋住）
     tapOn: "a",
-    after: { target: ["#results"], title: "✅ 只剩你選的類別了", text: "這裡會寫符合的有幾家，下面就是清單。想看別類，回上面再點一次就好。", secs: 5 },
+    after: { target: ["[data-cat-bar]"], title: "✅ 選好了，還可以再加", text: "再點別的類別就會一起列出來（例如火鍋＋日式，會分開排）。按「看幾家 ↓」直接跳到清單；再點一次格子就取消。", secs: 6 },
   },
   {
-    target: ['[data-tour="results"] > :first-child'],
+    target: ['[data-tour="results"] details'],
     title: "看清楚門檻",
     text: "卡片上寫著生日當天或當月、低消、幾人同行、要不要先加入會員；「✓ 官方查證」代表已對照官網。",
     tap: "點這張卡片，展開完整條件",
@@ -48,7 +48,7 @@ const STEPS: Step[] = [
   {
     target: ['[data-tour="quick"]'],
     title: "常用條件一鍵篩",
-    text: "壽星免費吃、只限生日當天、不用先加入會員、素食可。其他條件在「＋ 更多條件」裡。",
+    text: "壽星免費吃、只限生日當天、不用先加入會員、素食可。其他條件在「＋ 更多條件」裡，都可以複選。",
   },
   {
     target: ['[data-tour="where"]'],
@@ -75,7 +75,7 @@ const STEPS: Step[] = [
 /** 「沒有壽星」那邊：同一套導覽，只換跟生日有關的說明 */
 const GENERAL_TEXT: Record<number, Pick<Step, "title" | "text">> = {
   1: { title: "看清楚期限", text: "卡片上寫著今天能不能用、到哪天、要不要會員；點開有完整條件和出處。" },
-  2: { title: "常用條件一鍵篩", text: "今天能用、買一送一、第二件優惠、不用先加入會員。其他條件在「＋ 更多條件」裡。" },
+  2: { title: "常用條件一鍵篩", text: "今天能用、買一送一、第二件優惠、不用先加入會員。其他條件在「＋ 更多條件」裡，都可以複選。" },
   6: { title: "隨時可以再看一次", text: "忘記怎麼用，點這裡就會重新導覽。祝你吃得開心！🎉" },
 };
 const GENERAL_STEPS = STEPS.map((s, i) => ({ ...s, ...GENERAL_TEXT[i] }));
@@ -175,8 +175,9 @@ function Tour({ steps, onClose }: { steps: Step[]; onClose: () => void }) {
       return () => clearTimeout(t);
     }
     const r = reduced();
-    // 點完類別後網站自己會捲到結果，這裡不再另外捲，才不會兩邊搶
-    if (sel === step.target && !isFixed(el)) el.scrollIntoView({ behavior: r ? "auto" : "smooth", block: "center" });
+    // 點完之後要看的地方就在畫面裡：不捲，畫面才不會跳
+    const at = el.getBoundingClientRect();
+    if ((sel === step.target || at.top < 60 || at.bottom > window.innerHeight - 60) && !isFixed(el)) el.scrollIntoView({ behavior: r ? "auto" : "smooth", block: "center" });
     const started = performance.now();
     let last: Box | null = null;
     let still = 0;

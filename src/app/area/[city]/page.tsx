@@ -8,7 +8,7 @@ import CardList from "../../CardList";
 import { crumbsLd, itemListLd, JsonLd } from "@/lib/seo";
 
 export const revalidate = 86400; // 1 天（資料更新時 agent 會另外通知重新產生；省 ISR 寫入額度）
-export const dynamicParams = false;
+export const dynamicParams = true; // 設 false 時，打錯的縣市頁會出現渲染錯誤
 
 export function generateStaticParams() {
   return CITIES.map((c) => ({ city: c.id }));

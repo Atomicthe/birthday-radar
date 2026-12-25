@@ -8,11 +8,13 @@ import { useState } from "react";
  * 「這次有壽星嗎？」兩邊版面完全一樣，點了只換內容：停在原本的捲動位置、按鈕馬上變色。
  * 手指碰到（或滑鼠移到）才先載入另一邊，沒有要換的人不多花流量。
  */
-export default function BirthdaySwitch({ birthday, cat = "", counts }: { birthday: boolean; cat?: string; counts: { birthday: number; general: number } }) {
+export default function BirthdaySwitch({ birthday, cats = [], counts }: { birthday: boolean; cats?: string[]; counts: { birthday: number; general: number } }) {
   const router = useRouter();
   const [to, setTo] = useState<boolean | null>(null);
   const now = to ?? birthday;
-  const q = cat && cat !== "store" && cat !== "market" ? `?cat=${cat}` : "";
+  // 選好的類別帶過去；超市、超商只有「沒有壽星」那邊有
+  const both = cats.filter((c) => c !== "store" && c !== "market");
+  const q = both.length ? `?cat=${both.join(",")}` : "";
   const item = (side: boolean, path: string, label: string, sub: string) => {
     const href = `${path}${q}`;
     const warm = () => side !== birthday && router.prefetch(href);

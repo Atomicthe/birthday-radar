@@ -1,18 +1,20 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { CATEGORIES, CATEGORY_GROUPS, GIFTS, STYLES, TAGS, type Category, type GiftKind, type Offer, type Tag } from "@/lib/offers";
-import { endedHits, nearNames, searchHit, EMPTY, filterOffers, giftCounts, hasRoomData, hasZeroBar, NO_BIRTHDAY, placeUnknown, relaxOptions, roomUnknown, SORT_LABEL, type Ctx, type F, type Sort } from "@/lib/filter";
+import { byCats, endedHits, nearNames, readUrl, searchHit, EMPTY, filterOffers, giftCounts, hasRoomData, hasZeroBar, NO_BIRTHDAY, placeUnknown, relaxOptions, roomUnknown, SORT_LABEL, styleKey, toggled, withCats, writeUrl, type Ctx, type F, type Relax, type Sort } from "@/lib/filter";
 import type { Deal } from "@/lib/deals";
 import { migrateSaved, useMembers } from "@/lib/mine";
 import { clearWhere } from "@/lib/prefs";
 import { useCtx } from "@/lib/use-ctx";
+import { useUrl } from "@/lib/use-url";
 import { fmtDist } from "@/lib/where";
 import AskShop from "./AskShop";
 import BirthdaySwitch from "./BirthdaySwitch";
+import CatGroups from "./CatGroups";
 import OfferCard from "./OfferCard";
 import Unplaced, { UnplacedHint } from "./Unplaced";
-import { CatTiles, chip, QuickFilters, Row, WhereBlock, type Quick } from "./FilterParts";
+import { CatChips, CatTiles, chip, QuickFilters, Row, ShareList, WhereBlock, type Quick } from "./FilterParts";
 import { RADII } from "./RadiusBar";
 import Wizard from "./Wizard";
 
@@ -34,44 +36,30 @@ type Props = {
 /** 不看地點 */
 const NOWHERE: Ctx = { hasPos: false, hasArea: false, dist: new Map(), area: new Map(), party: false };
 
-/** 網址參數（?cat=hotpot&diet=veg&tag=gift&gift=cake&q=…）帶入初始條件 */
-function fromUrl(): Partial<F> {
-  if (typeof window === "undefined") return {};
-  const u = new URLSearchParams(window.location.search);
-  const out: Partial<F> = {};
-  const cat = u.get("cat");
-  if (cat && cat in CATEGORIES) out.cat = cat as Category;
-  const tag = u.get("tag");
-  if (tag && tag in TAGS) out.tag = tag as Tag;
-  const gift = u.get("gift");
-  if (gift && gift in GIFTS) out.gift = gift as GiftKind;
-  const diet = u.get("diet");
-  if (diet === "veg" || diet === "meat") out.diet = diet;
-  if (u.get("zero") === "1") out.zero = true;
-  const sort = u.get("sort");
-  if (sort === "free" || sort === "new") out.sort = sort;
-  if (u.get("q")) out.q = u.get("q")!;
-  return out;
-}
-
 export default function OfferBrowser({ offers: all, party = false, initial = {}, lockCat = false, home = false, general = 0, deals, day = "" }: Props) {
   const base = useMemo<F>(() => ({ ...EMPTY, ...(party && { people: 6 }), ...initial }), [party, initial]);
   // 活動期限已過的不列，數字才會跟標題一致
   const offers = useMemo(() => all.filter((o) => !o.expired), [all]);
   const [f, setF] = useState<F>(base);
   const set = (p: Partial<F>) => setF((x) => ({ ...x, ...p }));
+  /** 多選的開關；連點很快也不會用到舊的選擇 */
+  const flip = <K extends "tags" | "styles" | "gifts" | "whens">(k: K, v: F[K][number]) => setF((x) => ({ ...x, [k]: toggled<string>(x[k], v) }));
   const { ctx: ctx0, where, loading, failed } = useCtx(offers, party);
   const [members] = useMembers();
   const ctx = useMemo(() => ({ ...ctx0, members }), [ctx0, members]);
   const [showAll, setShowAll] = useState(false);
+  /** 條件面板（「全部類別」和「更多條件」打開的是同一個） */
+  const [panel, setPanel] = useState(false);
 
   useEffect(() => migrateSaved(all), [all]);
   useEffect(() => {
-    const u = fromUrl();
+    const u = readUrl(window.location.search);
+    if (lockCat) delete u.cats;
     // 網址參數只在打開頁面時讀一次
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (Object.keys(u).length) setF((x) => ({ ...x, ...u }));
-  }, []);
+  }, [lockCat]);
+  useUrl(useCallback((search: string) => writeUrl(f, base, search), [f, base]));
 
   const list = useMemo(() => filterOffers(offers, f, ctx), [offers, f, ctx]);
   const elsewhere = useMemo(() => placeUnknown(offers, f, ctx), [offers, f, ctx]);
@@ -86,15 +74,19 @@ export default function OfferBrowser({ offers: all, party = false, initial = {},
   const roomData = useMemo(() => hasRoomData(offers), [offers]);
   const maybeRoom = useMemo(() => (f.room === "need" ? roomUnknown(offers, f, ctx) : []), [offers, f, ctx]);
   const cats = useMemo(() => [...new Set(offers.map((o) => o.category))], [offers]);
+  /** 選了哪幾類，就列出那幾類各自的類型（麻辣鍋、壽司…）；類別頁本來就只有一類 */
   const styles = useMemo(() => {
-    if (!f.cat) return [];
-    const have = new Set(offers.filter((o) => o.category === f.cat).flatMap((o) => o.styles ?? []));
-    return (STYLES[f.cat] ?? []).filter((s) => have.has(s));
-  }, [offers, f.cat]);
+    const of = lockCat && cats.length === 1 ? cats : f.cats;
+    return of.flatMap((c) => {
+      const have = new Set(offers.filter((o) => o.category === c).flatMap((o) => o.styles ?? []));
+      const list = (STYLES[c] ?? []).filter((s) => have.has(s));
+      return list.length > 1 || f.styles.some((s) => s.startsWith(`${c}:`)) ? [{ c, list }] : [];
+    });
+  }, [offers, lockCat, cats, f.cats, f.styles]);
   // 每個類別在「目前其他條件（地點距離、免費吃、葷素…）」下有幾家符合；0 家的類別藏起來
   const catCount = useMemo(() => {
     const m = new Map<Category, number>();
-    for (const o of filterOffers(offers, { ...f, cat: "", style: "" }, ctx)) m.set(o.category, (m.get(o.category) ?? 0) + 1);
+    for (const o of filterOffers(offers, { ...f, cats: [], styles: [] }, ctx)) m.set(o.category, (m.get(o.category) ?? 0) + 1);
     return m;
   }, [offers, f, ctx]);
   const totalCount = useMemo(() => {
@@ -103,7 +95,7 @@ export default function OfferBrowser({ offers: all, party = false, initial = {},
     return m;
   }, [offers]);
   // 首頁類別格子：有品牌的類別都固定在那裡，符合數 0 的只變淡；換條件時格子不會少一排、整頁跳動
-  const homeCats = (Object.keys(CATEGORY_GROUPS) as (keyof typeof CATEGORY_GROUPS)[]).flatMap((g) => cats.filter((c) => CATEGORIES[c].group === g && (totalCount.get(c) || f.cat === c)));
+  const homeCats = (Object.keys(CATEGORY_GROUPS) as (keyof typeof CATEGORY_GROUPS)[]).flatMap((g) => cats.filter((c) => CATEGORIES[c].group === g && (totalCount.get(c) || f.cats.includes(c))));
   // 按鈕上的數字＝點下去會看到幾家（跟著地點和其他條件變）；全站都沒有的種類才藏起來
   const giftAll = useMemo(() => giftCounts(offers, EMPTY, NOWHERE), [offers]);
   const giftCount = useMemo(() => giftCounts(offers, f, ctx), [offers, f, ctx]);
@@ -124,8 +116,8 @@ export default function OfferBrowser({ offers: all, party = false, initial = {},
   const quick: Quick[] = [
     ...(bday
       ? [
-          { key: "free", label: `${TAGS["free-meal"].emoji} 壽星免費吃`, on: f.tag === "free-meal", toggle: () => set({ tag: f.tag === "free-meal" ? "" : "free-meal" }) },
-          { key: "day", label: "📅 生日當天", on: f.when === "day", toggle: () => set({ when: f.when === "day" ? "" : "day" }) },
+          { key: "free", label: `${TAGS["free-meal"].emoji} 壽星免費吃`, on: f.tags.includes("free-meal"), toggle: () => flip("tags", "free-meal") },
+          { key: "day", label: "📅 生日當天", on: f.whens.includes("day"), toggle: () => flip("whens", "day") },
           ...(zeroData ? [{ key: "zero", label: "🙌 零門檻", on: f.zero, toggle: () => set({ zero: !f.zero }) }] : []),
           { key: "join", label: "不用先加入會員", on: f.noAdvance, toggle: () => set({ noAdvance: !f.noAdvance }) },
           ...(members.size > 0 ? [{ key: "mine", label: "🪪 我的會員能用", on: f.mine, toggle: () => set({ mine: !f.mine }) }] : []),
@@ -133,22 +125,39 @@ export default function OfferBrowser({ offers: all, party = false, initial = {},
       : [{ key: "meat", label: "🍖 葷食", on: f.diet === "meat", toggle: () => set({ diet: f.diet === "meat" ? "" : "meat" }) }]),
     { key: "veg", label: "🥬 素食可", on: f.diet === "veg", toggle: () => set({ diet: f.diet === "veg" ? "" : "veg" }) },
   ];
+  /** 選到 3 類以上：每一類的口味會排成好幾排，把結果推很遠，改放進「更多條件」面板 */
+  const manyCats = bday && f.cats.length > 2;
   const picked = !bday
     ? []
     : [
-        ...(f.tag && f.tag !== "free-meal" ? [{ label: `${TAGS[f.tag].emoji} ${TAGS[f.tag].label}`, off: () => set({ tag: "" }) }] : []),
-        ...(f.gift ? [{ label: `${GIFTS[f.gift].emoji} ${GIFTS[f.gift].label}`, off: () => set({ gift: "" }) }] : []),
-        ...(f.when === "near" ? [{ label: "生日前後幾天", off: () => set({ when: "" }) }] : []),
+        ...(manyCats ? f.styles.map((k) => ({ label: `${CATEGORIES[k.split(":")[0] as Category].emoji} ${k.slice(k.indexOf(":") + 1)}`, off: () => flip("styles", k) })) : []),
+        ...f.tags.filter((t) => t !== "free-meal").map((t) => ({ label: `${TAGS[t].emoji} ${TAGS[t].label}`, off: () => flip("tags", t) })),
+        ...f.gifts.map((g) => ({ label: `送${GIFTS[g].emoji} ${GIFTS[g].label}`, off: () => flip("gifts", g) })),
+        ...f.whens.filter((w) => w !== "day").map((w) => ({ label: w === "near" ? "📆 生日前後幾天" : "🗓️ 整個生日月", off: () => flip("whens", w) })),
         ...(f.diet === "meat" ? [{ label: "🍖 葷食", off: () => set({ diet: "" }) }] : []),
         ...(f.noTier ? [{ label: "🏅 不要等級門檻", off: () => set({ noTier: false }) }] : []),
       ];
+  const catItems = homeCats.map((c) => ({ key: c as string, emoji: CATEGORIES[c].emoji, label: CATEGORIES[c].label, n: catCount.get(c) ?? 0, total: totalCount.get(c) ?? 0, group: CATEGORY_GROUPS[CATEGORIES[c].group], href: `/category/${c}` }));
+  const pickCat = (c: string) => setF((x) => ({ ...x, ...withCats(x, toggled(x.cats, c as Category)) }));
+  const styleRows = styles.map(({ c, list }) => (
+    <Row key={c} label={`${CATEGORIES[c].emoji} ${CATEGORIES[c].label}類型`}>
+      {list.map((s) => {
+        const k = styleKey(c, s);
+        return (
+          <button key={k} type="button" aria-pressed={f.styles.includes(k)} className={chip(f.styles.includes(k))} onClick={() => flip("styles", k)}>{s}</button>
+        );
+      })}
+    </Row>
+  ));
   const moreRows = bday && (
     <>
+      {home && <CatChips items={catItems} selected={f.cats} onToggle={pickCat} />}
+      {manyCats && styleRows}
       <Row label="優惠種類">
         {(Object.keys(TAGS) as Tag[])
           .filter((t) => t !== "free-meal")
           .map((t) => (
-            <button type="button" key={t} aria-pressed={f.tag === t} className={chip(f.tag === t)} onClick={() => set({ tag: f.tag === t ? "" : t })}>
+            <button type="button" key={t} aria-pressed={f.tags.includes(t)} className={chip(f.tags.includes(t))} onClick={() => flip("tags", t)}>
               {TAGS[t].emoji} {TAGS[t].label}
             </button>
           ))}
@@ -156,32 +165,51 @@ export default function OfferBrowser({ offers: all, party = false, initial = {},
       <Row label="送什麼">
         {(Object.keys(GIFTS) as GiftKind[])
           .filter((g) => giftAll.get(g))
-          .map((g) => (
-            <button type="button" key={g} aria-pressed={f.gift === g} className={`${chip(f.gift === g)} ${giftCount.get(g) || f.gift === g ? "" : "border-dashed [&]:text-mute"}`} onClick={() => set({ gift: f.gift === g ? "" : g })}>
-              {GIFTS[g].emoji} {GIFTS[g].label} <span className={f.gift === g ? "" : "text-mute"}>{giftCount.get(g) ?? 0}</span>
-            </button>
-          ))}
+          .map((g) => {
+            const on = f.gifts.includes(g);
+            return (
+              <button type="button" key={g} aria-pressed={on} className={`${chip(on)} ${giftCount.get(g) || on ? "" : "border-dashed [&]:text-mute"}`} onClick={() => flip("gifts", g)}>
+                {GIFTS[g].emoji} {GIFTS[g].label} <span className={on ? "" : "text-mute"}>{giftCount.get(g) ?? 0}</span>
+              </button>
+            );
+          })}
+      </Row>
+      <Row label="什麼時候能用">
+        <button type="button" aria-pressed={f.whens.includes("near")} className={chip(f.whens.includes("near"))} onClick={() => flip("whens", "near")}>📆 生日前後幾天</button>
+        <button type="button" aria-pressed={f.whens.includes("month")} className={chip(f.whens.includes("month"))} onClick={() => flip("whens", "month")}>🗓️ 整個生日月</button>
       </Row>
       <Row label="其他">
-        <button type="button" aria-pressed={f.when === "near"} className={chip(f.when === "near")} onClick={() => set({ when: f.when === "near" ? "" : "near" })}>生日前後幾天</button>
         <button type="button" aria-pressed={f.diet === "meat"} className={chip(f.diet === "meat")} onClick={() => set({ diet: f.diet === "meat" ? "" : "meat" })}>🍖 葷食</button>
         <button type="button" aria-pressed={f.noTier} className={chip(f.noTier)} onClick={() => set({ noTier: !f.noTier })}>🏅 不要等級門檻</button>
       </Row>
     </>
   );
+  /** 面板裡的「清除」：只清面板看得到的條件 */
+  const clearPanel = () => set({ ...(home && { cats: [] }), ...((home || manyCats) && { styles: [] }), tags: f.tags.filter((t) => t === "free-meal"), gifts: [], whens: f.whens.filter((w) => w === "day"), noTier: false, ...(f.diet === "meat" && { diet: "" as const }) });
+  const apply = (r: Relax) => {
+    set(r.patch);
+    if (r.anywhere) clearWhere();
+  };
+  /** 選了兩類以上：依類別分開列 */
+  const groups =
+    f.cats.length > 1
+      ? byCats(list, f.cats, (o) => o.category).map(({ cat, items }) => {
+          const r = items.length || loading ? undefined : relaxOptions(offers, { ...f, cats: [cat] }, ctx, RADII, true)[0];
+          return { key: cat, emoji: CATEGORIES[cat].emoji, label: CATEGORIES[cat].label, items, unplaced: elsewhere.filter((o) => o.category === cat).length, ...(r && { relax: { label: r.label, n: r.n, go: () => apply(r) } }) };
+        })
+      : [];
+  /** 傳給朋友的網址：不帶自己的會員和距離 */
+  const shareQuery = home ? writeUrl({ ...f, mine: false, radius: base.radius }, base) : "";
+  const card = (o: Offer) => <OfferCard key={o.slug} o={o} near={near(o)} noBirthday={party && !f.hasBirthday} deals={deals?.[o.slug]} day={day} />;
   // 地點與距離：一般頁面放最上面；首頁放在類別格子後面（先逛分類，想看附近再設定）
   const whereBlock = <WhereBlock radius={f.radius} onRadius={(radius) => set({ radius })} note={loading ? undefined : `${list.length} 個品牌`} {...(home && { hint: "設定地點（可略過），附近的優惠由近到遠排" })} />;
 
   return (
     <div className="space-y-4">
-      {home && <BirthdaySwitch birthday cat={f.cat} counts={{ birthday: offers.length, general }} />}
+      {home && <BirthdaySwitch birthday cats={f.cats} counts={{ birthday: offers.length, general }} />}
       {!home && whereBlock}
       {home && (
-        <CatTiles
-          items={homeCats.map((c) => ({ key: c, emoji: CATEGORIES[c].emoji, label: CATEGORIES[c].label, n: catCount.get(c) ?? 0, total: totalCount.get(c) ?? 0, group: CATEGORY_GROUPS[CATEGORIES[c].group], href: `/category/${c}` }))}
-          selected={f.cat}
-          onPick={(c) => set({ cat: c as Category | "", style: "" })}
-        />
+        <CatTiles items={catItems} selected={f.cats} onToggle={pickCat} onClear={() => set({ cats: [], styles: [] })} onAll={() => setPanel(true)} n={list.length} loading={loading} />
       )}
 
       {home && <div data-tour="where" className="space-y-4">{whereBlock}</div>}
@@ -235,28 +263,22 @@ export default function OfferBrowser({ offers: all, party = false, initial = {},
         )}
 
         {!lockCat && !home && (
-          <Row label="類別">
-            <button type="button" className={chip(!f.cat)} onClick={() => set({ cat: "", style: "" })}>全部類別</button>
+          <Row label="類別（可多選）">
+            <button type="button" aria-pressed={!f.cats.length} className={chip(!f.cats.length)} onClick={() => set({ cats: [], styles: [] })}>全部類別</button>
             {(Object.keys(CATEGORY_GROUPS) as (keyof typeof CATEGORY_GROUPS)[]).flatMap((g) =>
               cats
                 .filter((c) => CATEGORIES[c].group === g)
                 .map((c) => (
-                  <button type="button" key={c} className={chip(f.cat === c)} onClick={() => set({ cat: f.cat === c ? "" : c, style: "" })}>
+                  <button type="button" key={c} aria-pressed={f.cats.includes(c)} className={chip(f.cats.includes(c))} onClick={() => pickCat(c)}>
                     {CATEGORIES[c].emoji} {CATEGORIES[c].label}
                   </button>
                 )),
             )}
           </Row>
         )}
-        {styles.length > 0 && (
-          <Row label={`${CATEGORIES[f.cat as Category].label}類型`}>
-            {styles.map((s) => (
-              <button key={s} type="button" className={chip(f.style === s)} onClick={() => set({ style: f.style === s ? "" : s })}>{s}</button>
-            ))}
-          </Row>
-        )}
+        {!manyCats && styleRows}
 
-        <QuickFilters items={quick} picked={picked} n={list.length} loading={loading}>{moreRows}</QuickFilters>
+        <QuickFilters items={quick} picked={picked} n={list.length} loading={loading} open={panel} onOpen={setPanel} title={home ? "挑類別和條件" : "更多條件"} dirty={picked.length > 0 || (home && f.cats.length > 0)} onClear={clearPanel}>{moreRows}</QuickFilters>
         {f.zero && <p className="text-xs text-mute">「零門檻」＝條件裡沒有要消費、沒有要先加會員或下載 App、也不用預約，帶證件去就能拿。條件沒寫清楚的不算在內；出門前仍請看一下店家規定。</p>}
         {f.mine && <p className="text-xs text-mute">只列你在「我的生日 → 我的會員」標記過的 {members.size} 個品牌。</p>}
         {f.diet === "veg" && <p className="text-xs text-mute">「素食可」包含純素／蔬食品牌，以及官網或報導寫到有素食餐點的店；素食種類請向店家確認。</p>}
@@ -282,13 +304,33 @@ export default function OfferBrowser({ offers: all, party = false, initial = {},
       </div>
       {failed && <p role="status" className="rounded-2xl bg-warn-bg p-3 text-sm text-warn">分店位置暫時載入失敗，先列出全部品牌（沒有依距離篩選）。重新整理頁面可以再試一次。</p>}
       <h2 className="sr-only">優惠清單</h2>
-      <div data-tour="results" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {shown.map((o) => (
-          <OfferCard key={o.slug} o={o} near={near(o)} noBirthday={party && !f.hasBirthday} deals={deals?.[o.slug]} day={day} />
-        ))}
-      </div>
-      {list.length > shown.length && (
+      {groups.length > 0 && list.length > 0 ? (
+        <div data-tour="results">
+          <CatGroups groups={groups} card={card} />
+        </div>
+      ) : (
+        <div data-tour="results" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{shown.map(card)}</div>
+      )}
+      {!groups.length && list.length > shown.length && (
         <button type="button" onClick={() => setShowAll(true)} className="w-full rounded-2xl border border-oat-300 py-3 text-sm">看全部 {list.length} 個</button>
+      )}
+      {home && shareQuery && list.length > 0 && !f.mine && !loading && (
+        <ShareList
+          birthday
+          labels={[
+            ...f.cats.flatMap((c) => {
+              const mine = f.styles.filter((s) => s.startsWith(`${c}:`)).map((s) => s.slice(c.length + 1));
+              return mine.length ? mine : [CATEGORIES[c].label];
+            }),
+            ...quick.filter((x) => x.on).map((x) => x.label),
+            ...picked.map((x) => x.label),
+            f.q.trim() && `「${f.q.trim()}」`,
+          ]}
+          {...(f.cats[0] && { emoji: CATEGORIES[f.cats[0]].emoji })}
+          {...(!ctx.hasPos && !ctx.hasArea && { total: list.length })}
+          top={(groups.length ? groups.flatMap((g) => g.items.slice(0, Math.ceil(4 / groups.length))) : list).slice(0, 4).map((o) => ({ icon: CATEGORIES[o.category].emoji, name: o.brand, text: o.perks[0]?.text ?? "" }))}
+          path={`/?${shareQuery}`}
+        />
       )}
       {!list.length && !loading && (
         <div className="space-y-2 py-8 text-center text-sm text-mute">
@@ -318,10 +360,7 @@ export default function OfferBrowser({ offers: all, party = false, initial = {},
               <p className="text-xs">{relax[0].anywhere ? "這一帶還沒有收錄到，可以先看：" : "放寬條件就有："}</p>
               <div className="flex flex-wrap justify-center gap-2">
                 {relax.map((r) => (
-                  <button key={r.label} type="button" onClick={() => {
-                    set(r.patch);
-                    if (r.anywhere) clearWhere();
-                  }} className="rounded-full bg-accent px-4 py-2 font-medium text-on-accent">
+                  <button key={r.label} type="button" onClick={() => apply(r)} className="rounded-full bg-accent px-4 py-2 font-medium text-on-accent">
                     {r.label} <span>{r.n} 家</span>
                   </button>
                 ))}
@@ -343,7 +382,7 @@ export default function OfferBrowser({ offers: all, party = false, initial = {},
         </section>
       )}
 
-      {!loading && <Unplaced items={elsewhere} card={(o) => <OfferCard key={o.slug} o={o} near="位置未收錄" noBirthday={party && !f.hasBirthday} deals={deals?.[o.slug]} day={day} />} />}
+      {!loading && <Unplaced items={f.cats.length > 1 ? byCats(elsewhere, f.cats, (o) => o.category).flatMap((g) => g.items) : elsewhere} card={(o) => <OfferCard key={o.slug} o={o} near="位置未收錄" noBirthday={party && !f.hasBirthday} deals={deals?.[o.slug]} day={day} />} />}
 
       {f.room === "need" && maybeRoom.length > 0 && (
         <details className="rounded-3xl border border-dashed border-oat-300 p-4">

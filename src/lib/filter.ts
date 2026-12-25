@@ -1,18 +1,23 @@
 // 找優惠的篩選條件與篩選函式（篩選器與「幫我選」共用）
 import { searchKey } from "./drink-rules";
 import { distance } from "./geo";
-import { CATEGORIES, mayBeIn, costOf, GIFTS, giftKinds, isFood, isZeroBar, needsJoin, reqOf, scoreOf, TAGS, type Category, type GiftKind, type Offer, type Tag } from "./offers";
+import { CATEGORIES, mayBeIn, costOf, GIFTS, giftKinds, isFood, isZeroBar, needsJoin, reqOf, scoreOf, STYLES, TAGS, type Category, type GiftKind, type Offer, type Tag } from "./offers";
 import type { Row } from "./where";
 
-/** 優惠期間：""＝不限；day＝只限生日當天；near＝生日前後幾天（含當週）；month＝整個生日月都能用 */
-export type When = "" | "day" | "near" | "month";
+/** 優惠期間：day＝只限生日當天；near＝生日前後幾天（含當週）；month＝整個生日月都能用 */
+export type When = "day" | "near" | "month";
+/**
+ * 類別、類型、優惠種類、送什麼、期間都可以多選：同一組裡「符合其中一個就算」，不同組之間「都要符合」。
+ * 空的＝不限。
+ */
 export type F = {
   q: string;
-  cat: Category | "";
-  style: string;
-  tag: Tag | "";
-  gift: GiftKind | "";
-  when: When;
+  cats: Category[];
+  /** 「類別:類型」，例如 hotpot:麻辣鍋；只限制那個類別，不影響一起選的其他類別 */
+  styles: string[];
+  tags: Tag[];
+  gifts: GiftKind[];
+  whens: When[];
   diet: "" | "meat" | "veg";
   noAdvance: boolean;
   /** 零門檻：不用消費、不用先當會員、不用預約 */
@@ -32,7 +37,18 @@ export type F = {
 export type Sort = "" | "free" | "new";
 export const SORT_LABEL: Record<Sort, string> = { "": "推薦", free: "免消費優先", new: "最新收錄" };
 
-export const EMPTY: F = { q: "", cat: "", style: "", tag: "", gift: "", when: "", diet: "", noAdvance: false, zero: false, radius: 5, people: 0, budget: 0, room: "any", hasBirthday: true, mine: false, noTier: false, sort: "" };
+export const EMPTY: F = { q: "", cats: [], styles: [], tags: [], gifts: [], whens: [], diet: "", noAdvance: false, zero: false, radius: 5, people: 0, budget: 0, room: "any", hasBirthday: true, mine: false, noTier: false, sort: "" };
+
+/** 多選的開關：選了就拿掉，沒選就加上 */
+export const toggled = <T,>(list: readonly T[], x: T): T[] => (list.includes(x) ? list.filter((y) => y !== x) : [...list, x]);
+export const styleKey = (c: Category, s: string) => `${c}:${s}`;
+/** 拿掉某個類別時，它的類型也要一起拿掉，不然會留下看不見的條件 */
+export const withCats = (f: F, cats: Category[]): Pick<F, "cats" | "styles"> => ({ cats, styles: f.styles.filter((s) => cats.some((c) => s.startsWith(`${c}:`))) });
+
+/** 選了兩類以上：依類別分開列，順序照選的順序；0 家的也留著，才能告訴使用者「這一帶沒有」 */
+export function byCats<T, C extends string>(list: T[], cats: C[], of: (x: T) => C): { cat: C; items: T[] }[] {
+  return cats.map((cat) => ({ cat, items: list.filter((x) => of(x) === cat) }));
+}
 
 /** 地點相關：每個品牌離使用者多遠（公尺），或在不在選的地區 */
 export type Ctx = {
@@ -139,13 +155,15 @@ export const endedHits = (offers: Offer[], q: string) => (searchKey(q) ? offers.
 export function baseMatch(o: Offer, f: F, c: Ctx, place: "near" | "unknown" = "near"): boolean {
   if (o.expired) return false; // 活動期限已過：不列（品牌頁還看得到）
   if (!searchHit(o, f.q)) return false;
-  if (f.cat && o.category !== f.cat) return false;
-  if (f.style && !(o.styles ?? []).includes(f.style)) return false;
-  if (f.tag && !o.tags.includes(f.tag)) return false;
-  if (f.gift && !giftKinds(o).includes(f.gift)) return false;
-  if (f.when === "day" && !o.perks.some((p) => p.period === "day")) return false;
-  if (f.when === "near" && !o.perks.some((p) => p.period === "window" || p.period === "week")) return false;
-  if (f.when === "month" && !o.perks.some((p) => p.period === "month")) return false;
+  if (f.cats.length && !f.cats.includes(o.category)) return false;
+  const styles = f.styles.filter((s) => s.startsWith(`${o.category}:`));
+  if (styles.length && !styles.some((s) => o.styles?.includes(s.slice(o.category.length + 1)))) return false;
+  if (f.tags.length && !f.tags.some((t) => o.tags.includes(t))) return false;
+  if (f.gifts.length) {
+    const have = giftKinds(o);
+    if (!f.gifts.some((g) => have.includes(g))) return false;
+  }
+  if (f.whens.length && !f.whens.some((w) => o.perks.some((p) => (w === "near" ? p.period === "window" || p.period === "week" : p.period === w)))) return false;
   if (f.diet === "veg" && o.diet !== "veg" && o.diet !== "veg-option") return false;
   if (f.diet === "meat" && (!isFood(o) || o.diet === "veg")) return false;
   if (f.noAdvance && needsJoin(o)) return false;
@@ -197,11 +215,11 @@ export const placeUnknown = (offers: Offer[], f: F, c: Ctx) => offers.filter((o)
 /** 每種「送什麼」在目前其他條件下有幾家：按鈕上的數字＝點下去會看到的家數 */
 export function giftCounts(offers: Offer[], f: F, c: Ctx): Map<GiftKind, number> {
   const m = new Map<GiftKind, number>();
-  for (const o of filterOffers(offers, { ...f, gift: "" }, c)) for (const g of giftKinds(o)) m.set(g, (m.get(g) ?? 0) + 1);
+  for (const o of filterOffers(offers, { ...f, gifts: [] }, c)) for (const g of giftKinds(o)) m.set(g, (m.get(g) ?? 0) + 1);
   return m;
 }
 
-const WHEN_LABEL: Record<Exclude<When, "">, string> = { day: "只限生日當天", near: "生日前後幾天", month: "整個生日月" };
+export const WHEN_LABEL: Record<When, string> = { day: "只限生日當天", near: "生日前後幾天", month: "整個生日月" };
 export type Relax = { label: string; patch: Partial<F>; n: number; /** 連地點一起拿掉（看全台灣） */ anywhere?: true };
 /**
  * 一家都沒有時的建議，附上會有幾家：
@@ -213,11 +231,11 @@ export function relaxOptions(offers: Offer[], f: F, c: Ctx, radii: number[] = []
   const knobs: { name: string; label: string; patch: Partial<F> }[] = [];
   const drop = (name: string, patch: Partial<F>, label = `拿掉「${name}」`) => knobs.push({ name, label, patch });
   if (f.q.trim()) drop(`搜尋「${f.q.trim()}」`, { q: "" }, `清掉搜尋「${f.q.trim()}」`);
-  if (f.style) drop(f.style, { style: "" });
-  if (f.cat && !lockCat) drop(CATEGORIES[f.cat].label, { cat: "", style: "" }, "不限類別");
-  if (f.tag) drop(TAGS[f.tag].label, { tag: "" });
-  if (f.gift) drop(GIFTS[f.gift].label, { gift: "" });
-  if (f.when) drop(WHEN_LABEL[f.when], { when: "" });
+  if (f.styles.length) drop(f.styles.map((s) => s.slice(s.indexOf(":") + 1)).join("、"), { styles: [] });
+  if (f.cats.length && !lockCat) drop("類別", { cats: [], styles: [] }, "不限類別");
+  if (f.tags.length) drop(f.tags.map((t) => TAGS[t].label).join("、"), { tags: [] });
+  if (f.gifts.length) drop(f.gifts.map((g) => GIFTS[g].label).join("、"), { gifts: [] });
+  if (f.whens.length) drop(f.whens.map((w) => WHEN_LABEL[w]).join("、"), { whens: [] });
   if (f.diet) drop(f.diet === "veg" ? "素食可" : "葷食", { diet: "" });
   if (f.noAdvance) drop("不用先加入會員", { noAdvance: false });
   if (f.zero) drop("零門檻", { zero: false });
@@ -263,4 +281,53 @@ export function relaxOptions(offers: Offer[], f: F, c: Ctx, radii: number[] = []
 }
 
 /** 沒有壽星時看不到的優惠條件：一起清掉，不然會被看不見的條件擋住 */
-export const NO_BIRTHDAY: Partial<F> = { hasBirthday: false, tag: "", gift: "", when: "", noAdvance: false, zero: false, noTier: false, mine: false };
+export const NO_BIRTHDAY: Partial<F> = { hasBirthday: false, tags: [], gifts: [], whens: [], noAdvance: false, zero: false, noTier: false, mine: false };
+
+/* ───────── 篩選條件 ↔ 網址：重新整理、按上一頁、把網址傳給朋友，條件都還在 ───────── */
+
+const list = <T extends string>(v: string | null, ok: (x: string) => boolean) => [...new Set((v ?? "").split(",").filter(ok))] as T[];
+/** 網址（?cat=hotpot,japanese&tag=gift&gift=cake&diet=veg&q=…）→ 條件；看不懂的忽略 */
+export function readUrl(search: string): Partial<F> {
+  const u = new URLSearchParams(search);
+  const out: Partial<F> = {};
+  const cats = list<Category>(u.get("cat"), (c) => Object.hasOwn(CATEGORIES, c));
+  if (cats.length) out.cats = cats;
+  const styles = list<string>(u.get("style"), (s) => {
+    const [c, ...r] = s.split(":");
+    return (!u.get("cat") || cats.includes(c as Category)) && Boolean(STYLES[c as Category]?.includes(r.join(":")));
+  });
+  if (styles.length) out.styles = styles;
+  const tags = list<Tag>(u.get("tag"), (t) => Object.hasOwn(TAGS, t));
+  if (tags.length) out.tags = tags;
+  const gifts = list<GiftKind>(u.get("gift"), (g) => Object.hasOwn(GIFTS, g));
+  if (gifts.length) out.gifts = gifts;
+  const whens = list<When>(u.get("when"), (w) => Object.hasOwn(WHEN_LABEL, w));
+  if (whens.length) out.whens = whens;
+  const diet = u.get("diet");
+  if (diet === "veg" || diet === "meat") out.diet = diet;
+  for (const [k, p] of FLAGS) if (u.get(p) === "1") out[k] = true;
+  const sort = u.get("sort");
+  if (sort === "free" || sort === "new") out.sort = sort;
+  const km = Number(u.get("km") ?? "x");
+  if (Number.isInteger(km) && km >= 0 && km <= 100) out.radius = km;
+  if (u.get("q")) out.q = u.get("q")!.slice(0, 60);
+  return out;
+}
+const FLAGS = [["zero", "zero"], ["noAdvance", "nojoin"], ["noTier", "notier"], ["mine", "mine"]] as const;
+/** 條件 → 網址；只寫跟預設不一樣的，網址才短。認得的參數以外（utm 之類）原樣留著 */
+export function writeUrl(f: F, base: F, search = ""): string {
+  const u = new URLSearchParams(search);
+  const put = (k: string, v: string) => (v ? u.set(k, v) : u.delete(k));
+  const diff = <T,>(a: T[], b: T[]) => (JSON.stringify(a) === JSON.stringify(b) ? "" : a.join(","));
+  put("cat", diff(f.cats, base.cats));
+  put("style", diff(f.styles, base.styles));
+  put("tag", diff(f.tags, base.tags));
+  put("gift", diff(f.gifts, base.gifts));
+  put("when", diff(f.whens, base.whens));
+  put("diet", f.diet);
+  for (const [k, p] of FLAGS) put(p, f[k] ? "1" : "");
+  put("sort", f.sort === base.sort ? "" : f.sort);
+  put("km", f.radius === base.radius ? "" : String(f.radius));
+  put("q", f.q.trim());
+  return u.toString().replace(/%2C/g, ",").replace(/%3A/g, ":");
+}

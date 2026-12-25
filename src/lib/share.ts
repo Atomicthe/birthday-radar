@@ -43,7 +43,7 @@ export function articleCardSpec(
 
 /** 開頭的 emoji 拆出來（字卡上當作項目符號） */
 export function splitEmoji(s: string): { icon?: string; text: string } {
-  const m = s.match(/^\s*((?:\p{Extended_Pictographic}|\p{Regional_Indicator})(?:\uFE0F|\u200D(?:\p{Extended_Pictographic})|\p{Emoji_Modifier})*)\s*/u);
+  const m = s.match(/^\s*((?:\p{Extended_Pictographic}|\p{Regional_Indicator}|[\d#*](?=\uFE0F?\u20E3))(?:\uFE0F|\u20E3|\u200D(?:\p{Extended_Pictographic})|\p{Emoji_Modifier})*)\s*/u);
   return m ? { icon: m[1], text: s.slice(m[0].length) } : { text: s.trim() };
 }
 
@@ -59,6 +59,15 @@ export function dealCardSpec(b: DealBrand, deals: Deal[]): CardSpec {
   const lines: CardSpec["lines"] = deals.slice(0, 4).map((d) => ({ icon: DEAL_KIND[d.kind].emoji, text: `${d.text}${d.until && !d.guess ? `（到 ${md(d.until)}）` : ""}` }));
   if (deals.length > 4) lines.push({ icon: "➕", text: `還有 ${deals.length - 4} 則優惠` });
   return { tone: ["#2f6f73", "#d69a3a"], emoji: dealCat(b.cat).emoji, kicker: isShop(b.cat) ? `${dealCat(b.cat).label}優惠` : "餐廳優惠", title: b.name, lines, path: isShop(b.cat) ? "/market" : b.slug ? `/brand/${b.slug}` : "/deals" };
+}
+
+/** 篩選後的清單：前幾家＋還有幾家，連結打開就是同一組條件 */
+export function listCardSpec(x: { labels: string[]; emoji?: string; birthday: boolean; /** 有設地點時不寫家數：朋友那邊的距離不一樣 */ total?: number; top: { icon: string; name: string; text: string }[]; path: string }): CardSpec {
+  const what = x.birthday ? "壽星優惠" : "優惠";
+  const lines: CardSpec["lines"] = x.top.slice(0, 4).map((t) => ({ icon: t.icon, text: cutTo(`${t.name}：${t.text}`, 40) }));
+  if (x.total && x.total > lines.length) lines.push({ icon: "➕", text: `還有 ${x.total - lines.length} 家` });
+  const names = x.labels.slice(0, 3).join("＋") + (x.labels.length > 3 ? "…" : "");
+  return { tone: x.birthday ? ["#c4603a", "#e0a03a"] : ["#2f6f73", "#d69a3a"], emoji: x.emoji ?? (x.birthday ? "🎂" : "🍽️"), kicker: x.total ? `${x.total} 家${what}` : what, title: names || `${what}清單`, lines, path: x.path };
 }
 
 const WD = "日一二三四五六";

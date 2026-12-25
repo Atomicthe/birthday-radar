@@ -164,8 +164,8 @@ test("頁面：今天能用、最後一天、沒寫期限、篩選與搜尋", ()
   assert.deepEqual(ids(), ["1", "3", "4"]); // 過期的不列；還沒開始的排最後
   assert.deepEqual(ids({ today: true }), ["1", "3"]);
   assert.deepEqual(ids({ noMember: true }), ["1", "4"]);
-  assert.deepEqual(ids({ kind: "second" }), ["4"]);
-  assert.deepEqual(ids({ cat: "store" }), ["4"]);
+  assert.deepEqual(ids({ kinds: ["second"] }), ["4"]);
+  assert.deepEqual(ids({ cats: ["store"] }), ["4"]);
   assert.deepEqual(ids({ q: "火鍋" }), ["1"]);
   assert.deepEqual(ids({ q: "大薯" }), ["3"]);
   assert.deepEqual([deal({ id: "x" }), deal({ id: "y", until: TODAY }), deal({ id: "z", from: "2026-12-30" })].sort(byUrgency(TODAY)).map((d) => d.id), ["y", "x", "z"]);

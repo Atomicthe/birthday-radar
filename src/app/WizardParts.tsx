@@ -48,7 +48,7 @@ export function WizHead({ n, onBack }: { n: number; onBack?: () => void }) {
 }
 
 export type WizOpt = { key: string; emoji: string; label: string; href?: string; n: number };
-export function WizCards<T extends WizOpt>({ options, onPick, onLeave }: { options: T[]; onPick: (o: T) => void; onLeave: () => void }) {
+export function WizCards<T extends WizOpt>({ options, onPick, onLeave, chosen }: { options: T[]; onPick: (o: T) => void; onLeave: () => void; /** 可以多選的題目：目前選了哪些 */ chosen?: string[] }) {
   const box = "wiz-card flex flex-col items-start gap-1 rounded-3xl border border-oat-300 bg-card p-4 text-left";
   return (
     <div className="grid grid-cols-2 gap-2.5">
@@ -60,7 +60,8 @@ export function WizCards<T extends WizOpt>({ options, onPick, onLeave }: { optio
             <span className="text-[11px] text-mute">換一頁 →</span>
           </Link>
         ) : (
-          <button key={o.key} type="button" onClick={() => onPick(o)} className={box}>
+          <button key={o.key} type="button" aria-pressed={chosen ? chosen.includes(o.key) : undefined} onClick={() => onPick(o)} className={`${box} relative ${chosen?.includes(o.key) ? "border-accent bg-accent-50 ring-1 ring-accent" : ""}`}>
+            {chosen?.includes(o.key) && <span aria-hidden className="absolute right-3 top-3 flex h-5 w-5 items-center justify-center rounded-full bg-accent text-xs font-bold text-on-accent">✓</span>}
             <span className="text-3xl">{o.emoji}</span>
             <span className="font-semibold">{o.label}</span>
             <span className="text-[11px] text-mute">{o.n} 家</span>
@@ -68,5 +69,14 @@ export function WizCards<T extends WizOpt>({ options, onPick, onLeave }: { optio
         ),
       )}
     </div>
+  );
+}
+
+/** 多選題的下一步：沒選＝都可以 */
+export function WizNext({ n, picked, onNext }: { n: number; picked: number; onNext: () => void }) {
+  return (
+    <button type="button" onClick={onNext} className="w-full rounded-2xl bg-accent py-3 font-semibold text-on-accent">
+      {picked ? `選好了（${picked} 類，${n} 家）→` : "都可以，下一題 →"}
+    </button>
   );
 }

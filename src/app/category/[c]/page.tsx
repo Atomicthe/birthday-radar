@@ -48,6 +48,11 @@ export default async function CategoryPage({ params }: { params: Promise<{ c: st
           🎂 <b>找附近的蛋糕店</b>（含沒有壽星優惠的） <span className="ml-auto text-accent">→</span>
         </Link>
       )}
+      {list.length > 0 && (
+        <Link href={`/?cat=${c}`} className="inline-block rounded-full border border-dashed border-oat-300 px-3 py-1.5 text-sm transition hover:border-accent">
+          ➕ 跟其他類別一起看
+        </Link>
+      )}
       {!list.length && <p className="text-sm text-mute">這個類別還在整理中，每天自動更新。</p>}
       {list.length > 0 && <OfferBrowser offers={list} lockCat />}
     </div>
