@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { showConditions } from "@/lib/conditions";
 import { daysBetween, fmt, loadBirthday, pendingTodos, todosFor, type Birthday } from "@/lib/birthday";
 import { buildIcs, downloadIcs } from "@/lib/ics";
 import { periodLabel, reqOf, type Offer } from "@/lib/offers";
@@ -75,7 +76,7 @@ export default function MyPlan({ offers }: { offers: Offer[] }) {
     const events = byDay.map(([k, list]) => ({
       date: fromKey(k),
       title: `🎂 壽星行程：${list.map((i) => i.o.brand).join("、")}`,
-      desc: list.map((i) => `${i.o.brand}：${i.perk.text}（${periodLabel(i.perk)}）${i.o.conditions.length ? `\n條件：${i.o.conditions.join("、")}` : ""}`).join("\n\n") + "\n\n記得帶證件。優惠以官方公告為準。",
+      desc: list.map((i) => `${i.o.brand}：${i.perk.text}（${periodLabel(i.perk)}）${showConditions(i.o.conditions).length ? `\n條件：${showConditions(i.o.conditions).join("、")}` : ""}`).join("\n\n") + "\n\n記得帶證件。優惠以官方公告為準。",
     }));
     downloadIcs(buildIcs(upcomingTodos, plan.bd, events), "我的生日月攻略.ics");
   };
@@ -103,7 +104,7 @@ export default function MyPlan({ offers }: { offers: Offer[] }) {
         {head}
         <div className="flex flex-wrap gap-2 text-xs">
           <button type="button" onClick={exportIcs} className="rounded-full bg-accent px-3 py-1.5 font-medium text-on-accent">📅 整個月加到行事曆</button>
-          {ok.length > 0 && <ShareCard spec={planCardSpec(plan.bd, ok, upcomingTodos, isClaimed)} label="📤 分享攻略" mode="text" />}
+          {ok.length > 0 && <ShareCard spec={planCardSpec(plan.bd, ok, upcomingTodos, isClaimed, lateTodos)} label="📤 分享攻略" mode="text" />}
         </div>
       </div>
       <p className="text-xs text-mute">共 {picked.length} 家・一天最多排 2 家，離生日近的、週末優先。日子可以自己改（只能選優惠能用的日子）。</p>

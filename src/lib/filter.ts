@@ -1,5 +1,6 @@
 // 找優惠的篩選條件與篩選函式（篩選器與「幫我選」共用）
 import { searchKey } from "./drink-rules";
+import { nameHit, similarNames, wantsVeg, wordHit } from "./near-names";
 import { distance } from "./geo";
 import { CATEGORIES, mayBeIn, costOf, GIFTS, giftKinds, isFood, isZeroBar, needsJoin, reqOf, scoreOf, STYLES, TAGS, type Category, type GiftKind, type Offer, type Tag } from "./offers";
 import type { Row } from "./where";
@@ -61,6 +62,8 @@ export type Ctx = {
   party: boolean;
   /** 我已經是會員的品牌（只存在這台裝置） */
   members?: Set<string>;
+  /** 今天（YYYY-MM-DD）：過期的往後排。沒給就用現在 */
+  day?: string;
 };
 
 /** 依地點算出每個品牌的最近分店、在不在選的地區、哪些還不知道分店位置（純計算，畫面和測試共用） */
@@ -120,34 +123,13 @@ export const hasZeroBar = (offers: Offer[]) => offers.filter((o) => !o.expired &
 /** 搜尋：2＝品牌名（集團、別名）對得上；1＝打的是類別、類型或優惠內容（「火鍋」「蛋糕」「壽喜燒」）；0＝都沒有 */
 export function searchHit(o: Offer, q: string): 0 | 1 | 2 {
   const kw = searchKey(q);
-  if (!kw || [o.brand, o.group ?? "", ...(o.aliases ?? [])].some((n) => searchKey(n).includes(kw))) return 2;
+  if (!kw || nameHit([o.brand, o.group ?? "", ...(o.aliases ?? [])], q)) return 2;
   if ([...kw].length < 2) return 0;
-  return [CATEGORIES[o.category]?.label ?? "", CATEGORIES[o.category]?.seo ?? "", ...(o.styles ?? []), ...o.perks.map((p) => p.text)].some((t) => searchKey(t).includes(kw)) ? 1 : 0;
+  if (wantsVeg(q)) return o.diet === "veg" || o.diet === "veg-option" ? 1 : 0;
+  return wordHit([CATEGORIES[o.category]?.label ?? "", CATEGORIES[o.category]?.seo ?? "", ...(o.styles ?? []), ...o.perks.map((p) => p.text)], q) ? 1 : 0;
 }
-/** 打錯字（響食天堂、築肩）：找字最像的品牌名，最多 3 個。要有一半以上的字一樣，而且至少 2 個字、順序也對 */
-export function nearNames(offers: Offer[], q: string): string[] {
-  const kw = [...searchKey(q)];
-  const han = /\p{Script=Han}/u.test(q);
-  if (kw.length < (han ? 2 : 4)) return [];
-  const common = (name: string) => {
-    // 最長共同子序列
-    const b = [...searchKey(name)];
-    let row = new Array<number>(b.length + 1).fill(0);
-    for (const x of kw) {
-      const next = [0];
-      for (let j = 0; j < b.length; j++) next.push(x === b[j] ? row[j] + 1 : Math.max(row[j + 1], next[j]));
-      row = next;
-    }
-    return row[b.length];
-  };
-  const need = Math.max(2, Math.ceil(kw.length * (han ? 0.6 : 0.8)));
-  return offers
-    .map((o) => ({ b: o.brand, n: Math.max(...[o.brand, ...(o.aliases ?? [])].map(common)) }))
-    .filter((x) => x.n >= need)
-    .sort((a, b) => b.n - a.n || a.b.length - b.b.length)
-    .slice(0, 3)
-    .map((x) => x.b);
-}
+/** 打錯字：找字最像的品牌名 */
+export const nearNames = (offers: Offer[], q: string) => similarNames(offers.map((o) => ({ name: o.brand, aliases: o.aliases })), q);
 /** 名字對得上、但活動已經結束的品牌：搜尋時要告訴使用者「有這家，只是這一檔結束了」 */
 export const endedHits = (offers: Offer[], q: string) => (searchKey(q) ? offers.filter((o) => o.expired && searchHit(o, q) === 2) : []);
 
@@ -184,7 +166,7 @@ export function baseMatch(o: Offer, f: F, c: Ctx, place: "near" | "unknown" = "n
 
 export function filterOffers(offers: Offer[], f: F, c: Ctx): Offer[] {
   const out = offers.filter((o) => baseMatch(o, f, c) && (f.room !== "need" || hasRoom(o)));
-  const today = new Date();
+  const today = c.day ? new Date(`${c.day}T12:00:00+08:00`) : new Date();
   const score = new Map(out.map((o) => [o.slug, scoreOf(o, today)]));
   const byScore = (a: Offer, b: Offer) => (score.get(b.slug) ?? 0) - (score.get(a.slug) ?? 0);
   const byDist = (a: Offer, b: Offer) => (c.dist.get(a.slug) ?? 1e12) - (c.dist.get(b.slug) ?? 1e12);

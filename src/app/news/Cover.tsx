@@ -1,3 +1,4 @@
+import { coverLines, coverText, LINE, widthOf } from "@/lib/cover";
 import type { ArticleCard } from "@/lib/data";
 
 // 文章封面：程式畫的（不是圖片檔），直接嵌在網頁裡，不多花流量、沒有版權問題
@@ -9,11 +10,15 @@ export const TONE: Record<ArticleCard["kind"], [string, string]> = {
   prep: ["#3a6ea5", "#6fb1c9"],
 };
 
-export default function Cover({ a, small = false }: { a: Pick<ArticleCard, "kind" | "cover" | "slug">; small?: boolean }) {
+export default function Cover({ a, small = false }: { a: Pick<ArticleCard, "kind" | "cover" | "slug" | "title">; small?: boolean }) {
   const [c1, c2] = TONE[a.kind] ?? TONE.daily;
   const id = `g-${a.slug}`;
+  const lines = coverLines(coverText(a.cover.headline, a.title));
+  // 字多就縮小，不要切掉
+  const size = Math.round((small ? 92 : 84) * Math.min(1, LINE / Math.max(1, ...lines.map(widthOf))));
+  const sub = widthOf(a.cover.sub) <= 18 ? a.cover.sub : `${[...a.cover.sub].slice(0, 16).join("")}…`;
   return (
-    <svg viewBox="0 0 1200 630" role="img" aria-label={`${a.cover.kicker}：${a.cover.headline}`} className="block h-auto w-full">
+    <svg viewBox="0 0 1200 630" role="img" aria-label={`${a.cover.kicker}：${lines.join(" ")}`} className="block h-auto w-full">
       <defs>
         <linearGradient id={id} x1="0" y1="0" x2="1" y2="1">
           <stop offset="0" stopColor={c1} />
@@ -30,17 +35,14 @@ export default function Cover({ a, small = false }: { a: Pick<ArticleCard, "kind
       <text x="105" y="127" fontSize="40" fontWeight="800" fill={c1} fontFamily="system-ui, 'Noto Sans TC', 'Microsoft JhengHei', sans-serif">
         {a.cover.kicker}
       </text>
-      <text x="70" y="300" fontSize={small ? 92 : 84} fontWeight="900" fill="#fff" fontFamily="system-ui, 'Noto Sans TC', 'Microsoft JhengHei', sans-serif">
-        {[...a.cover.headline].slice(0, 8).join("")}
-      </text>
-      {[...a.cover.headline].length > 8 && (
-        <text x="70" y="400" fontSize={small ? 92 : 84} fontWeight="900" fill="#fff" fontFamily="system-ui, 'Noto Sans TC', 'Microsoft JhengHei', sans-serif">
-          {[...a.cover.headline].slice(8, 16).join("")}
+      {lines.map((l, n) => (
+        <text key={n} x="70" y={(lines.length > 1 ? 300 : 340) + n * 104} fontSize={size} fontWeight="900" fill="#fff" fontFamily="system-ui, 'Noto Sans TC', 'Microsoft JhengHei', sans-serif">
+          {l}
         </text>
-      )}
+      ))}
       {!small && (
         <text x="70" y="510" fontSize="40" fill="#fff" opacity="0.92" fontFamily="system-ui, 'Noto Sans TC', 'Microsoft JhengHei', sans-serif">
-          {a.cover.sub}
+          {sub}
         </text>
       )}
       <text x="70" y="580" fontSize="30" fill="#fff" opacity="0.8" fontFamily="system-ui, 'Noto Sans TC', 'Microsoft JhengHei', sans-serif">

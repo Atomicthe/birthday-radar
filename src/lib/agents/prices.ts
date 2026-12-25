@@ -165,6 +165,19 @@ export async function checkPlaza(state: MarketState, today: string, timeLeft: ()
 }
 
 /** 給頁面用：太久沒讀到的分類不列；同一個商品出現在兩類只留一個 */
+/**
+ * 價格是不是讀不到了：官網改版時舊價格會先留著，沒人看後台就不會發現，等到滿 8 天整批消失才知道。
+ * 全聯：檔期過了 2 天還沒有新的；萬家福：有分類超過 6 天沒讀成功（正常 3 天一次）。
+ */
+export function priceTrouble(state: MarketState, today: string): { id: string; text: string }[] {
+  const out: { id: string; text: string }[] = [];
+  const px = state.pxmart;
+  if (px?.until && daysSince(px.until, today) > 2) out.push({ id: "pxmart", text: `全聯：上一檔 ${px.until} 就結束了，新的一檔還讀不到（${px.note ?? "沒有錯誤訊息"}）` });
+  const late = PLAZA_CATS.filter((c) => state.plaza?.cats?.[c.id]?.at && daysSince(state.plaza.cats[c.id].at, today) > 6);
+  if (late.length) out.push({ id: "plaza", text: `萬家福線上購物：${late.length} 類超過 6 天沒讀到（${state.plaza!.cats![late[0].id].note ?? "沒有錯誤訊息"}），滿 ${KEEP_DAYS} 天就不會再顯示` });
+  return out;
+}
+
 export async function loadPlaza(state: MarketState, today: string): Promise<{ items: MarketItem[]; at: string } | null> {
   const cats = state.plaza?.cats ?? {};
   const ok = PLAZA_CATS.filter((c) => daysSince(cats[c.id]?.at, today) <= KEEP_DAYS);
@@ -179,7 +192,10 @@ export async function loadPlaza(state: MarketState, today: string): Promise<{ it
 export function linkPrices(px: MarketItem[], plaza: MarketItem[]): { px: MarketItem[]; plaza: MarketItem[] } {
   const all = addUnits([...px, ...plaza]);
   const find = finder(plaza);
-  const hits = all.slice(0, px.length).map((i) => ({ i, ...find(i) }));
+  const hits = all.slice(0, px.length).map((i) => {
+    const h = find(i);
+    return h.same && vague(i, h.same) ? { i } : { i, ...h };
+  });
   // 好幾個都配到同一個時只留最像的：已經有「山藥黑芝麻糊」，「黑芝麻糊」就不是它
   const best = new Map<string, number>();
   for (const h of hits) if (h.same) best.set(h.same.id!, Math.max(best.get(h.same.id!) ?? 0, h.score ?? 0));
@@ -188,6 +204,11 @@ export function linkPrices(px: MarketItem[], plaza: MarketItem[]): { px: MarketI
     plaza: all.slice(px.length).map(({ z, ...i }) => ({ ...i, ...(z && !told(i.n, z) && { z: packText(z) }) })),
   };
 }
+/**
+ * 線上賣「一組 105 元」卻沒寫一組幾瓶，全聯一瓶平均 26 元：多半是 4 瓶一組，不是便宜 75%。
+ * 分不出來的不當同款，寧可少比一項也不要寫錯。
+ */
+const vague = (i: MarketItem, m: MarketItem) => /^[組箱串件]$/.test(m.u) && !m.z && m.u !== i.u && i.p / m.p < 0.6;
 /** 品名已經把總量寫清楚了，就不用再附規格（只寫「200ml」但一組 6 瓶的還是要附） */
 function told(n: string, z: string): boolean {
   const [a, b] = [sizeOf(n), mergeSize(n, z)];

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useId, useState } from "react";
+import { showConditions } from "@/lib/conditions";
 import { daysBetween, fmt, TODO_KIND, type TodoItem } from "@/lib/birthday";
 import { periodLabel, type Offer } from "@/lib/offers";
 import { mapsUrl } from "./OfferCard";
@@ -10,7 +11,7 @@ const SHOWN = 4; // 每類先列幾件
 const BRANDS = 5; // 每件先列幾個品牌
 
 /** 點品牌名稱在原地展開：送什麼、要怎麼準備、條件；要看分店才另外去品牌頁 */
-function BrandPeek({ o, id }: { o: Offer; id: string }) {
+export function BrandPeek({ o, id }: { o: Offer; id: string }) {
   const link = "rounded-full border border-oat-300 bg-card px-3 py-1.5";
   return (
     <div id={id} className="space-y-2.5 rounded-2xl bg-oat-200/60 p-3 text-[13px] leading-relaxed">
@@ -22,7 +23,7 @@ function BrandPeek({ o, id }: { o: Offer; id: string }) {
         {(o.advance ?? []).map((a, i) => (
           <li key={`a${i}`} className="flex gap-1.5"><span aria-hidden>⏰</span><span className="min-w-0 [overflow-wrap:anywhere]"><b>先做</b>：{a.what}</span></li>
         ))}
-        {o.conditions.map((c, i) => (
+        {showConditions(o.conditions).map((c, i) => (
           <li key={`c${i}`} className="flex gap-1.5 text-mute"><span aria-hidden>📌</span><span className="min-w-0 [overflow-wrap:anywhere]">{c}</span></li>
         ))}
       </ul>

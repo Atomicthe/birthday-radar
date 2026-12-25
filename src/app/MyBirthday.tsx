@@ -2,11 +2,13 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { daysBetween, doneTodos, fmtFull, loadBirthday, nextBirthday, pendingTodos, saveBirthday, todoItems, todosFor, type Birthday, type TodoItem } from "@/lib/birthday";
+import { daysBetween, doneTodos, fmt, fmtFull, loadBirthday, nextBirthday, pendingTodos, saveBirthday, todoItems, todosFor, type Birthday, type TodoItem } from "@/lib/birthday";
 import { buildIcs, downloadIcs } from "@/lib/ics";
 import { useMembers } from "@/lib/mine";
+import { birthMonthNow, usableNow } from "@/lib/usable-now";
 import type { Offer } from "@/lib/offers";
 import TodoGroups, { TodoRow } from "./TodoGroups";
+import UsableNow from "./UsableNow";
 
 /** compact：首頁用的精簡版 */
 export default function MyBirthday({ offers, compact = false }: { offers: Offer[]; compact?: boolean }) {
@@ -32,8 +34,9 @@ export default function MyBirthday({ offers, compact = false }: { offers: Offer[
     const today = new Date();
     const bd = nextBirthday(b, today);
     const todos = todosFor(b, offers, today);
-    return { today, bd, todos, left: daysBetween(today, bd) };
+    return { today, bd, todos, left: daysBetween(today, bd), month: birthMonthNow(b, today) };
   }, [b, offers]);
+  const now = useMemo(() => (b && !compact ? usableNow(b, offers, members) : null), [b, offers, members, compact]);
 
   if (!ready) return <div className="h-[170px] animate-pulse rounded-2xl bg-oat-200/60" />;
 
@@ -70,7 +73,7 @@ export default function MyBirthday({ offers, compact = false }: { offers: Offer[
     );
   }
 
-  const { bd, todos, left, today } = info;
+  const { bd, todos, left, today, month } = info;
   // 已經是會員的不用再提醒，也不算「來不及」
   const pending = pendingTodos(todos, members);
   const upcoming = pending.filter((t) => daysBetween(today, t.date) >= 0);
@@ -83,8 +86,10 @@ export default function MyBirthday({ offers, compact = false }: { offers: Offer[
     <section className="space-y-4 rounded-2xl border border-accent/30 bg-accent-50 p-5">
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
-          <p className="text-sm text-mute">你的生日 {b.m}/{b.d}</p>
-          <p className="text-2xl font-bold">{left === 0 ? "就是今天！生日快樂 🎉" : <>還有 <span className="text-accent">{left}</span> 天</>}</p>
+          <p className="text-sm text-mute">你的生日 {b.m}/{b.d}{month?.passed && "，生日月還沒過完"}</p>
+          <p className="text-2xl font-bold">
+            {left === 0 ? "就是今天！生日快樂 🎉" : month?.passed ? <>優惠還能用 <span className="text-accent">{daysBetween(today, month.end) + 1}</span> 天</> : <>還有 <span className="text-accent">{left}</span> 天</>}
+          </p>
         </div>
         <div className="flex gap-2 text-xs">
           <button
@@ -100,15 +105,24 @@ export default function MyBirthday({ offers, compact = false }: { offers: Offer[
         </div>
       </div>
 
+      {/* 首頁只放一行：有壽星、沒有壽星兩邊看起來一樣 */}
+      {compact && month && (
+        <Link href="/me#now" prefetch={false} className="flex items-center justify-between gap-2 rounded-2xl border border-oat-300/70 bg-card px-4 py-3 text-sm transition hover:border-accent">
+          <span>🎉 <b>生日月到 {fmt(month.end)}</b>，看現在就能用的優惠</span>
+          <span aria-hidden className="text-accent">→</span>
+        </Link>
+      )}
+      {now && now.direct.length + now.join.length > 0 && <UsableNow direct={now.direct} join={now.join} today={today} />}
+
       <div className="space-y-3">
         <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-          <h2 className="font-bold">⏰ 要提前做的事</h2>
+          <h2 className="font-bold">⏰ {month?.passed ? "下一次生日要" : "要"}提前做的事</h2>
           <p className="text-xs text-mute">
             還有 <b className="text-ink">{items.length}</b> 件{done.length > 0 && <>・已完成 <b className="text-leaf">{done.length}</b> 件</>}
           </p>
         </div>
         {!items.length ? (
-          <p className="rounded-2xl bg-card p-4 text-sm text-mute">{done.length ? "🎉 該準備的都做完了，等生日去領就好。" : "目前沒有需要提前準備的事。"}</p>
+          <p className="rounded-2xl bg-card p-4 text-sm text-mute">{done.length ? "🎉 該準備的都做完了，等生日去領就好。" : left === 0 || (now && now.direct.length > 0) ? "不用再準備了，直接去用就好。" : "目前沒有需要提前準備的事。"}</p>
         ) : compact ? (
           <ul className="divide-y divide-oat-300/50 rounded-2xl border border-oat-300/70 bg-card px-4 py-1">
             {items.slice(0, 3).map((t) => (

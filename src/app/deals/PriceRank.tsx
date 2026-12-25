@@ -3,11 +3,12 @@
 import { useMemo, useState } from "react";
 import { unitNote } from "@/lib/compare";
 import { itemEmoji } from "@/lib/item-emoji";
-import { GROUPS, itemUrl, offPercent, priceText, type GroupKey } from "@/lib/market";
+import { findItems, GROUPS, itemUrl, offPercent, priceText, type GroupKey } from "@/lib/market";
 import type { PriceBook } from "@/lib/market-client";
 import { foldSame, priceLive, type Priced } from "@/lib/my-items";
 import { chip } from "../FilterParts";
-import { Failed, Hot, Loading, md, Name, Note, Rank, Shop, usePrices, yuan } from "./Compare";
+import SearchBox from "../SearchBox";
+import { Failed, Fresh, Hot, Loading, md, Name, Note, Rank, Shop, usePrices, yuan } from "./Compare";
 import { ItemButtons } from "./ItemButtons";
 
 /** 價差排行：跟原價比（線上標的原價）、跟別家比（兩家都有的同款） */
@@ -82,15 +83,19 @@ function GapRow({ x, more, n }: { x: Gap; more: Gap[]; n: number }) {
   );
 }
 
-export default function PriceRank({ day }: { day: string }) {
-  const { data, failed } = usePrices(true);
-  const [mode, setMode] = useState<"was" | "other">("was");
+export default function PriceRank({ day, start = "was" }: { day: string; /** 一開始跟什麼比 */ start?: "was" | "other" }) {
+  const { data, failed, retry } = usePrices(true);
+  const [mode, setMode] = useState<"was" | "other">(start);
   const [by, setBy] = useState<By>("off");
   const [side, setSide] = useState<Side>("");
   const [g, setG] = useState<GroupKey | "">("");
+  const [q, setQ] = useState("");
   const [n, setN] = useState(FIRST);
   const all = useMemo(() => (!data ? [] : mode === "was" ? fromList(data, day) : fromOther(data, day)), [data, day, mode]);
-  const mine = useMemo(() => all.filter((x) => !g || x.i.c === g), [all, g]);
+  const mine = useMemo(() => {
+    const hit = q.trim() ? new Set(findItems(all.map((x) => x.i), q, day)) : null;
+    return all.filter((x) => (!g || x.i.c === g) && (!hit || hit.has(x.i)));
+  }, [all, g, q, day]);
   const rows = useMemo(() => {
     const key = (x: Gap) => (by === "off" ? x.off : x.save);
     const list = mine.filter((x) => mode === "was" || !side || x.i.shop === side).sort((x, y) => key(y) - key(x) || y.save - x.save);
@@ -98,7 +103,7 @@ export default function PriceRank({ day }: { day: string }) {
   }, [mine, mode, side, by]);
   const pick = (f: () => void) => (f(), setN(FIRST));
   return (
-    <div className="space-y-3">
+    <div data-tour="mk-rank" className="space-y-3">
       <div role="group" aria-label="跟什麼比" className="grid grid-cols-2 gap-1.5">
         {([["was", "🏷️ 跟原價比", "萬家福線上"], ["other", "⚖️ 跟別家比", "全聯和萬家福的同款"]] as const).map(([k, l, sub]) => (
           <button key={k} type="button" aria-pressed={mode === k} onClick={() => pick(() => setMode(k))} className={`rounded-2xl border px-2 py-2 text-sm transition ${mode === k ? "border-accent bg-accent-50 font-semibold text-accent" : "border-oat-300/70 hover:border-accent"}`}>
@@ -124,9 +129,10 @@ export default function PriceRank({ day }: { day: string }) {
           </button>
         ))}
       </div>
+      <SearchBox value={q} onChange={(x) => pick(() => setQ(x))} label="在價差排行裡找商品" placeholder="在排行裡找，例如：洗衣精、咖啡" />
       <div role="region" aria-label="價差排行" className="min-h-[26rem] space-y-2 rounded-2xl border border-accent/40 p-3">
-        {failed ? <Failed /> : !data ? <Loading /> : !rows.length ? (
-          <p role="status" className="py-2 text-center text-xs text-mute">這個分類目前沒有。</p>
+        {failed ? <Failed retry={retry} /> : !data ? <Loading /> : !rows.length ? (
+          <p role="status" className="py-2 text-center text-xs text-mute">{q.trim() ? `排行裡沒有「${q.trim()}」${g ? "，試試看全部分類" : mode === "other" ? "：兩家都有的同款才會列在這裡" : ""}。` : "這個分類目前沒有。"}</p>
         ) : (
           <>
             <p className="text-[11px] leading-relaxed text-mute">
@@ -138,7 +144,7 @@ export default function PriceRank({ day }: { day: string }) {
             {rows.length > n && (
               <button type="button" onClick={() => setN(n + STEP)} className="w-full rounded-full border border-oat-300 bg-card py-2 text-xs font-medium">再看 {Math.min(STEP, rows.length - n)} 項</button>
             )}
-            {mode === "other" && <Note />}
+            {mode === "other" ? <Note data={data} /> : <p className="text-[11px] text-mute"><Fresh data={data} /></p>}
           </>
         )}
       </div>

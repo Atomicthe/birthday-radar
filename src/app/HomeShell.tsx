@@ -2,7 +2,10 @@ import Link from "next/link";
 import { getArticleCards, getLastRun, getOffers, getReach } from "@/lib/data";
 import { TAGS, usedTags } from "@/lib/offers";
 import { taipeiToday } from "@/lib/article-dates";
-import { PriceAlert } from "./deals/MyItems";
+import type { QA } from "@/lib/faq";
+import Faq from "./Faq";
+import HomePriceAlert from "./HomePriceAlert";
+import { forTodos } from "@/lib/birthday";
 import HowTo from "./HowTo";
 import MyBirthday from "./MyBirthday";
 import { SHORTCUT, ShortcutFace } from "./Shortcut";
@@ -17,14 +20,14 @@ const fmtTime = (iso: string) =>
  * 首頁的外框（介紹、數字、捷徑、下方文章與更多找法）。
  * 「有壽星」（/）和「沒有壽星」（/deals）共用同一份：切換時只有中間的優惠內容會變。
  */
-export default async function HomeShell({ birthday, children }: { birthday: boolean; children: React.ReactNode }) {
+export default async function HomeShell({ birthday, faq, children }: { birthday: boolean; faq: QA[]; children: React.ReactNode }) {
   const [OFFERS, lastRun, ARTICLES, REACH] = await Promise.all([getOffers(), getLastRun(), getArticleCards(), getReach()]);
   const live = OFFERS.filter((o) => !o.expired);
   const thisWeek = live.filter((o) => o.createdAt && withinWeek(o.createdAt)).length;
   // 數字都從資料算，跟點進去看到的一致；0 的不顯示
   const reach = [
     { n: REACH.media.length + REACH.official.length, unit: "個網站", sub: "新聞、美食、官網" },
-    { n: REACH.brands, unit: "個品牌", sub: thisWeek && thisWeek < live.length ? `本週新增 ${thisWeek} 個` : "每小時自動增加" },
+    { n: REACH.brands, unit: "個品牌", sub: thisWeek && thisWeek < live.length ? `本週新增 ${thisWeek} 個` : "每天自動增加" },
     { n: REACH.deals, unit: "則優惠", sub: "壽星＋不用生日" },
     { n: REACH.branches, unit: "間分店", sub: "可以依距離找" },
   ].filter((x) => x.n > 0);
@@ -43,7 +46,7 @@ export default async function HomeShell({ birthday, children }: { birthday: bool
   return (
     <div className="space-y-8">
       {/* 有追蹤超市商品、而且真的降價才會出現 */}
-      <PriceAlert day={taipeiToday()} link />
+      <HomePriceAlert day={taipeiToday()} />
       <section className="relative space-y-3 pt-1">
         {/* 視差：捲動時食物以不同速度飄動（瀏覽器不支援就靜止；減少動態時關閉） */}
         <div aria-hidden className="pointer-events-none absolute inset-x-0 -top-6 -z-10 h-[240px] overflow-hidden">
@@ -59,13 +62,13 @@ export default async function HomeShell({ birthday, children }: { birthday: bool
           ))}
         </div>
         <p className="inline-flex items-center gap-1.5 rounded-full border border-oat-300 bg-card px-3 py-1 text-xs text-mute">
-          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-leaf" /> 每小時自動更新{lastRun ? `・最後更新 ${fmtTime(lastRun)}` : ""}
+          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-leaf" /> 每天自動更新好幾次{lastRun ? `・最後更新 ${fmtTime(lastRun)}` : ""}
         </p>
         <h1 className="text-[28px] font-extrabold leading-tight tracking-tight sm:text-4xl">
           {birthday ? "壽星優惠" : "餐廳優惠"}，<span className="bg-gradient-to-r from-accent to-[color-mix(in_srgb,var(--c-accent)_60%,#d4a017)] bg-clip-text text-transparent">{birthday ? "先看門檻" : "先看期限"}</span>再出發
         </h1>
         <p className="max-w-2xl text-sm leading-relaxed text-mute sm:text-base">
-          每小時巡 {REACH.media.length} 個新聞與美食網站，再對照品牌官網，把散在各處的優惠整理成一頁。低消多少、幾人同行、要不要先加會員，一眼看清楚。
+          每天巡十幾輪 {REACH.media.length} 個新聞與美食網站，再對照品牌官網，把散在各處的優惠整理成一頁。低消多少、幾人同行、要不要先加會員，一眼看清楚。
         </p>
         {reach.length === 4 && (
           <dl aria-label="收錄範圍" className="grid max-w-2xl grid-cols-4 divide-x divide-oat-300/70 rounded-3xl border border-oat-300/70 bg-card py-3 text-center">
@@ -99,7 +102,8 @@ export default async function HomeShell({ birthday, children }: { birthday: bool
 
       {children}
 
-      <MyBirthday offers={live} compact />
+      {/* 沒有壽星那邊用不到整份壽星優惠：只送「要先準備的」會用到的欄位 */}
+      <MyBirthday offers={birthday ? live : live.filter((o) => o.advance?.length).map(forTodos)} compact />
 
       {ARTICLES.length > 0 && (
         <section className="space-y-3">
@@ -144,6 +148,8 @@ export default async function HomeShell({ birthday, children }: { birthday: bool
           ))}
         </div>
       </section>
+
+      <Faq list={faq} />
     </div>
   );
 }

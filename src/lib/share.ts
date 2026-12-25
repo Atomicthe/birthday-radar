@@ -1,16 +1,17 @@
+import { showConditions } from "./conditions";
 import { daysBetween, fmt, shortTodo, type Todo } from "./birthday";
 import { DEAL_KIND, dealCat, isShop, type Deal, type DealBrand } from "./deals";
-import { CATEGORIES, periodLabel, reqOf, type Offer } from "./offers";
+import { CATEGORIES, perkLine, reqOf, type Offer } from "./offers";
 import type { PlanItem } from "./plan";
 import type { CardSpec } from "@/app/ShareCard";
 
 /** 優惠字卡：送什麼、什麼時候、要先做什麼 */
 export function offerCardSpec(o: Offer): CardSpec {
   const cat = CATEGORIES[o.category] ?? CATEGORIES.restaurant;
-  const lines: CardSpec["lines"] = o.perks.slice(0, 3).map((p) => ({ icon: "🎁", text: `${periodLabel(p)}：${p.text}` }));
+  const lines: CardSpec["lines"] = o.perks.slice(0, 3).map((p) => ({ icon: "🎁", text: perkLine(p) }));
   const r = reqOf(o);
   if (r && !r.spend && !r.member && !r.booking) lines.push({ icon: "🙌", text: "零門檻：免消費、免會員、免預約" });
-  for (const c of o.conditions.slice(0, 2)) lines.push({ icon: "📌", text: c });
+  for (const c of showConditions(o.conditions).slice(0, 2)) lines.push({ icon: "📌", text: c });
   if (o.advance?.length) lines.push({ icon: "⏰", text: `要先做：${o.advance[0].what}` });
   return { tone: ["#c4603a", "#e0a03a"], emoji: cat.emoji, kicker: "壽星優惠", title: o.brand, lines, path: `/brand/${o.slug}` };
 }
@@ -50,7 +51,7 @@ export function splitEmoji(s: string): { icon?: string; text: string } {
 /** 傳到 LINE 的文字：標題、每行一個重點、最後放連結（字卡和文字講的是同一件事） */
 export function messageOf(spec: CardSpec, link: string): string {
   const body = spec.message ?? [`${spec.emoji} ${spec.title}｜${spec.kicker}`, "", ...spec.lines.map((l) => `${l.icon} ${l.text}`)];
-  return [...body, "", `👉 ${spec.message ? "查你的生日優惠" : spec.path.startsWith("/news/") ? "看全文" : "看完整條件和出處"}`, link].join("\n");
+  return [...body, "", `👉 ${spec.cta ? spec.cta : spec.message ? "查你的生日優惠" : spec.path.startsWith("/news/") ? "看全文" : "看完整條件和出處"}`, link].join("\n");
 }
 
 const md = (day: string) => `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}`;
@@ -71,12 +72,12 @@ export function listCardSpec(x: { labels: string[]; emoji?: string; birthday: bo
 }
 
 const WD = "日一二三四五六";
-const cutTo = (t: string, n: number) => ([...t].length > n ? `${[...t].slice(0, n - 1).join("")}…` : t);
+export const cutTo = (t: string, n: number) => ([...t].length > n ? `${[...t].slice(0, n - 1).join("")}…` : t);
 /** 訊息最多列幾家：再多 LINE 的連結會太長，改寫「還有幾家」 */
 const MAX_BRANDS = 30;
 
 /** 生日月攻略：依日期排好的行程＋出發前要先做的事 */
-export function planCardSpec(bd: Date, items: PlanItem[], todos: Todo[], claimed: (slug: string) => boolean = () => false): CardSpec {
+export function planCardSpec(bd: Date, items: PlanItem[], todos: Todo[], claimed: (slug: string) => boolean = () => false, late: Todo[] = []): CardSpec {
   const days = new Map<number, PlanItem[]>();
   for (const i of items) days.set(i.date.getTime(), [...(days.get(i.date.getTime()) ?? []), i]);
   const month = bd.getMonth() + 1;
@@ -101,6 +102,9 @@ export function planCardSpec(bd: Date, items: PlanItem[], todos: Todo[], claimed
     for (const t of todos.slice(0, 6)) message.push(`▫️ ${fmt(t.date)} 前：${shortTodo(t.what).replace(/^先訂位.*/, "訂位")}（${cutTo(t.offers.map((o) => o.brand).join("、"), 24)}）`);
     if (todos.length > 6) message.push(`▫️ 還有 ${todos.length - 6} 件`);
   }
+  // 已經過了準備期限的：先說清楚，免得約好了才發現領不到
+  const missed = [...new Set(late.flatMap((t) => t.offers.map((o) => o.brand)))].filter((b) => items.some((i) => i.o.brand === b));
+  if (missed.length) message.push("", `⚠️ ${cutTo(missed.join("、"), 40)}要提前準備，期限過了，去之前先問店家`);
   message.push("", "🪪 記得帶證件，優惠以店家公告為準");
   // 字卡：一天一行，放得下幾天就列幾天
   const lines: CardSpec["lines"] = [];

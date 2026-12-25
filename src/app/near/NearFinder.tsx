@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { CITIES, distance } from "@/lib/geo";
 import type { Offer } from "@/lib/offers";
-import { useWhere } from "@/lib/prefs";
+import { saveArea, useWhere } from "@/lib/prefs";
 import { fmtDist, loadRows, type Row } from "@/lib/where";
 import OfferCard from "../OfferCard";
 import RadiusBar, { RADII } from "../RadiusBar";
@@ -106,6 +106,20 @@ export default function NearFinder({ offers }: { offers: Offer[] }) {
           <Link href={`/cake?lat=${center.lat}&lon=${center.lon}&from=${encodeURIComponent(point?.from ?? "你附近")}`} className="inline-block rounded-full border border-oat-300 bg-card px-4 py-2 text-sm">
             🎂 也找附近的蛋糕店
           </Link>
+        </section>
+      )}
+
+      {/* 還沒設定地點：不要一片空白，直接給縣市可以點 */}
+      {!center && !w.area && (
+        <section className="space-y-2">
+          <h2 className="text-sm font-bold">不想開定位？直接選縣市</h2>
+          <ul className="grid grid-cols-3 gap-2 text-sm sm:grid-cols-5 lg:grid-cols-8">
+            {CITIES.map((c) => (
+              <li key={c.id}>
+                <button type="button" onClick={() => saveArea({ city: c.name })} className="w-full rounded-2xl border border-oat-300/70 bg-card py-2.5 transition hover:border-accent">{c.name}</button>
+              </li>
+            ))}
+          </ul>
         </section>
       )}
 

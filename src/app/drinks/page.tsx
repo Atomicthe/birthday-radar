@@ -1,5 +1,8 @@
 import type { Metadata } from "next";
+import { taipeiToday } from "@/lib/article-dates";
 import { getDrinks, getOffers, sortOffers } from "@/lib/data";
+import { DRINKS_FAQ } from "@/lib/faq";
+import Faq from "../Faq";
 import DrinkFinder from "./DrinkFinder";
 import { crumbsLd, itemListLd, JsonLd } from "@/lib/seo";
 
@@ -25,7 +28,8 @@ export default async function DrinksPage() {
         <h1 className="text-2xl font-bold">🧋 手搖雷達</h1>
         <p className="text-sm text-mute">今天哪家買一送一、附近有什麼手搖、生日能免費喝哪杯，一頁看完。</p>
       </header>
-      <DrinkFinder offers={offers} data={data} />
+      <DrinkFinder offers={offers} data={data} day={taipeiToday()} />
+      <Faq list={DRINKS_FAQ} />
     </div>
   );
 }

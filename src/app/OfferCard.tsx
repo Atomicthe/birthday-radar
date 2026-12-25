@@ -3,13 +3,14 @@ import type { Deal } from "@/lib/deals";
 import BrandDeals from "./BrandDeals";
 import { DealSources } from "./DealLine";
 import CardPlaces from "./CardPlaces";
+import { Freshness, Until, VerifyBadge } from "./OfferFresh";
 import PickButton from "./PickButton";
 import ReportBox from "./ReportBox";
 import ShareCard from "./ShareCard";
-import EndsNote from "./EndsNote";
 import MemberRow from "./MemberRow";
+import { showConditions } from "@/lib/conditions";
 import { offerCardSpec } from "@/lib/share";
-import { agoLabel, birthMonths, CATEGORIES, CLAIM_WAYS, claimWays, costOf, COST_LABEL, daysAgo, DIET_LABEL, ended, periodLabel, reqOf, trustOf, type Offer } from "@/lib/offers";
+import { birthMonths, CATEGORIES, CLAIM_WAYS, claimWays, costOf, COST_LABEL, DIET_LABEL, periodLabel, reqOf, srcCount, type Offer } from "@/lib/offers";
 
 export function mapsUrl(o: Offer, where = "") {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${o.brand.split("／")[0]} ${where}`.trim())}`;
@@ -59,16 +60,6 @@ export function ReqChips({ o }: { o: Offer }) {
   );
 }
 
-export function VerifyBadge({ o }: { o: Offer }) {
-  const t = trustOf(o);
-  const tip = `最近一次有來源提到：${o.lastSeen}，共 ${o.sources.length} 個來源`;
-  const cls = "shrink-0 rounded-lg px-2 py-0.5 text-[11px] font-medium";
-  if (t === "official") return <span className={`${cls} bg-leaf/15 text-leaf`}>✓ 官方查證</span>;
-  if (t === "multi") return <span className={`${cls} bg-sky/12 text-sky`} title={tip}>{o.sources.length} 個來源</span>;
-  if (t === "stale") return <span className={`${cls} bg-oat-200 text-mute`} title={tip}>{ended(o) ? "活動已結束" : "可能已過期"}</span>;
-  return <span className={`${cls} bg-warn-bg text-warn`} title={tip}>待查證</span>;
-}
-
 /** 需消費／折扣（免消費已經由 ReqChips 標了） */
 function CostChip({ o }: { o: Offer }) {
   const c = costOf(o);
@@ -87,19 +78,6 @@ function ClaimWays({ o }: { o: Offer }) {
         <span key={w} className="rounded-lg border border-oat-300 px-2 py-0.5 text-[11px]">{CLAIM_WAYS[w].label}</span>
       ))}
     </div>
-  );
-}
-
-/** 資料新不新：官網最後確認日，或最近一次有來源提到的日期 */
-function Freshness({ o }: { o: Offer }) {
-  const d = o.verifiedAt ?? o.lastSeen;
-  if (!d) return null;
-  const n = daysAgo(d);
-  return (
-    // 頁面每天重新產生，打開時「幾天前」可能跟產生時差一天：只有這行允許不同
-    <p suppressHydrationWarning className={`text-xs ${n > 180 ? "text-warn" : "text-mute"}`}>
-      {o.verifiedAt ? "🔎 官網最後確認" : "🗞️ 最近一次有來源提到"}：{d}（{agoLabel(n)}）{n > 180 ? "・資料比較舊，出發前請先確認" : ""}
-    </p>
   );
 }
 
@@ -171,11 +149,11 @@ export default function OfferCard({ o, branchCount, near, noBirthday = false, de
               </ul>
             </div>
           )}
-          {o.conditions.length > 0 && (
+          {showConditions(o.conditions).length > 0 && (
             <div>
               <p className="mb-1 text-xs font-semibold text-mute">領取條件</p>
               <ul className="list-disc space-y-0.5 pl-5">
-                {o.conditions.map((c) => (
+                {showConditions(o.conditions).map((c) => (
                   <li key={c}>{c}</li>
                 ))}
               </ul>
@@ -226,12 +204,7 @@ export default function OfferCard({ o, branchCount, near, noBirthday = false, de
             </div>
           ) : null}
           {o.doubtAt && <p className="text-xs text-warn">⚠️ 有網友回報可能已經沒有了，正在重新查證，去之前請先向店家確認。</p>}
-          {o.validUntil && (
-            <p className="text-xs text-mute">
-              活動到 {o.validUntil}
-              {ended(o) ? "，已經結束；新的一檔公布後會自動更新" : <EndsNote until={o.validUntil} />}
-            </p>
-          )}
+          <Until o={o} />
           <Freshness o={o} />
           <p className="text-xs text-mute">
             來源：
@@ -243,7 +216,7 @@ export default function OfferCard({ o, branchCount, near, noBirthday = false, de
                 </a>
               </span>
             ))}
-            {o.sources.length > 2 && ` 等 ${o.sources.length} 個`}
+            {srcCount(o) > 2 && ` 等 ${srcCount(o)} 個`}
           </p>
           {!noBirthday && <ReportBox slug={o.slug} brand={o.brand} />}
           <div className="flex flex-wrap gap-2 pt-1 text-xs">

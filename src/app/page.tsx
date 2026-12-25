@@ -1,4 +1,5 @@
 import { getDeals, getOffers, sortOffers } from "@/lib/data";
+import { birthdayFaq } from "@/lib/faq";
 import { JsonLd, websiteLd } from "@/lib/seo";
 import HomeShell from "./HomeShell";
 import OfferBrowser from "./OfferBrowser";
@@ -11,10 +12,10 @@ export const metadata = { alternates: { canonical: "/" } };
 export default async function Home() {
   const [offers, general] = await Promise.all([getOffers(), getDeals()]);
   return (
-    <HomeShell birthday>
+    <HomeShell birthday faq={birthdayFaq(offers)}>
       <JsonLd data={websiteLd()} />
       {/* 找優惠＋附近：類別格子、地點（可略過）、條件與結果都在首頁 */}
-      <OfferBrowser offers={sortOffers(offers)} home general={general.brands.length} />
+      <OfferBrowser offers={sortOffers(offers)} home general={general.brands.length} others={general.brands.map((b) => b.name)} />
     </HomeShell>
   );
 }

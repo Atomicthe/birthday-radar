@@ -45,5 +45,5 @@ test("文章：每個優惠的結束日；有一個沒寫就不算全部結束",
   assert.equal(lastEnd([]), undefined);
   const f = fixArticleDays(a);
   assert.equal(f.title, "12/22 買一送一");
-  assert.ok([...f.cover.headline].length <= 16 && !f.cover.headline.includes("今天"));
+  assert.ok([...f.cover.headline].length <= 30 && !f.cover.headline.includes("今天"));
 });

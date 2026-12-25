@@ -22,6 +22,8 @@ export type CardSpec = {
   path: string;
   /** 文字訊息另外寫（沒寫就用標題＋重點組成），不含連結 */
   message?: string[];
+  /** 連結前面那句（沒寫就照內容種類決定） */
+  cta?: string;
 };
 
 const W = 1080;

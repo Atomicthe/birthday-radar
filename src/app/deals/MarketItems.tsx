@@ -4,9 +4,10 @@ import { useContext, useEffect, useMemo, useState } from "react";
 import { unitNote } from "@/lib/compare";
 import { hotItem } from "@/lib/hot";
 import { itemEmoji } from "@/lib/item-emoji";
-import { findItems, GROUPS, ITEM_KIND, itemLive, offPercent, periodText, priceText, sortItems, type GroupKey, type ItemKind, type MarketBook, type MarketItem } from "@/lib/market";
+import { findItems, GROUPS, historyNote, ITEM_KIND, ITEM_SORT, itemLive, offPercent, orderItems, periodText, priceText, sortItems, type GroupKey, type ItemKind, type ItemSort, type MarketBook, type MarketItem } from "@/lib/market";
 import { loadMarket } from "@/lib/market-client";
 import { chip } from "../FilterParts";
+import SearchBox from "../SearchBox";
 import { CompareSlot, ItemButtons } from "./ItemButtons";
 
 export type ItemPick = { k: ItemKind; m: boolean };
@@ -48,6 +49,7 @@ function ItemRow({ i, shop, day }: { i: MarketItem; shop: string; day: string })
             {hot && <span className={`${tag} bg-accent-50 font-semibold text-accent`}>👑 {hot.list}熱銷第 {hot.no}</span>}
             {i.k !== "off" && <span className={`${tag} bg-accent-50 font-semibold text-accent`}>{ITEM_KIND[i.k].emoji} {ITEM_KIND[i.k].label}</span>}
             {off > 0 && <span className={`${tag} ${off >= 30 ? "bg-accent-50 font-semibold text-accent" : "bg-oat-200 text-mute"}`}>{off >= 30 ? "🔥" : "💸"} 省 {off}%</span>}
+            {historyNote(i) && <span className={`${tag} bg-accent-50 font-semibold text-accent`}>{historyNote(i)}</span>}
             {i.s && <span className={`${tag} bg-sky/12 text-sky`}>⚖️ 兩家都有</span>}
             {i.m && <span className={`${tag} bg-oat-200 text-mute`}>💳 要會員卡</span>}
             {i.e && <span className={`${tag} ${soon ? "bg-warn-bg text-warn" : "bg-oat-200 text-mute"}`}>⏰ {i.e === day ? "今天最後一天" : `只到 ${md(i.e)}`}</span>}
@@ -67,6 +69,9 @@ export default function MarketItems({ bookKey, name, q: q0, day, pick: from }: {
   const [g, setG] = useState<GroupKey | "">("");
   const [k, setK] = useState<ItemKind | "">(from?.k ?? "");
   const [card, setCard] = useState<"" | "no" | "yes">(from ? (from.m ? "yes" : "no") : "");
+  const [by, setBy] = useState<ItemSort>("");
+  /** 只看今天、明天就結束的 */
+  const [soon, setSoon] = useState(false);
   const [n, setN] = useState(FIRST);
   useEffect(() => {
     let on = true;
@@ -79,12 +84,15 @@ export default function MarketItems({ bookKey, name, q: q0, day, pick: from }: {
   }, [bookKey]);
 
   const live = useMemo(() => (book && (!book.until || book.until >= day) ? (book.items ?? []).filter((i) => itemLive(i, day)) : []), [book, day]);
+  const last = plusDays(day, 1);
+  /** 比整檔早結束的才標：整檔都快結束時，每一項都標就沒有意義 */
+  const ending = useMemo(() => live.filter((i) => i.e && i.e <= last).length, [live, last]);
   /** 搜尋＋優惠種類，還沒套分類：分類上的數字＝點下去會看到幾項 */
-  const pool = useMemo(() => (q.trim() ? findItems(live, q, day) : sortItems(live)).filter((i) => (!k || i.k === k) && (!card || Boolean(i.m) === (card === "yes"))), [live, q, k, card, day]);
+  const pool = useMemo(() => (q.trim() ? findItems(live, q, day) : sortItems(live)).filter((i) => (!k || i.k === k) && (!card || Boolean(i.m) === (card === "yes")) && (!soon || Boolean(i.e && i.e <= last))), [live, q, k, card, day, soon, last]);
   /** 這一檔完全沒有的分類不列；只是被條件篩掉的留著（數字變 0），格子才不會跳來跳去 */
   const groups = useMemo(() => (Object.keys(GROUPS) as GroupKey[]).filter((x) => live.some((i) => i.c === x)), [live]);
   const count = useMemo(() => pool.reduce((m, i) => m.set(i.c, (m.get(i.c) ?? 0) + 1), new Map<GroupKey, number>()), [pool]);
-  const list = g ? pool.filter((i) => i.c === g) : pool;
+  const list = useMemo(() => orderItems(g ? pool.filter((i) => i.c === g) : pool, by), [pool, g, by]);
   const pick = (f: () => void) => {
     f();
     setN(FIRST);
@@ -97,7 +105,7 @@ export default function MarketItems({ bookKey, name, q: q0, day, pick: from }: {
       <p className="text-xs font-semibold text-mute">
         🛒 {book.online ? "線上購物特價" : `本檔特價 ${periodText(book)}`}・{live.length.toLocaleString()} 項・按「比價」看別家賣多少
       </p>
-      <input value={q} onChange={(e) => pick(() => setQ(e.target.value))} aria-label={`在${name}找商品`} placeholder="找商品，例如：衛生紙、鮮奶、雞蛋" className="w-full rounded-xl border border-oat-300 bg-card px-3 py-2 text-sm outline-none focus:border-accent" />
+      <SearchBox value={q} onChange={(x) => pick(() => setQ(x))} label={`在${name}找商品`} placeholder="找商品，例如：衛生紙、鮮奶" />
       <div role="group" aria-label="商品分類" className="grid grid-cols-5 gap-1.5">
         {groups.map((x) => (
           <button key={x} type="button" aria-pressed={g === x} onClick={() => pick(() => setG(g === x ? "" : x))} className={`flex flex-col items-center rounded-xl border px-0.5 py-1.5 text-[11px] leading-tight transition ${g === x ? "border-accent bg-accent-50 font-semibold text-accent" : "border-transparent bg-card"} ${count.get(x) ? "" : "text-mute"}`}>
@@ -122,10 +130,21 @@ export default function MarketItems({ bookKey, name, q: q0, day, pick: from }: {
             ))}
           </>
         )}
+        {(ending > 0 && ending < live.length) && (
+          <button type="button" aria-pressed={soon} onClick={() => pick(() => setSoon(!soon))} className={chip(soon)}>⏰ 今明天結束 {ending}</button>
+        )}
       </div>
       {list.length ? (
         <>
-          <p role="status" className="text-xs text-mute">{list.length.toLocaleString()} 項</p>
+          <div className="flex items-center justify-between gap-2 text-xs text-mute">
+            <p role="status">{list.length.toLocaleString()} 項</p>
+            <label className="flex items-center gap-1">
+              排序
+              <select value={by} onChange={(e) => pick(() => setBy(e.target.value as ItemSort))} className="rounded-lg border border-oat-300 bg-card px-1.5 py-1 text-xs text-ink">
+                {(Object.keys(ITEM_SORT) as ItemSort[]).filter((x) => x !== "soon" || live.some((i) => i.e)).map((x) => <option key={x} value={x}>{ITEM_SORT[x]}</option>)}
+              </select>
+            </label>
+          </div>
           <ul className="rounded-xl bg-card px-3">
             {list.slice(0, n).map((i, x) => (
               <ItemRow key={`${i.id ?? i.n}${x}`} i={i} shop={bookKey} day={day} />
@@ -140,7 +159,7 @@ export default function MarketItems({ bookKey, name, q: q0, day, pick: from }: {
       ) : (
         <p role="status" className="py-2 text-center text-xs text-mute">
           本檔沒有符合的商品。
-          <button type="button" onClick={() => pick(() => { setQ(""); setG(""); setK(""); setCard(""); })} className="ml-1 text-accent underline">看全部</button>
+          <button type="button" onClick={() => pick(() => { setQ(""); setG(""); setK(""); setCard(""); setSoon(false); })} className="ml-1 text-accent underline">看全部</button>
         </p>
       )}
       <p className="text-[11px] leading-relaxed text-mute">

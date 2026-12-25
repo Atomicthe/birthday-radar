@@ -17,6 +17,12 @@ export type Saved = {
   ok?: number;
   /** 上次來看時特價已經結束 */
   gone?: 1;
+  /** 買菜清單：那天打勾買到了 */
+  got?: string;
+  /** 要買幾份（沒寫＝1） */
+  qty?: number;
+  /** 已經知道這個日子結束（「快結束」按過知道了） */
+  se?: string;
 };
 export type Want = "fav" | "bell";
 export const MAX_ITEMS = 200;
@@ -40,6 +46,73 @@ export function toggleSaved(list: Saved[], i: Priced, what: Want, day: string): 
   // 追蹤從按下去那一刻的價錢算起；先收藏、後追蹤的也一樣
   const next: Saved = what === "bell" || !old ? { k, ...snap(i, day), ...(old?.fav && { fav: 1 }), [what]: 1 } : { ...old, fav: 1 };
   return { list: old ? list.map((x) => (x === old ? next : x)) : [...list, next], on: true };
+}
+
+/** 照特價的買法最少要付多少：「任 2 包 99 元」就是 99 元，不是平均的 50 元 */
+export function packCost(i: Pick<Priced, "p" | "a" | "t">): { n: number; cost: number } {
+  const m = i.a ? i.t?.match(/(\d+)\s*[^\d\s,]{1,3}\s*([\d,]+)\s*元/) : undefined;
+  return m ? { n: Number(m[1]), cost: Number(m[2].replace(/,/g, "")) } : { n: 1, cost: i.p };
+}
+export const MAX_QTY = 20;
+export const qtyOf = (x: Pick<Saved, "qty">) => (Number.isInteger(x.qty) && x.qty! > 0 && x.qty! <= MAX_QTY ? x.qty! : 1);
+export const costOfItem = (i: Priced, x: Pick<Saved, "qty">) => packCost(i).cost * qtyOf(x);
+/**
+ * 兩家都有同款的那幾項，全部在同一家買各要多少（照平均單價算，便宜的在前面）。一項也沒有就不寫。
+ * 只有一項時商品下面已經寫了，不用再算一次。
+ */
+export function samePairs(list: { x: Pick<Saved, "qty">; own: Priced; mate?: Priced }[]): { n: number; rows: { shop: string; cost: number; /** 裡面有平常價（不是特價） */ r?: true }[]; save: number } | null {
+  const both = list.filter((l) => l.mate && l.mate.u === l.own.u);
+  if (both.length < 2) return null;
+  const by = new Map<string, number>();
+  const usual = new Set(both.flatMap((l) => [l.own, l.mate!]).filter((i) => i.r).map((i) => i.shop));
+  for (const { x, own, mate } of both) for (const i of [own, mate!]) by.set(i.shop, (by.get(i.shop) ?? 0) + i.p * packCost(own).n * qtyOf(x));
+  if (by.size !== 2) return null;
+  const rows = [...by].map(([shop, cost]) => ({ shop, cost: Math.round(cost), ...(usual.has(shop) && { r: true as const }) })).sort((a, b) => a.cost - b.cost);
+  const save = rows[1].cost - rows[0].cost;
+  return { n: both.length, rows, save: save < rows[1].cost * 0.01 ? 0 : save };
+}
+/** 特價到哪天。平常價沒有結束日 */
+export const endOf = (i: Priced) => (i.r ? undefined : (i.e ?? i.till));
+/** 今天或明天就結束、還沒按過「知道了」、也還沒買 */
+export function endsSoon(x: Saved, own: Priced | undefined, day: string): string | undefined {
+  const e = own && endOf(own);
+  return e && e >= day && Date.parse(e) - Date.parse(day) <= 86400_000 && x.se !== e && !x.got ? e : undefined;
+}
+
+/** 傳清單用的短碼：網址裡放整個品名太長，換成 7 個字，打開時再跟現在的價格表對回來 */
+export function codeOf(k: string): string {
+  let [a, b] = [0xdeadbeef, 0x41c6ce57];
+  for (const c of k) {
+    const x = c.codePointAt(0)!;
+    a = Math.imul(a ^ x, 2654435761);
+    b = Math.imul(b ^ x, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36).padStart(7, "0").slice(-7);
+}
+/** 一次最多傳幾項：再多 LINE 的連結會太長 */
+export const MAX_SEND = 40;
+export const packCodes = (list: { k: string; n?: number }[]) => list.slice(0, MAX_SEND).map(({ k, n = 1 }) => `${codeOf(k)}${n > 1 ? `-${n}` : ""}`).join(".");
+/** 收到的清單 → 現在的商品和幾份；found 照原本的順序，lost＝已經沒有特價的有幾項 */
+export function openCodes(raw: string, all: Priced[]): { found: { i: Priced; n: number }[]; lost: number } {
+  const want = new Map<string, number>();
+  for (const c of raw.split(".")) {
+    const m = c.match(/^([0-9a-z]{7})(?:-(\d{1,2}))?$/);
+    if (m && !want.has(m[1]) && want.size < MAX_SEND) want.set(m[1], Math.min(MAX_QTY, Math.max(1, Number(m[2] ?? 1))));
+  }
+  const by = new Map<string, Priced>();
+  if (want.size) for (const i of all) by.set(codeOf(itemKey(i)), i);
+  const found = [...want].flatMap(([c, n]) => (by.has(c) ? [{ i: by.get(c)!, n }] : []));
+  return { found, lost: want.size - found.length };
+}
+
+/** 教學結束：練習時動過的（keys）恢復成原本的樣子，原本沒有的拿掉；其他的不動 */
+export function restore(now: Saved[], before: Saved[], keys: Set<string>): Saved[] {
+  const old = new Map(before.map((x) => [x.k, x]));
+  const kept = now.flatMap((x) => (keys.has(x.k) ? (old.get(x.k) ?? []) : [x]));
+  const have = new Set(kept.map((x) => x.k));
+  return [...kept, ...before.filter((x) => keys.has(x.k) && !have.has(x.k))];
 }
 
 export type Book = { shops: Set<string>; byId: Map<string, Priced>; byKey: Map<string, Priced>; px: Map<string, Priced[]> };

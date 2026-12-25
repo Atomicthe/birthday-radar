@@ -65,6 +65,8 @@ export type MarketItem = {
   id?: string; o?: number; z?: string; r?: 1;
   /** 比價用：哪一種常買的東西、單位價格、另一家的同款（s）或同款不同容量（l）的商品編號 */
   x?: string; v?: number; s?: string; l?: string;
+  /** 價格記錄（agents/price-log.ts）：上次看到的價錢、是不是記錄以來最低 */
+  w?: number; b?: 1;
 };
 export type MarketEvent = { t: string; from?: string; until?: string; days?: number[]; url: string };
 /** 一家店的本檔資料。online＝價格來自線上購物（門市可能不同），沒有檔期 */
@@ -120,6 +122,40 @@ const ALSO: Record<string, string[]> = {
   洗衣精: ["洗衣膠囊", "洗衣球"],
   肉: ["豬", "雞胸", "牛排"],
   可樂: ["可口可樂"],
+  廁紙: ["衛生紙", "抽取式", "捲筒"],
+  擦手紙: ["廚房紙", "紙巾"],
+  拭手紙: ["廚房紙", "紙巾"],
+  沙拉油: ["大豆油", "葵花油", "調合油", "調和油", "芥花油"],
+  番茄醬: ["蕃茄醬"],
+  番茄: ["蕃茄"],
+  罐頭: ["鮪魚", "玉米粒", "易開罐"],
+  鮪魚罐頭: ["鮪魚"],
+  薯片: ["洋芋片"],
+  青菜: ["蔬菜", "高麗", "花椰", "菠菜", "青江", "娃娃菜"],
+  蔬菜: ["高麗", "花椰", "菠菜", "青江", "娃娃菜"],
+  狗糧: ["犬"],
+  狗飼料: ["犬"],
+  貓糧: ["貓"],
+  貓飼料: ["貓"],
+  寵物: ["犬", "貓"],
+  尿布: ["紙尿褲", "黏貼", "看護墊"],
+  紙尿褲: ["內褲型", "復健褲", "黏貼"],
+  肥皂: ["香皂", "皂"],
+  香皂: ["肥皂"],
+  柔軟精: ["柔軟", "護衣精"],
+  芳香劑: ["芳香", "香氛"],
+  除濕劑: ["除濕", "除溼", "克潮"],
+  保健食品: ["膠囊", "錠", "維他命", "益生菌", "葉黃素"],
+  維他命: ["維生素", "B群"],
+  火鍋料: ["貢丸", "魚丸", "魚餃", "蛋餃", "燕餃", "甜不辣"],
+  火鍋肉: ["肉片", "火鍋片"],
+  冰棒: ["雪糕", "冰棍"],
+  吐司: ["土司"],
+  麵包: ["吐司", "土司", "餐包"],
+  起士: ["起司", "乳酪"],
+  乳酪: ["起司", "起士"],
+  即溶咖啡: ["二合一", "三合一"],
+  水: ["礦泉水", "純水", "鹼性水"],
 };
 /** 品名主體：「可樂果豌豆酥-古早味(315g)」→「可樂果豌豆酥」；中文把東西是什麼放在最後 */
 const head = (n: string) => searchKey(n.replace(/[(（].*$/, "").replace(/-[^-]*$/, ""));
@@ -127,15 +163,42 @@ const head = (n: string) => searchKey(n.replace(/[(（].*$/, "").replace(/-[^-]*
 export function findItems(items: MarketItem[], q: string, day: string): MarketItem[] {
   const k = searchKey(q);
   if (!k) return [];
+  // 「舒潔 抽取式」：中間有空白的，每一段都要有
+  const parts = q.trim().split(/\s+/).map(searchKey).filter(Boolean);
+  if (parts.length > 1) {
+    const all = items.filter((i) => itemLive(i, day) && parts.every((p) => searchKey(i.n).includes(p)));
+    if (all.length) return sortItems(all);
+  }
   const words = [k, ...(ALSO[q.trim()] ?? []).map(searchKey)];
   // 名字最後就是那樣東西的排前面：搜「可樂」先列百事可樂，再列可樂果
   const rank = (i: MarketItem) => (words.some((w) => head(i.n).endsWith(w)) ? 0 : words.some((w) => searchKey(i.n).includes(w)) ? 1 : 2);
-  return sortItems(items.filter((i) => itemLive(i, day) && (rank(i) < 2 || (k.length >= 2 && searchKey(GROUPS[i.c].label).includes(k))))).sort((a, b) => rank(a) - rank(b));
+  const hit = sortItems(items.filter((i) => itemLive(i, day) && (rank(i) < 2 || (k.length >= 2 && searchKey(GROUPS[i.c].label).includes(k))))).sort((a, b) => rank(a) - rank(b));
+  return hit.length || k.length < 4 ? hit : looseItems(items, k, day);
+}
+/** 前後順序寫得不一樣（「衛生紙抽取式」）：兩個字兩個字看，七成五以上有出現就算 */
+function looseItems(items: MarketItem[], k: string, day: string): MarketItem[] {
+  const two = [...new Set(Array.from({ length: k.length - 1 }, (_, x) => k.slice(x, x + 2)))];
+  return sortItems(items.filter((i) => {
+    const n = searchKey(i.n);
+    return itemLive(i, day) && two.filter((t) => n.includes(t)).length >= two.length * 0.75;
+  }));
 }
 export const sortItems = (items: MarketItem[]) => [...items].sort((a, b) => ORDER.indexOf(a.k) - ORDER.indexOf(b.k));
 export const priceText = (i: Pick<MarketItem, "p" | "u" | "a">) => `${i.a ? "平均 " : ""}${i.p.toLocaleString()} 元／${i.u}`;
 /** 一個商品的一句話（搜尋結果、分享用） */
 export const itemLine = (i: MarketItem) => `${itemEmoji(i)} ${i.n}${i.k !== "off" ? ITEM_KIND[i.k].label : ""}${i.t ? `${i.k !== "off" ? "，" : " "}${i.t}` : ""}${i.t && !i.a ? "" : `（${priceText(i)}）`}${unitNote(i) && `・${unitNote(i)}`}`;
+/** 大約省幾 %：買一送一算 50、第二件五折算 25，其他看原價（全聯沒標原價的是 0） */
+export const saveOf = (i: MarketItem) => (i.k === "bogo" ? 50 : i.k === "second" ? 25 : offPercent(i));
+export type ItemSort = "" | "save" | "cheap" | "soon";
+export const ITEM_SORT: Record<ItemSort, string> = { "": "推薦", save: "省最多", cheap: "價格低到高", soon: "快結束" };
+/** 換排法。同分的維持原本的順序 */
+export function orderItems(items: MarketItem[], by: ItemSort): MarketItem[] {
+  if (!by) return items;
+  const v = (i: MarketItem) => (by === "save" ? -saveOf(i) : by === "cheap" ? i.p : i.e ? Date.parse(i.e) : Infinity);
+  return [...items].sort((a, b) => (v(a) === v(b) ? 0 : v(a) - v(b)));
+}
+/** 跟我們自己記錄的價錢比：最低最重要，其次比上次便宜；漲價不寫（特價清單裡看到「變貴」只會讓人困惑） */
+export const historyNote = (i: Pick<MarketItem, "p" | "w" | "b">) => (i.b ? "📉 記錄以來最低" : i.w && i.w > i.p ? `📉 比上次便宜 ${Math.round(i.w - i.p).toLocaleString()} 元` : "");
 /** 比原價便宜幾成（線上購物才有原價） */
 export const offPercent = (i: Pick<MarketItem, "o" | "p">) => (i.o && i.o > i.p ? Math.round((1 - i.p / i.o) * 100) : 0);
 

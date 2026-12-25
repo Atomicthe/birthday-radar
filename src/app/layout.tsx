@@ -3,8 +3,11 @@ import { Analytics } from "@vercel/analytics/next";
 import Link from "next/link";
 import "./globals.css";
 import { SITE_NAME, SITE_TAGLINE, SITE_URL } from "@/lib/site";
+import { taipeiToday } from "@/lib/article-dates";
 import { THEME_SCRIPT } from "@/lib/theme";
 import BottomTabs from "./BottomTabs";
+import Handy from "./Handy";
+import Offline from "./Offline";
 import ThemeToggle from "./ThemeToggle";
 
 const DESC = "整理全台餐廳、火鍋、燒肉、吃到飽、甜點、手搖飲、住宿的壽星優惠：看清楚低消、人數、要不要先加入會員；依縣市、行政區、你附近 1 公里找。免註冊、資料只存在你的手機。";
@@ -13,8 +16,9 @@ export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: { default: `${SITE_NAME}｜全台壽星優惠查詢・附近餐廳・提前註冊提醒`, template: `%s｜${SITE_NAME}` },
   description: DESC,
-  openGraph: { title: `${SITE_NAME}｜壽星優惠查詢`, description: DESC, type: "website", locale: "zh_TW", siteName: SITE_NAME },
-  twitter: { card: "summary_large_image", title: SITE_NAME, description: DESC },
+  // 這裡不能寫 title、description：子頁面會沿用，變成每一頁分享出去都是首頁的標題。不寫的話 Next.js 會用那一頁自己的
+  openGraph: { type: "website", locale: "zh_TW", siteName: SITE_NAME },
+  twitter: { card: "summary_large_image" },
   appleWebApp: { capable: true, title: SITE_NAME, statusBarStyle: "default" },
   formatDetection: { telephone: false },
   // Google Search Console 驗證：驗證成功後也不要移除
@@ -41,7 +45,7 @@ const NAV = [
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="zh-Hant-TW" className="h-full antialiased" suppressHydrationWarning>
+    <html lang="zh-Hant-TW" data-day={taipeiToday()} className="h-full antialiased" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>
@@ -85,6 +89,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           </div>
         </footer>
         <BottomTabs />
+        <Handy />
+        <Offline />
         {/* 流量統計（Vercel Web Analytics）：只記匿名的瀏覽次數，不用 cookie、不記生日和位置 */}
         <Analytics />
       </body>

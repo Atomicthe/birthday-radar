@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { acked, foldSame, itemKey, MAX_ITEMS, newsOf, nowOf, parseSaved, settle, toggleSaved, type Book, type Priced, type Saved } from "../src/lib/my-items";
+import { acked, codeOf, costOfItem, endsSoon, foldSame, itemKey, MAX_ITEMS, MAX_SEND, openCodes, packCodes, packCost, qtyOf, samePairs, newsOf, nowOf, parseSaved, restore, settle, toggleSaved, type Book, type Priced, type Saved } from "../src/lib/my-items";
 
 const T = "2026-12-24";
 const px = (n: string, p: number, more: Partial<Priced> = {}): Priced => ({ n, p, u: "包", k: "off", c: "home", shop: "pxmart", ...more });
@@ -93,4 +93,58 @@ test("存壞的資料丟掉就好；同系列同價的只佔一個名次", () =>
   assert.deepEqual(parseSaved(JSON.stringify([ok, { ...ok, p: "10" }, { ...ok, bell: undefined }])), [ok]);
   const f = foldSame([["蘇菲涼感25cm", 69, 145], ["蘇菲涼感29cm", 69, 145], ["靠得住25cm", 69, 145], ["蘇菲超熟睡", 59, 149]] as [string, number, number][], ([n, p, o]) => ({ n, p, o }));
   assert.deepEqual(f.map((x) => x.more.length), [1, 0, 0]);
+});
+
+test("教學結束：練習時動過的恢復原狀，其他的不動", () => {
+  const mk = (k: string, x: Partial<Saved> = {}): Saved => ({ k, shop: "pxmart", n: k, u: "包", c: "daily", p: 100, on: "2026-12-01", ...x }) as Saved;
+  const before = [mk("a", { fav: 1 }), mk("b", { bell: 1 })];
+  // 練習：a 多按了追蹤（價錢重記）、新收藏 c；另一個分頁同時收藏了 d
+  const now = [mk("a", { fav: 1, bell: 1, p: 80, on: "2026-12-25" }), mk("b", { bell: 1 }), mk("c", { fav: 1 }), mk("d", { fav: 1 })];
+  assert.deepEqual(restore(now, before, new Set(["a", "c"])), [before[0], before[1], mk("d", { fav: 1 })]);
+  // 練習時把原本的取消掉：要放回來
+  assert.deepEqual(restore([before[1]], before, new Set(["a"])).map((x) => x.k).sort(), ["a", "b"]);
+  assert.deepEqual(restore(now, before, new Set()), now);
+});
+
+test("買菜清單：照特價的買法算要付多少", () => {
+  assert.deepEqual(packCost({ p: 49.5, a: 1, t: "任 2 包 99 元" }), { n: 2, cost: 99 });
+  assert.deepEqual(packCost({ p: 333, a: 1, t: "任3件1,000元" }), { n: 3, cost: 1000 });
+  assert.deepEqual(packCost({ p: 199, t: "單包 199 元" }), { n: 1, cost: 199 }); // 沒有平均價＝就是一包的價錢
+  assert.deepEqual(packCost({ p: 60, a: 1 }), { n: 1, cost: 60 }); // 沒寫怎麼買
+  const a = px("衛生紙", 49.5, { a: 1, t: "任 2 包 99 元" });
+  assert.equal(costOfItem(a, { qty: 3 }), 297);
+  for (const bad of [0, -1, 2.5, 99, NaN, "3" as unknown as number]) assert.equal(qtyOf({ qty: bad }), 1);
+});
+
+test("買菜清單：兩家都有同款的，算出在哪一家一起買比較省", () => {
+  const row = (own: Priced, mate?: Priced, qty?: number) => ({ x: { qty }, own, ...(mate && { mate }) });
+  const [a, b] = [px("洗衣精", 100), px("咖啡", 200)];
+  assert.equal(samePairs([row(a, pl("1", "洗衣精", 120)), row(b)]), null); // 只有一項：商品下面已經寫了
+  const r = samePairs([row(a, pl("1", "洗衣精", 120), 2), row(b, pl("2", "咖啡", 190))])!;
+  assert.deepEqual(r, { n: 2, rows: [{ shop: "pxmart", cost: 400 }, { shop: "plaza", cost: 430 }], save: 30 });
+  assert.equal(samePairs([row(a, pl("1", "洗衣精", 100)), row(b, pl("2", "咖啡", 201))])!.save, 0); // 差不到 1%
+  assert.equal(samePairs([row(a, pl("1", "洗衣精", 120, { u: "箱" })), row(b, pl("2", "咖啡", 190))]), null); // 單位不同不能加
+});
+
+test("今明兩天結束才提醒；買到了、按過知道了的不提醒", () => {
+  const s = (i: Priced, more: Partial<Saved> = {}) => ({ ...toggleSaved([], i, "fav", T)!.list[0], ...more });
+  const a = px("鮮乳", 80, { e: "2026-12-25", till: "2026-12-30" });
+  assert.equal(endsSoon(s(a), a, T), "2026-12-25");
+  assert.equal(endsSoon(s(a), a, "2026-12-23"), undefined);
+  assert.equal(endsSoon(s(a), a, "2026-12-26"), undefined); // 已經過了
+  assert.equal(endsSoon(s(a, { got: T }), a, T), undefined);
+  assert.equal(endsSoon(s(a, { se: "2026-12-25" }), a, T), undefined);
+  assert.equal(endsSoon(s(a, { se: "2026-12-11" }), a, T), "2026-12-25"); // 上一檔按過的不算
+  assert.equal(endsSoon(s(a), { ...a, r: 1 }, T), undefined); // 平常價沒有結束日
+});
+
+test("傳清單：短碼對得回商品和數量，亂打的網址不會壞", () => {
+  const all = Array.from({ length: 3000 }, (_, k) => px(`商品${k}(${k * 7}ml)`, 10 + k));
+  assert.equal(new Set(all.map((i) => codeOf(itemKey(i)))).size, all.length); // 沒有撞碼
+  const raw = packCodes([{ k: itemKey(all[5]), n: 3 }, { k: itemKey(all[2]) }, { k: "x:沒有了" }]);
+  assert.match(raw, /^[0-9a-z]{7}-3\.[0-9a-z]{7}\.[0-9a-z]{7}$/);
+  const r = openCodes(raw, all);
+  assert.deepEqual([r.found.map((f) => [f.i.n, f.n]), r.lost], [[[all[5].n, 3], [all[2].n, 1]], 1]);
+  assert.deepEqual(openCodes("<script>.abc..-1.1234567-999", all), { found: [], lost: 0 });
+  assert.equal(packCodes(all.slice(0, 99).map((i) => ({ k: itemKey(i) }))).split(".").length, MAX_SEND);
 });

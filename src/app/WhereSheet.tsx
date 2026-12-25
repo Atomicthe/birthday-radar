@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CITIES, normCity } from "@/lib/geo";
 import { clearWhere, saveArea, useWhere, whereLabel } from "@/lib/prefs";
+import { useClose } from "@/lib/use-close";
 import { askPos, loadRows, type Row } from "@/lib/where";
 
 /** 選地點：用定位，或選縣市＋行政區；可以略過。onDone 在選好或略過後呼叫 */
@@ -112,21 +113,37 @@ export function WherePicker({ onDone, skipLabel = "先略過" }: { onDone: () =>
 
 /** 底部彈出的面板 */
 export function Sheet({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: React.ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  useClose(open, onClose);
   useEffect(() => {
     if (!open) return;
-    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", k);
+    // 打開時鍵盤焦點進到面板裡，關掉再回到原本按的按鈕；Tab 不會跑到後面看不到的地方
+    const from = document.activeElement as HTMLElement | null;
+    box.current?.focus({ preventScroll: true });
+    const tab = (e: KeyboardEvent) => {
+      if (e.key !== "Tab" || !box.current) return;
+      const list = [...box.current.querySelectorAll<HTMLElement>("a[href],button:not([disabled]),input,select,textarea,summary,[tabindex='0']")].filter((x) => x.getClientRects().length);
+      const [first, last] = [list[0], list.at(-1)];
+      const at = document.activeElement;
+      if (!first || !last) return;
+      if (e.shiftKey ? at === first || at === box.current : at === last) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      }
+    };
+    window.addEventListener("keydown", tab);
     document.body.style.overflow = "hidden";
     return () => {
-      window.removeEventListener("keydown", k);
+      window.removeEventListener("keydown", tab);
       document.body.style.overflow = "";
+      if (from?.isConnected) from.focus({ preventScroll: true });
     };
-  }, [open, onClose]);
+  }, [open]);
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label={title}>
       <button type="button" aria-label="關閉" onClick={onClose} className="sheet-fade absolute inset-0 bg-black/40 backdrop-blur-[2px]" />
-      <div className="sheet-up relative max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-[28px] border border-oat-300/70 bg-oat p-5 pb-[calc(env(safe-area-inset-bottom)+20px)] shadow-2xl sm:rounded-[28px]">
+      <div ref={box} tabIndex={-1} className="sheet-up relative outline-none max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-[28px] border border-oat-300/70 bg-oat p-5 pb-[calc(env(safe-area-inset-bottom)+20px)] shadow-2xl sm:rounded-[28px]">
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-oat-300 sm:hidden" />
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-lg font-bold">{title}</h2>

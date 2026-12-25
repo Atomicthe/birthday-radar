@@ -1,16 +1,18 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { brandKeys, itemUnitText, kindOf, plainUnit, unitText, type Kind } from "@/lib/compare";
 import { DEAL_KIND, type Deal } from "@/lib/deals";
 import { HOT_SOURCES, hotItem } from "@/lib/hot";
 import { itemEmoji } from "@/lib/item-emoji";
-import { GROUPS, ITEM_KIND, itemUrl, PLAZA, priceText, shopName, type GroupKey } from "@/lib/market";
+import { GROUPS, historyNote, ITEM_KIND, itemUrl, PLAZA, priceText, shopName, type GroupKey } from "@/lib/market";
 import { loadPrices, type PriceBook } from "@/lib/market-client";
-import { priceLive, type Priced } from "@/lib/my-items";
+import { itemKey, packCodes, priceLive, type Priced } from "@/lib/my-items";
+import { compareCardSpec } from "@/lib/share-market";
 import type { Topic } from "@/lib/topics";
 import { chip } from "../FilterParts";
 import { Sheet } from "../WhereSheet";
+import ShareCard from "../ShareCard";
 import { CompareSlot, ItemButtons } from "./ItemButtons";
 
 const STEP = 20;
@@ -20,6 +22,17 @@ export const yuan = (n: number) => `${n.toLocaleString()} 元`;
 export function usePrices(on: boolean) {
   const [data, setData] = useState<PriceBook | null>(null);
   const [failed, setFailed] = useState(false);
+  const [n, setN] = useState(0);
+  const retry = useCallback(() => {
+    setFailed(false);
+    setN((x) => x + 1);
+  }, []);
+  // 沒訊號時載不到，連上了就自己再試一次
+  useEffect(() => {
+    if (!failed) return;
+    window.addEventListener("online", retry);
+    return () => window.removeEventListener("online", retry);
+  }, [failed, retry]);
   useEffect(() => {
     if (!on) return;
     let live = true;
@@ -29,17 +42,22 @@ export function usePrices(on: boolean) {
     return () => {
       live = false;
     };
-  }, [on]);
-  return { data, failed };
+  }, [on, n]);
+  return { data, failed, retry };
 }
 export const Loading = () => <div role="status" aria-label="載入比價資料" className="h-20 animate-pulse rounded-2xl bg-oat-200/70" />;
-export const Failed = () => <p role="status" className="rounded-2xl bg-warn-bg p-3 text-xs text-warn">比價資料暫時載不到，重新整理可以再試一次。</p>;
+export const Failed = ({ retry }: { retry?: () => void }) => (
+  <p role="status" className="flex items-center justify-between gap-2 rounded-2xl bg-warn-bg p-3 text-xs text-warn">
+    <span>比價資料暫時載不到{retry ? "，可能是沒有網路。" : "，重新整理可以再試一次。"}</span>
+    {retry && <button type="button" onClick={retry} className="shrink-0 rounded-full border border-oat-300 bg-card px-3 py-1.5 font-medium text-ink">再試一次</button>}
+  </p>
+);
 
 export const Shop = ({ k, name }: { k: string; name?: string }) => <span className={`shrink-0 rounded-md border bg-card px-1.5 py-0.5 text-[11px] font-semibold ${k === "pxmart" ? "border-sky/30 text-sky" : k === "plaza" ? "border-leaf/30 text-leaf" : "border-oat-300 text-ink"}`}>{name ?? shopName(k)}</span>;
 /** 品名＋（規格） */
 const full = (i: Priced) => `${i.n}${i.z ? `（${i.z}）` : ""}`;
 /** 買這個價錢的條件 */
-const terms = (i: Priced) => [i.k !== "off" && `${ITEM_KIND[i.k].emoji} ${i.t}`, i.k === "off" && i.t, i.m && "💳 要會員卡", i.e && `⏰ 只到 ${md(i.e)}`, i.r && "平常價"].filter(Boolean).join("・");
+const terms = (i: Priced) => [i.k !== "off" && `${ITEM_KIND[i.k].emoji} ${i.t}`, i.k === "off" && i.t, i.m && "💳 要會員卡", i.e && `⏰ 只到 ${md(i.e)}`, i.r && "平常價", historyNote(i)].filter(Boolean).join("・");
 export function Name({ i }: { i: Priced }) {
   const url = itemUrl(i);
   return url ? (
@@ -102,7 +120,7 @@ const versus = (v: number, base: number) => {
  * acts＝其他超市檔期活動裡也有這種東西的（沒有單價，只列內容）。
  */
 export function ItemCompare({ item, day, acts = [] }: { item: Priced; day: string; acts?: Deal[] }) {
-  const { data, failed } = usePrices(true);
+  const { data, failed, retry } = usePrices(true);
   const k = item.x ? kindOf(item.x) : undefined;
   const all = useKind(data, k, day);
   const list = useMemo(() => all.filter((i) => !i.r), [all]); // 特價比特價
@@ -125,7 +143,7 @@ export function ItemCompare({ item, day, acts = [] }: { item: Priced; day: strin
   }, [data, item, k, base, mate, day]);
   const [n, setN] = useState(3);
   const [nb, setNb] = useState(3);
-  if (failed) return <Failed />;
+  if (failed) return <Failed retry={retry} />;
   if (!data) return <Loading />;
   const exact = mate && (item.id ? mate.s === item.id : Boolean(item.s));
   const mu = mate && plainUnit(mate);
@@ -142,7 +160,7 @@ export function ItemCompare({ item, day, acts = [] }: { item: Priced; day: strin
   const more = (left: number, f: () => void) => left > 0 && <button type="button" onClick={f} className="mt-1 w-full rounded-full border border-oat-300 bg-card py-1.5 text-xs font-medium">再看 {Math.min(STEP, left)} 項</button>;
   return (
     <CompareSlot.Provider value={null}>
-      <div role="group" aria-label={`比價：${item.n}`} className="space-y-3 rounded-2xl bg-oat-200/60 p-3 text-left">
+      <div role="group" data-compare aria-label={`比價：${item.n}`} className="space-y-3 rounded-2xl bg-oat-200/60 p-3 text-left">
         {mine && <p className="text-xs">這一項：<b>{mine}</b>{at >= 0 && list.length > 1 && <span className="text-mute">，兩家 {list.length} 項{k!.label}特價裡第 {at + 1} 便宜</span>}</p>}
         {mate ? (
           <div>
@@ -157,6 +175,16 @@ export function ItemCompare({ item, day, acts = [] }: { item: Priced; day: strin
                 return <Line key={i.shop} i={i} best={i === cheap} {...(u && { unit: unitText(u, u.v) })} />;
               })}
             </ul>
+            {cheap && (
+              <p className="pt-1 text-right">
+                <ShareCard
+                  mode="text"
+                  label="📤 傳給家人"
+                  className="rounded-full border border-oat-300 bg-card px-3 py-1.5 text-xs font-medium"
+                  spec={compareCardSpec({ title: item.n, emoji: itemEmoji(item), rows: [item, mate].map((i) => ({ shop: i.shop, text: `${i.t ?? priceText(i)}${i.r ? "（平常價）" : ""}`, ...(i === cheap && { best: true }) })), note: exact ? `差 ${yuan(Math.abs(Math.round((item.p - mate.p) * 10) / 10))}，省 ${gap}%` : `換算單價，${shopName(cheap.shop)}便宜 ${gap}%`, path: `/market?list=${packCodes([{ k: itemKey(item) }])}` })}
+                />
+              </p>
+            )}
           </div>
         ) : (
           <p className="text-xs leading-relaxed text-mute">
@@ -195,8 +223,15 @@ export function ItemCompare({ item, day, acts = [] }: { item: Priced; day: strin
   );
 }
 
-export const Note = () => (
+/** 價格是哪一天讀的：每家不一樣，照實寫 */
+export function Fresh({ data }: { data: PriceBook | null }) {
+  const l = (data?.books ?? []).filter((b) => b.items?.length);
+  return l.length ? <span>🗓️ 價格讀取日：{l.map((b) => `${shopName(b.key)} ${md(b.at)}${b.until ? `（本檔到 ${md(b.until)}）` : ""}`).join("、")}。</span> : null;
+}
+
+export const Note = ({ data }: { data: PriceBook | null }) => (
   <p className="text-[11px] leading-relaxed text-mute">
+    <Fresh data={data} />
     全聯是本檔特價（門市），萬家福是線上購物的價格，門市可能不同，也還沒算運費。全聯沒有公開平常價，所以預設只拿特價比特價。品牌、品質不一樣，單價只是參考。
     <br />
     👑 熱銷名次是全聯、萬家福的銷售排行，由媒體刊出：
@@ -240,13 +275,13 @@ export const shortName = (n: string) => n.replace(/[（(].*$/, "").replace(/\s+D
 
 /** 某一種東西：能換算單價的排行，加上其他家的活動 */
 export function KindRank({ kind, day, acts = [] }: { kind: Kind; day: string; acts?: Deal[] }) {
-  const { data, failed } = usePrices(true);
+  const { data, failed, retry } = usePrices(true);
   const every = useKind(data, kind, day);
   const [shop, setShop] = useState("");
   const [more, setMore] = useState(false);
   const [top, setTop] = useState(false);
   const [n, setN] = useState(10);
-  if (failed) return <Failed />;
+  if (failed) return <Failed retry={retry} />;
   if (!data) return <Loading />;
   const list = more ? every : every.filter((i) => !i.r);
   const tops = list.filter((i) => hotItem(i.n));
@@ -259,7 +294,12 @@ export function KindRank({ kind, day, acts = [] }: { kind: Kind; day: string; ac
   if (!every.length) return acts.length ? <Acts list={acts} day={day} title={`${kind.emoji} 各家的${kind.label}活動`} /> : <p role="status" className="py-2 text-center text-xs text-mute">這一檔沒有{kind.label}的價格。</p>;
   return (
     <div className="space-y-2">
-      <p className="text-sm font-semibold">{kind.emoji} {kind.label}・{best.length > 1 ? "兩家最便宜的" : "最便宜的"}{more ? "" : "特價"}</p>
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm font-semibold">{kind.emoji} {kind.label}・{best.length > 1 ? "兩家最便宜的" : "最便宜的"}{more ? "" : "特價"}</p>
+        {best.length > 1 && (
+          <ShareCard mode="text" label="📤 分享" className="shrink-0 rounded-full border border-oat-300 px-3 py-1 text-xs" spec={compareCardSpec({ title: `${kind.label}哪一家便宜`, emoji: kind.emoji, rows: best.map((i) => ({ shop: i.shop, text: `${i.n}，${itemUnitText(kind, i)}`, ...(i === win && { best: true }) })), path: `/market?view=same&item=${kind.key}` })} />
+        )}
+      </div>
       <ul className="grid grid-cols-2 gap-2">
         {best.map((i) => {
           const [, per, price] = itemUnitText(kind, i).match(/^(每.+?)\s?([\d.]+ 元)$/) ?? [];
@@ -301,7 +341,7 @@ export function KindRank({ kind, day, acts = [] }: { kind: Kind; day: string; ac
         <button type="button" onClick={() => setN(n + STEP)} className="w-full rounded-full border border-oat-300 bg-card py-2 text-xs font-medium">再看 {Math.min(STEP, show.length - n)} 項</button>
       )}
       {acts.length > 0 && <Acts list={acts} day={day} title={`📣 活動裡也有${kind.label}的`} />}
-      <Note />
+      <Note data={data} />
     </div>
   );
 }
@@ -318,15 +358,15 @@ const areaOf = (t: Topic) => {
  * 同類一起比：格子固定兩三排，可能暢銷的在前面；內容永遠出現在格子正下方同一個位置，換一種只換內容。
  * 其他種類從「全部」面板挑，不會把頁面撐開。只列兩家以上都有的。
  */
-export default function ComparePanel({ day, topics }: { day: string; topics: Topic[] }) {
+export default function ComparePanel({ day, topics, pick: chosen, onPick }: { day: string; topics: Topic[]; /** 選了哪一種（空的＝還沒選） */ pick: string; onPick: (k: string) => void }) {
   // 一進來先放最熱門的那一種，這個位置不會是空的
-  const [pick, setPick] = useState(() => (topics.find((t) => t.hot) ?? topics[0])?.key ?? "");
+  const pick = chosen || (topics.find((t) => t.hot)?.key ?? "");
   const [sheet, setSheet] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const on = topics.find((t) => t.key === pick) ?? topics[0];
   const kind = on && kindOf(on.key);
   const choose = (k: string) => {
-    setPick(k);
+    onPick(k);
     setSheet(false);
     // 看得到結果就完全不動；在畫面外才補捲，只捲到看得見最上面那一段（下方選單約 90px）
     setTimeout(() => {
@@ -347,7 +387,7 @@ export default function ComparePanel({ day, topics }: { day: string; topics: Top
   );
   if (!on) return null;
   return (
-    <div className="space-y-3">
+    <div data-tour="mk-same" className="space-y-3">
       <p className="text-xs leading-relaxed text-mute">兩家以上都有的才列，可能暢銷的排前面。全聯、萬家福換算單價，其他家列活動內容。</p>
       <div role="group" aria-label="比哪一種" className="grid grid-cols-4 gap-1.5 sm:grid-cols-6 lg:grid-cols-10">
         {topics.slice(0, 19).map((t, x) => button(t, cls(x)))}

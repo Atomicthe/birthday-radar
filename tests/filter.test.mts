@@ -128,3 +128,32 @@ test("我的會員能用：只列標記過的品牌，不用會員的也不混�
   assert.deepEqual(pick(["b-old"]), ["b"]); // 舊的品牌代稱也認得
   assert.deepEqual(pick([]), ["a", "b", "c"]); // 還沒標記任何會員：不作用
 });
+
+test("俗稱、想做什麼：找得到網站上的名字；不會亂猜", async () => {
+  const { nameHit, wordHit, wantsVeg, similarNames } = await import("../src/lib/near-names");
+  for (const [real, q] of [["7-ELEVEN", "小七"], ["7-ELEVEN", "7-11"], ["50嵐", "五十嵐"], ["85度C", "85c"], ["LOPIA", "LUPIA"], ["cama café", "cama cafe"], ["燒肉LIKE", "焼肉LIKE"], ["萬家福（原家樂福）", "家樂福"], ["迷客夏", "迷克夏"]]) assert.ok(nameHit([real], q), `${q} → ${real}`);
+  for (const [real, q] of [["全家", "全聯"], ["OK超商", "TOKIYA"], ["星巴克", "可可"], ["王品牛排", "小七"]]) assert.ok(!nameHit([real], q), `${q} ✕ ${real}`);
+  assert.ok(wordHit(["遊樂園、電影、KTV 壽星優惠"], "唱歌"));
+  assert.ok(wordHit(["手搖飲"], "珍奶"));
+  assert.ok(!wordHit(["火鍋"], "唱歌"));
+  assert.ok(wantsVeg("素食") && !wantsVeg("素食可以嗎"));
+  assert.deepEqual(similarNames([{ name: "可不可熟成紅茶" }, { name: "麻古茶坊" }], "可不克熟成"), ["可不可熟成紅茶"]);
+  assert.deepEqual(similarNames([{ name: "衛生紙" }], "衛生址"), ["衛生紙"]);
+  assert.deepEqual(similarNames([{ name: "麻古茶坊" }], "王"), []);
+});
+
+test("送到瀏覽器的來源瘦身：可信度、來源數不管哪一天打開都跟原本一樣", async () => {
+  const { slimSources, srcCount, trustOf } = await import("../src/lib/offers");
+  const sites = ["a.tw", "b.tw", "c.tw"];
+  let seed = 7;
+  const rnd = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  for (let i = 0; i < 400; i++) {
+    const list = Array.from({ length: 1 + rnd(9) }, () => ({ title: "很長的標題", url: `https://${sites[rnd(3)]}/x`, date: new Date(Date.UTC(2025, 0, 1 + rnd(700))).toISOString().slice(0, 10), type: "media" as const, ...(rnd(6) === 0 && { undated: true as const }) }));
+    const o = { lastSeen: list.map((s) => s.date).sort().at(-1)!, sources: list, verifiedAt: null };
+    const s = { ...o, ...slimSources(list) };
+    assert.equal(srcCount(s), list.length);
+    assert.deepEqual(s.sources.slice(0, 2).map((x) => x.url), list.slice(0, 2).map((x) => x.url));
+    assert.ok(s.sources.length <= 4);
+    for (const d of ["2026-12-26", "2027-03-01", "2027-11-01", "2028-02-01"]) assert.equal(trustOf(s, new Date(d)), trustOf(o, new Date(d)), JSON.stringify(list));
+  }
+});

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { getOffers } from "@/lib/data";
 import CalendarSubscribe from "../CalendarSubscribe";
+import MoveData from "../MoveData";
 import MyBirthday from "../MyBirthday";
 import MyMembers from "../MyMembers";
 import MyPlan from "../MyPlan";
@@ -25,6 +26,7 @@ export default async function MePage() {
       <MyPlan offers={offers} />
       <MyMembers offers={live} />
       <CalendarSubscribe />
+      <MoveData />
       <div className="space-y-2 rounded-xl bg-oat-200/60 p-4 text-sm text-mute">
         <p className="font-semibold text-ink">為什麼要提前？</p>
         <p>很多品牌的壽星券是在生日的「前一個月」就發到會員帳戶，例如每月 15 日或 20 日發下個月的券，月底才加入會員就可能錯過。</p>

@@ -21,7 +21,7 @@ export function ItemButtons({ i, open: outer, onOpen }: { i: Priced; open?: bool
   const one = (what: Want, emoji: string, label: string) => {
     const on = Boolean(mine?.[what]);
     return (
-      <button type="button" aria-pressed={on} aria-label={`${label}：${i.n}`} onClick={() => toggleItem(i, what)} className={pill(on)}>
+      <button type="button" data-item={what} aria-pressed={on} aria-label={`${label}：${i.n}`} onClick={() => toggleItem(i, what)} className={pill(on)}>
         <span aria-hidden className={on ? "" : "opacity-60 grayscale"}>{emoji}</span>
         {label}
       </button>
@@ -31,7 +31,7 @@ export function ItemButtons({ i, open: outer, onOpen }: { i: Priced; open?: bool
     <>
       <span className="ml-auto flex shrink-0 gap-1.5">
         {slot && (
-          <button type="button" aria-expanded={open} aria-label={`比價：${i.n}`} onClick={onOpen ?? (() => setMineOpen(!mineOpen))} className={pill(open)}>
+          <button type="button" data-item="compare" aria-expanded={open} aria-label={`比價：${i.n}`} onClick={onOpen ?? (() => setMineOpen(!mineOpen))} className={pill(open)}>
             <span aria-hidden className={open ? "" : "opacity-60 grayscale"}>⚖️</span>
             比價
           </button>

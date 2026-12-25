@@ -17,7 +17,7 @@ import { allowedByRobots, getText } from "./web";
  * 楓康的 DM 圖片放在不准程式讀取的主機，所以只列檔期、日期和官網連結。
  * 資料：kv "market"
  */
-export type MarketEntry = Omit<MarketBook, "key"> & { /** 全聯的預購、集點活動另外讀 */ evAt?: string; checkAt?: string; miss?: number; note?: string; /** 地圖補分店的日期、規則版本 */ osmAt?: string; osmV?: number; /** 線上購物價格：每一類的進度（見 prices.ts） */ cats?: Record<string, import("./prices").CatState>; /** 線上購物首頁的熱門搜尋 */ hot?: string[] };
+export type MarketEntry = Omit<MarketBook, "key"> & { /** 全聯的預購、集點活動另外讀 */ evAt?: string; checkAt?: string; miss?: number; note?: string; /** 地圖補分店的日期、規則版本 */ osmAt?: string; osmV?: number; /** 線上購物價格：每一類的進度（見 prices.ts） */ cats?: Record<string, import("./prices").CatState>; /** 線上購物首頁的熱門搜尋 */ hot?: string[]; /** 價格記錄做到哪一天（見 price-log.ts） */ logAt?: string };
 export type MarketState = Record<string, Partial<MarketEntry>>;
 
 const DAY = 86400_000;
@@ -311,7 +311,7 @@ export async function checkMarkets(state: MarketState, today: string, timeLeft: 
     const old = state[key] ?? {};
     const sig = (x: Partial<MarketEntry>) => createHash("sha1").update(JSON.stringify([x.from, x.until, x.items, x.events])).digest("hex");
     if (sig(old) !== sig(next)) changed.push(key);
-    state[key] = { ...next, at: today, checkAt: today, ...(old.osmAt && { osmAt: old.osmAt, osmV: old.osmV }), ...(old.cats && { cats: old.cats }), ...(old.evAt && { evAt: old.evAt, events: next.events ?? old.events }) };
+    state[key] = { ...next, at: today, checkAt: today, ...(old.osmAt && { osmAt: old.osmAt, osmV: old.osmV }), ...(old.cats && { cats: old.cats }), ...(old.hot && { hot: old.hot }), ...(old.logAt && { logAt: old.logAt }), ...(old.evAt && { evAt: old.evAt, events: next.events ?? old.events }) };
   };
   const miss = (key: string, why: string) => {
     const e = (state[key] ??= {});

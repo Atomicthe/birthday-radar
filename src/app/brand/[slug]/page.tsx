@@ -3,13 +3,16 @@ import Link from "next/link";
 import { notFound, permanentRedirect } from "next/navigation";
 import BrandDeals from "@/app/BrandDeals";
 import { taipeiToday } from "@/lib/article-dates";
+import { showConditions } from "@/lib/conditions";
 import { getBrand } from "@/lib/data";
 import { CITIES } from "@/lib/geo";
-import { CATEGORIES, DIET_LABEL, periodLabel, TAGS } from "@/lib/offers";
+import { CATEGORIES, DIET_LABEL, periodLabel, perkLine, TAGS } from "@/lib/offers";
+import { brandOg, ogMeta } from "@/lib/og-url";
 import { REPORT_URL, SITE_URL } from "@/lib/site";
 import { cakeBrandBySlug } from "@/lib/cakes";
 import { CakeMenuOf } from "../../CakeShop";
-import OfferCard, { mapsUrl, PartyChips, VerifyBadge } from "../../OfferCard";
+import OfferCard, { mapsUrl, PartyChips } from "../../OfferCard";
+import { VerifyBadge } from "../../OfferFresh";
 import PickButton from "../../PickButton";
 import ReportBox from "../../ReportBox";
 
@@ -29,13 +32,11 @@ export async function generateStaticParams() {
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const o = (await getBrand((await params).slug))?.o;
   if (!o) return {};
-  const first = o.perks.map((p) => `${periodLabel(p)}${p.text}`).join("；");
+  const first = o.perks.map(perkLine).join("；");
   const year = taipeiYear();
-  return {
-    title: `${o.brand} 壽星優惠 ${year}・生日優惠條件`,
-    description: `${o.brand}壽星優惠：${first}。條件：${o.conditions.join("、")}。`.slice(0, 150),
-    alternates: { canonical: `/brand/${o.slug}` },
-  };
+  const title = `${o.brand} 壽星優惠 ${year}・生日優惠條件`;
+  const description = `${o.brand}壽星優惠：${first}。${showConditions(o.conditions).length ? `條件：${showConditions(o.conditions).join("、")}。` : ""}`.slice(0, 150);
+  return { title, description, alternates: { canonical: `/brand/${o.slug}` }, openGraph: ogMeta("brand", o.slug, brandOg(o), { title, description }) };
 }
 
 export default async function BrandPage({ params }: { params: Promise<{ slug: string }> }) {
@@ -55,8 +56,8 @@ export default async function BrandPage({ params }: { params: Promise<{ slug: st
     "@context": "https://schema.org",
     "@type": "FAQPage",
     mainEntity: [
-      { "@type": "Question", name: `${o.brand}壽星有什麼優惠？`, acceptedAnswer: { "@type": "Answer", text: o.perks.map((p) => `${periodLabel(p)}：${p.text}`).join("。") } },
-      { "@type": "Question", name: `${o.brand}壽星優惠要什麼條件？`, acceptedAnswer: { "@type": "Answer", text: o.conditions.join("。") || "未載明" } },
+      { "@type": "Question", name: `${o.brand}壽星有什麼優惠？`, acceptedAnswer: { "@type": "Answer", text: o.perks.map(perkLine).join("。") } },
+      { "@type": "Question", name: `${o.brand}壽星優惠要什麼條件？`, acceptedAnswer: { "@type": "Answer", text: showConditions(o.conditions).join("。") || "未載明" } },
     ],
   };
   const crumbs = {
@@ -78,8 +79,7 @@ export default async function BrandPage({ params }: { params: Promise<{ slug: st
       <header className="space-y-2">
         <h1 className="text-2xl font-bold">{o.brand} 壽星優惠 <span className="text-base font-medium text-mute">{year}</span></h1>
         <div className="flex flex-wrap items-center gap-2 text-xs text-mute">
-          <span>{cat.emoji} {cat.label}</span>
-          {o.group && <span>・{o.group}</span>}
+          <span>{cat.emoji} {cat.label}{o.group && `・${o.group}`}</span>
           {o.tags.map((t) => (
             <Link key={t} href={`/tag/${t}`} className="rounded-md bg-oat-200 px-2 py-0.5">{TAGS[t].label}</Link>
           ))}
@@ -119,7 +119,8 @@ export default async function BrandPage({ params }: { params: Promise<{ slug: st
       <section className="space-y-2 rounded-2xl border border-oat-300/70 bg-card p-5">
         <h2 className="font-semibold">📋 領取條件</h2>
         <ul className="list-disc space-y-1 pl-5 text-sm">
-          {o.conditions.map((c) => <li key={c}>{c}</li>)}
+          {showConditions(o.conditions).map((c) => <li key={c}>{c}</li>)}
+          {!showConditions(o.conditions).length && <li>來源沒寫其他條件，去之前建議先打電話問一下。</li>}
         </ul>
         {o.advance?.length ? (
           <div className="mt-3 rounded-xl bg-accent-50 p-3 text-sm">

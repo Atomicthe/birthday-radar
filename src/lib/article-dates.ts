@@ -43,7 +43,7 @@ export function fixArticleDays(a: Article): Article {
   };
   // 封面大字最多 16 字，換成日期放不下就直接拿掉「今天」
   const big = f(a.cover.headline);
-  const headline = [...big].length <= 16 ? big : a.cover.headline.replace(/今天|明天|昨天/g, "");
+  const headline = [...big].length <= 30 ? big : a.cover.headline.replace(/今天|明天|昨天/g, "");
   return {
     ...a,
     title: f(a.title),

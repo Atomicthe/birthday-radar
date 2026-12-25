@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { taipeiToday } from "@/lib/article-dates";
 import { getDeals, getOffers } from "@/lib/data";
+import { dealsFaq } from "@/lib/faq";
 import { crumbsLd, JsonLd } from "@/lib/seo";
 import HomeShell from "../HomeShell";
 import DealFinder from "./DealFinder";
@@ -16,10 +17,11 @@ export const metadata: Metadata = {
 
 export default async function DealsPage() {
   const [data, offers] = await Promise.all([getDeals(), getOffers()]);
+  const day = taipeiToday();
   return (
-    <HomeShell birthday={false}>
+    <HomeShell birthday={false} faq={dealsFaq(data, day)}>
       <JsonLd data={[crumbsLd([["餐廳優惠", "/deals"]])]} />
-      <DealFinder data={data} day={taipeiToday()} birthday={offers.filter((o) => !o.expired).length} />
+      <DealFinder data={data} day={day} birthday={offers.filter((o) => !o.expired).length} others={offers.filter((o) => !o.expired).map((o) => o.brand)} />
     </HomeShell>
   );
 }

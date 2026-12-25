@@ -29,9 +29,16 @@ export function websiteLd() {
     name: SITE_NAME,
     url: SITE_URL,
     inLanguage: "zh-Hant-TW",
-    potentialAction: { "@type": "SearchAction", target: `${SITE_URL}/offers?q={search_term_string}`, "query-input": "required name=search_term_string" },
+    potentialAction: { "@type": "SearchAction", target: `${SITE_URL}/?q={search_term_string}`, "query-input": "required name=search_term_string" },
   };
 }
+
+/** 頁面上看得到的問答，也給搜尋引擎一份（內容要一模一樣） */
+export const faqLd = (list: { q: string; a: string }[]) => ({
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  mainEntity: list.map((x) => ({ "@type": "Question", name: x.q, acceptedAnswer: { "@type": "Answer", text: x.a } })),
+});
 
 /** 放進頁面的 <script type="application/ld+json"> */
 export function JsonLd({ data }: { data: object | object[] }) {

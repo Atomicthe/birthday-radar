@@ -263,7 +263,7 @@ details.expand[open] > summary .chev {
   white-space: nowrap;
 }
 
-/* ── 首頁導覽（src/app/HowTo.tsx） ── */
+/* ── 導覽（src/app/Tour.tsx） ── */
 .tour-spot {
   box-shadow: 0 0 0 9999px rgb(18 12 8 / 0.62);
   animation: tour-fade 0.4s ease-out both;
@@ -293,6 +293,10 @@ details.expand[open] > summary .chev {
   0%, 100% { transform: translate(-30%, 10%) scale(1); }
   45% { transform: translate(-30%, -12%) scale(0.88); }
   55% { transform: translate(-30%, -12%) scale(0.88); }
+}
+/* 說明卡疊在清單上面：卡片底色本來是半透明的，墊一層不透明的底，下面的字才不會透出來 */
+.tour-card, .tour-invite {
+  background: linear-gradient(var(--c-card), var(--c-card)), var(--c-bg);
 }
 .tour-card {
   animation: tour-card-in 0.45s cubic-bezier(0.22, 1, 0.36, 1) 0.05s both;

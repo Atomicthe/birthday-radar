@@ -435,7 +435,7 @@ export async function writeArticle(ai: GeminiSession, t: Topic, today: string): 
       desc: d.desc.slice(0, 120),
       date: today,
       at: new Date().toISOString(),
-      cover: { emoji: [...d.emoji][0] ?? "🧋", kicker: d.kicker.slice(0, 10), headline: d.headline.slice(0, 16), sub: d.sub.slice(0, 28) },
+      cover: { emoji: [...d.emoji][0] ?? "🧋", kicker: d.kicker.slice(0, 10), headline: d.headline.slice(0, 30), sub: d.sub.slice(0, 40) },
       sections,
       brands: brandsIn(t.brands, text),
       sources: sourcesIn(t.sources, text),

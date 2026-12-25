@@ -1,6 +1,7 @@
 import { checkCakes, type CakeState } from "./cakes";
 import { checkMarkets, marketBranches, type MarketState } from "./market";
-import { checkPlaza } from "./prices";
+import { checkPlaza, priceTrouble } from "./prices";
+import { logPrices } from "./price-log";
 import { checkMenus, type MenuState } from "./menus";
 import { emptyArticles, writeArticles, type ArticleState } from "./writer";
 import { checkDeals, emptyFoodDeals, hasBirthdayToo, isFoodDealTitle, linkFood, mergeFoodDeals, splitDeals, tidyFoodDeals, type FoodDealState } from "./food-deals";
@@ -9,6 +10,7 @@ import "server-only";
 import { CATEGORIES, isFood, reqOf, STYLES, styleVersion, type Branch, type Category, type Offer, type Source } from "../offers";
 import { SEED_OFFERS } from "../seed";
 import { finishAsk, listAsks, pruneAsks, readJson, readMany, tryLock, unlock, writeJson, writeMany } from "../store";
+import { listsOwed, markOwed } from "../revalidate-gate";
 import { auditData, checkLinks, joinCoverage, type HealthState } from "./health";
 import { sendAlert } from "./alert";
 import { classifyOffers, classifyStyles, extractOffers, extractRooms } from "./extract";
@@ -225,6 +227,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
   const timeLeft = () => timeBudgetMs - (Date.now() - started);
   const log: RunLog = { at: new Date().toISOString(), ms: 0, runner, discovered: 0, read: 0, offersFound: 0, changes: 0, queueLeft: 0, aiCalls: 0, classified: 0, websites: 0, officialCrawled: 0, branches: 0, geocoded: 0, feeds: [], errors: [], notes: [] };
   let locked = false;
+  let priceBad: { id: string; text: string }[] | undefined;
   try {
     locked = await tryLock("daily", Math.ceil(timeBudgetMs / 1000) + 600);
   } catch (e) {
@@ -353,8 +356,11 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
       await ai.save();
       lastSave = Date.now();
       // 頁面只在整輪結束時更新一次（ISR 寫入額度有限）：品牌頁只更新有變動的；列表頁最多每 6 小時
-      if (final && (dirty || touched.size || newArticles.length)) {
-        await refreshPages(log, { slugs: [...touched], lists: dirty, articles: newArticles }, onSaved);
+      // 之前時間沒到略過的，這輪沒有新變動也要補（不然新資料要等到隔天才看得到）
+      const owed = final && !dirty && (await listsOwed());
+      if (owed) log.notes.push("補上之前略過的列表頁更新");
+      if (final && (dirty || owed || touched.size || newArticles.length)) {
+        await refreshPages(log, { slugs: [...touched], lists: dirty || owed, articles: newArticles }, onSaved);
         dirty = false;
       }
       if (!final) console.log(`[run] 已存檔：讀 ${log.read} 篇、AI ${ai.calls} 次、分店 ${log.branches}、座標 ${log.geocoded}`);
@@ -446,6 +452,14 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
       if (p.read.length) {
         dirty = true;
         log.notes.push(`超市比價：讀了萬家福線上 ${p.read.join("、")}${p.left ? `，還有 ${p.left} 類下一輪再讀` : ""}`);
+      }
+      // 一天記一次價錢，才說得出「比上次便宜」「記錄以來最低」
+      priceBad = priceTrouble(market, today);
+      for (const b of priceBad) log.notes.push(`⚠️ 超市價格讀不到：${b.text}`);
+      const moved = await logPrices(market, today);
+      if (moved !== null) {
+        dirty = true;
+        log.notes.push(`超市價格記錄：今天有 ${moved} 項變價`);
       }
       if (p.failed.length) log.notes.push(`超市比價讀不到：${p.failed.join("、")}，先保留舊的`);
       if (r.failed.length) log.notes.push(`超市・超商讀不到：${r.failed.map((k) => `${marketByKey(k)?.name}（${market[k]?.note ?? "?"}）`).join("、")}，先保留舊的`);
@@ -1219,7 +1233,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
       console.error("[run] 寫入執行紀錄失敗", e);
     }
     // 警報不依賴資料庫：資料庫掛了更要寄
-    await sendAlert(log, runs).catch((e) => console.error("[run] 警報寄送失敗", e));
+    await sendAlert(log, runs, priceBad).catch((e) => console.error("[run] 警報寄送失敗", e));
     if (locked) await unlock("daily").catch(() => {});
   }
   return log;
@@ -1235,7 +1249,10 @@ export const readFirst = (today: string) => {
 /** 讓網站頁面在背景更新：在 Next 裡直接 revalidateTag；在 GitHub Actions 裡呼叫網站的 /api/revalidate */
 async function refreshPages(log: RunLog, r: PageRefresh, onSaved?: (r: PageRefresh) => Promise<void>) {
   if (onSaved) {
-    await onSaved(r).catch((e) => log.notes.push(`頁面更新失敗：${(e as Error).message}`));
+    await onSaved(r).catch(async (e) => {
+      log.notes.push(`頁面更新失敗：${(e as Error).message}`);
+      if (r.lists) await markOwed().catch(() => {});
+    });
     if (r.slugs.length) log.notes.push(`通知 ${r.slugs.length} 個品牌頁重新產生`);
     return;
   }

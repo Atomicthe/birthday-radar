@@ -1,15 +1,23 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { showConditions } from "@/lib/conditions";
 import type { DrinkData, MenuMeta } from "@/lib/data";
 import { distance } from "@/lib/geo";
 import { catOf, MENU_CATS, pickRegion, priceOf, REGION_LABEL, regionOfCity, type MenuRow, type Region } from "@/lib/menu";
 import { dealNeedsMember, menuHits, regionalKeys, searchKey } from "@/lib/drink-rules";
 import { isJoinStep, needsJoin, periodLabel, STYLES, type Offer, type Period } from "@/lib/offers";
 import { useWhere } from "@/lib/prefs";
+import { nameHit, similarNames } from "@/lib/near-names";
+import { DRINK_BASE, readDrink, writeDrink } from "@/lib/drink-url";
+import { useUrl } from "@/lib/use-url";
+import { dowOf, useDay } from "@/lib/use-day";
 import { fmtDist } from "@/lib/where";
 import DealLine from "../DealLine";
 import RadiusBar, { rangeFill } from "../RadiusBar";
+import { ShareList } from "../FilterParts";
+import SearchBox from "../SearchBox";
+import TypoHint from "../TypoHint";
 import WhereBar from "../WhereSheet";
 
 /**
@@ -47,6 +55,7 @@ const BDAY_WHEN: { key: string; label: string; periods: Period[] }[] = [
   { key: "day", label: "只限生日當天", periods: ["day"] },
   { key: "window", label: "生日前後幾天", periods: ["window", "week"] },
 ];
+const CHANNEL_NAME: Record<Deal["channel"], string> = { store: "門市", delivery: "外送", app: "App", any: "" };
 const STOPS = [1, 2, 3, 4, 5, 6, 8, 10, 0];
 /** 壽星優惠要「提前」做的事（訂位幾天前不算） */
 const earlySteps = (o: Offer) => (o.advance ?? []).filter(isJoinStep);
@@ -59,10 +68,6 @@ const PAGE = 40;
 
 const chip = (on: boolean) => `rounded-full border px-3 py-1.5 text-sm transition ${on ? "border-accent bg-accent text-on-accent" : "border-oat-300 bg-card hover:bg-oat-200"}`;
 const md = (day: string) => `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}`;
-function taipeiToday() {
-  const d = new Date(Date.now() + 8 * 3600_000);
-  return { day: d.toISOString().slice(0, 10), dow: d.getUTCDay() };
-}
 
 /* ───────── 資料：分店、菜單（打開頁面時各載入一次） ───────── */
 
@@ -143,7 +148,9 @@ const fmtPrice = (r: MenuRow) => (r[3] && r[4] ? `中 $${r[3]}・大 $${r[4]}` :
 /** 卡片收合時顯示的價錢：符合搜尋／預算的品項先列，沒篩選就列最便宜的 3 項 */
 function priceHighlights(p: { rows: MenuRow[] } | undefined, query: string, cap: number, brandHit: boolean) {
   if (!p?.rows.length) return [];
-  return (query && !brandHit) || cap ? menuHits(p.rows, query, cap, brandHit).slice(0, 3) : [...p.rows].sort((a, b) => priceOf(a) - priceOf(b)).slice(0, 3);
+  const list = (query && !brandHit) || cap ? menuHits(p.rows, query, cap, brandHit) : [...p.rows].sort((a, b) => priceOf(a) - priceOf(b));
+  // 冷的熱的、不同分區各列一次的，卡片上只寫一次
+  return [...new Map(list.map((r) => [r[2], list.find((x) => x[2] === r[2])!])).values()].slice(0, 3);
 }
 /** AI 的分類為準；AI 放「其他」的再用品名規則補一次（咖啡豆名、茶名、點心常被丟進其他） */
 const catOfRow = (r: MenuRow) => (r[7] && r[7] !== "其他" ? r[7] : catOf(r[2]));
@@ -320,7 +327,7 @@ function MenuView({
     const count = new Map(brands.map((b) => [b.key, b.count ?? 0]));
     return [...menus.byKey.keys()]
       .map((k) => ({ k, name: nameOf.get(k) ?? k, n: nearest.get(k), items: menus.byKey.get(k)!.length }))
-      .filter((x) => !query || searchKey(x.name).includes(searchKey(query)) || menuHits(menus.byKey.get(x.k)!, query, 0).length)
+      .filter((x) => !query || nameHit([x.name], query) || menuHits(menus.byKey.get(x.k)!, query, 0).length)
       .sort((a, b) => (a.n && a.n.m >= 0 ? a.n.m : Infinity) - (b.n && b.n.m >= 0 ? b.n.m : Infinity) || (count.get(b.k) ?? 0) - (count.get(a.k) ?? 0));
   }, [menus, brands, nameOf, nearest, query]);
 
@@ -343,12 +350,12 @@ function MenuView({
   const auto = pickRegion(rows, regionOfCity(priceCity(nearest.get(sel), areaCity)));
   const cur = region && regions.includes(region) ? { rows: rows.filter((r) => r[1] === region), region } : auto;
   const cats = MENU_CATS.filter((c) => cur.rows.some((r) => catOfRow(r) === c));
-  const shownRows = cur.rows.filter((r) => (!cat || catOfRow(r) === cat) && (!query || !sel || searchKey(r[2]).includes(searchKey(query)) || searchKey(nameOf.get(sel) ?? "").includes(searchKey(query))));
+  const shownRows = cur.rows.filter((r) => (!cat || catOfRow(r) === cat) && (!query || !sel || searchKey(r[2]).includes(searchKey(query)) || nameHit([nameOf.get(sel) ?? ""], query)));
   const meta = menus.meta[sel];
 
   return (
     <div className="space-y-3">
-      <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="找店家或品項，例如 可不可、鮮奶茶、冬瓜" className="w-full min-w-0 rounded-2xl border border-oat-300 bg-card px-4 py-2.5 text-base sm:text-sm" />
+      <SearchBox big value={q} onChange={setQ} label="找店家或品項" placeholder="找店家或品項，例如：可不可、冬瓜" />
 
       {!sel && compare.length > 0 && (
         <section className="space-y-1.5">
@@ -434,10 +441,11 @@ function MenuView({
 
 /* ───────── 主畫面 ───────── */
 
-export default function DrinkFinder({ data, offers }: { data: DrinkData; offers: Offer[] }) {
+export default function DrinkFinder({ data, offers, day: serverDay }: { data: DrinkData; offers: Offer[]; day: string }) {
   const { w, rows, failed, nearest, hasWhere } = useNearest();
   const menus = useMenus();
-  const [{ day, dow }] = useState(taipeiToday);
+  const day = useDay(serverDay);
+  const dow = dowOf(day);
 
   const [deal, setDeal] = useState<DealFilter>("");
   const [todayOnly, setTodayOnly] = useState(true);
@@ -462,7 +470,18 @@ export default function DrinkFinder({ data, offers }: { data: DrinkData; offers:
     if (v === "deals" || v === "birthday") setDeal(v);
     if (u.get("view") === "menu") setView("menu");
     if (u.get("b")) setSel(u.get("b")!);
+    const f = readDrink(window.location.search, { kinds: Object.keys(KIND), channels: ["store", "delivery", "app"], whens: BDAY_WHEN.map((x) => x.key), flavors: STYLES.drinks ?? [], caps: [PRICE_MIN, PRICE_MAX], stops: STOPS });
+    if (f.kind) setKind(f.kind as Deal["kind"]);
+    if (f.channel) setChannel(f.channel as Deal["channel"]);
+    if (f.when) setBdayWhen(f.when);
+    if (f.noMember) setNoMember(true);
+    if (f.today === false) setTodayOnly(false);
+    if (f.flavors) setFlavors(f.flavors);
+    if (f.q) setQ(f.q);
+    if (f.cap) setCap(f.cap);
+    if (f.radius !== undefined) setRadius(f.radius);
   }, []);
+  useUrl(useCallback((search: string) => writeDrink({ kind, channel, when: bdayWhen, noMember, flavors, q, cap, radius, today: todayOnly }, search), [kind, channel, bdayWhen, noMember, flavors, q, cap, radius, todayOnly]));
   const syncUrl = (nextView: "list" | "menu", b: string) => {
     const u = new URL(window.location.href);
     if (nextView === "menu") u.searchParams.set("view", "menu");
@@ -529,7 +548,7 @@ export default function DrinkFinder({ data, offers }: { data: DrinkData; offers:
       if (deal === "birthday" && (!bday || (want && !bday.perks.some((p) => want.periods.includes(p.period))))) continue;
       if (flavors.length && !flavors.some((f) => b.styles?.includes(f))) continue;
       const rowsP = priced.get(b.key)?.rows ?? [];
-      const brandHit = Boolean(query) && searchKey(b.name).includes(searchKey(query));
+      const brandHit = Boolean(query) && nameHit([b.name], query);
       if ((cap || (query && !brandHit)) && !menuHits(rowsP, query, cap, brandHit).length) continue;
       let n = nearest.get(b.key);
       if (hasWhere && rows) {
@@ -549,6 +568,15 @@ export default function DrinkFinder({ data, offers }: { data: DrinkData; offers:
 
   const kinds = (Object.keys(KIND) as Deal["kind"][]).filter((k) => data.deals.some((d) => d.kind === k));
   const dealTotal = [...dealsByKey.values()].reduce((n, l) => n + l.length, 0);
+  /** 挑了哪些條件（給分享用；沒挑就不用分享） */
+  const picked = [deal === "deals" && "🔥 本週優惠", deal === "birthday" && "🎂 壽星優惠", deal === "deals" && kind && KIND[kind].label, deal === "deals" && channel && CHANNEL_NAME[channel], deal === "birthday" && BDAY_WHEN.find((x) => x.key === bdayWhen)?.label, noMember && "不用先加入會員", ...flavors, cap > 0 && `大杯 ${cap} 元以下`, query && `「${query}」`].filter((x): x is string => Boolean(x));
+  /** 回到剛打開的樣子（距離、今天能用照預設） */
+  const reset = () => {
+    clear();
+    pickDeal("");
+    setRadius(DRINK_BASE.radius);
+    setTodayOnly(true);
+  };
   const clear = () => {
     setKind("");
     setChannel("");
@@ -598,6 +626,8 @@ export default function DrinkFinder({ data, offers }: { data: DrinkData; offers:
 
       {view === "list" && (
       <>
+      {/* 搜尋放最上面：大多數人已經知道想喝哪一家 */}
+      <SearchBox big value={q} onChange={setQ} label="搜尋品項或品牌" placeholder="找品項或品牌，例如：鮮奶茶、可不可" />
       <Row label="優惠">
         <button type="button" className={chip(deal === "")} onClick={() => pickDeal("")}>全部</button>
         <button type="button" className={chip(deal === "deals")} onClick={() => pickDeal("deals")}>
@@ -658,8 +688,7 @@ export default function DrinkFinder({ data, offers }: { data: DrinkData; offers:
       )}
 
       <section className="space-y-1.5">
-        <p className="text-xs font-semibold text-mute">想喝哪一杯・預算（官網菜單大杯價）</p>
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜尋品項或品牌，例如 鮮奶茶、冬瓜、可不可" className="w-full min-w-0 rounded-2xl border border-oat-300 bg-card px-4 py-2.5 text-base sm:text-sm" />
+        <p className="text-xs font-semibold text-mute">一杯多少錢以內（官網菜單大杯價）</p>
         <div className="rounded-2xl border border-oat-300 bg-card px-4 py-3">
           <div className="mb-1 flex items-baseline justify-between text-sm">
             <span className="text-mute">大杯預算</span>
@@ -694,12 +723,15 @@ export default function DrinkFinder({ data, offers }: { data: DrinkData; offers:
       )}
 
       <section id="results" className="space-y-3 pt-1">
+        <div className="flex items-baseline justify-between gap-2">
         <h2 className="font-bold">
           {hasWhere ? "附近 " : ""}
           <span className="text-accent">{hasWhere && rows ? list.filter((x) => x.n).length : list.length}</span> 個手搖品牌
           {hasWhere && rows && list.some((x) => !x.n) ? <span className="text-xs font-normal text-mute">（另有 {list.filter((x) => !x.n).length} 個分店未收錄）</span> : null}{hasWhere && !rows ? <span className="text-xs font-normal text-mute">{failed ? "（分店資料載入失敗，先列出全部，重新整理再試）" : "（載入分店中…）"}</span> : ""}
         </h2>
-        {!data.brands.length && <p className="rounded-2xl bg-oat-200/60 p-4 text-sm text-mute">手搖品牌與優惠整理中：agent 每小時更新，第一批大約一天內出現。</p>}
+        {picked.length > 0 && <button type="button" onClick={reset} className="shrink-0 text-xs text-mute underline">清除條件</button>}
+        </div>
+        {!data.brands.length && <p className="rounded-2xl bg-oat-200/60 p-4 text-sm text-mute">手搖品牌與優惠整理中：每天更新好幾次，第一批大約一天內出現。</p>}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 [&>*]:min-w-0">
           {list.slice(0, shown).map(({ b, deals, offer, n }, i, arr) => {
             const perk = offer?.perks[0];
@@ -719,8 +751,7 @@ export default function DrinkFinder({ data, offers }: { data: DrinkData; offers:
                         {n && n.m >= 0 && <span className="ml-1.5 text-sm text-accent">{fmtDist(n.m)}</span>}
                       </p>
                       <p className="truncate text-[11px] text-mute">
-                        {n ? n.name : hasWhere ? "位置未收錄" : b.count ? `約 ${b.count} 間分店` : ""}
-                        {b.styles?.length ? `・${b.styles.join("、")}` : ""}
+                        {[n ? n.name : hasWhere ? "位置未收錄" : b.count ? `約 ${b.count} 間分店` : "", b.styles?.join("、")].filter(Boolean).join("・")}
                       </p>
                     </div>
                     <span className="chev mt-1 text-mute transition">▾</span>
@@ -737,10 +768,10 @@ export default function DrinkFinder({ data, offers }: { data: DrinkData; offers:
                       {earlySteps(offer).length ? <span className="text-xs text-warn">・⏰ 要先準備</span> : null}
                     </p>
                   )}
-                  {priceHighlights(priced.get(b.key), query, cap, searchKey(b.name).includes(searchKey(query))).length > 0 && (
+                  {priceHighlights(priced.get(b.key), query, cap, nameHit([b.name], query)).length > 0 && (
                     <p className="max-w-full truncate text-[12px]">
                       💲{" "}
-                      {priceHighlights(priced.get(b.key), query, cap, searchKey(b.name).includes(searchKey(query))).map((r) => (
+                      {priceHighlights(priced.get(b.key), query, cap, nameHit([b.name], query)).map((r) => (
                         <span key={r[2]} className="mr-2">
                           {r[2]} <b className="text-accent">{fmtPrice(r)}</b>
                         </span>
@@ -770,7 +801,7 @@ export default function DrinkFinder({ data, offers }: { data: DrinkData; offers:
                           </li>
                         ))}
                       </ul>
-                      {offer.conditions.length > 0 && <p className="text-xs text-mute">條件：{offer.conditions.join("、")}</p>}
+                      {showConditions(offer.conditions).length > 0 && <p className="text-xs text-mute">條件：{showConditions(offer.conditions).join("、")}</p>}
                       <p className="text-xs">
                         {earlySteps(offer).length
                           ? `⏰ 要先準備：${earlySteps(offer)
@@ -809,10 +840,21 @@ export default function DrinkFinder({ data, offers }: { data: DrinkData; offers:
         {data.brands.length > 0 && !list.length && (
           <div className="space-y-2 py-6 text-center text-sm text-mute">
             <p>沒有符合的手搖品牌。</p>
+            <TypoHint names={query && !data.brands.some((b) => nameHit([b.name], query)) ? similarNames(data.brands, query) : []} onPick={setQ} />
             <button type="button" onClick={clear} className="rounded-full bg-accent px-4 py-2 font-medium text-on-accent">
               清除條件
             </button>
           </div>
+        )}
+        {list.length > 0 && picked.length > 0 && (
+          <ShareList
+            birthday={deal === "birthday"}
+            labels={["🧋 手搖", ...picked]}
+            emoji="🧋"
+            {...(!hasWhere && { total: list.length })}
+            top={list.slice(0, 4).map((x) => ({ icon: "🧋", name: x.b.name, text: x.deals[0]?.text ?? x.offer?.perks[0]?.text ?? (x.b.styles?.join("、") || "手搖飲") }))}
+            path={`/drinks?${writeDrink({ kind, channel, when: bdayWhen, noMember, flavors, q, cap, radius: DRINK_BASE.radius, today: todayOnly }, deal ? `deal=${deal}` : "")}`}
+          />
         )}
       </section>
       </>

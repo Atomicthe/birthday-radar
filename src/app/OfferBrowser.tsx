@@ -7,12 +7,16 @@ import type { Deal } from "@/lib/deals";
 import { migrateSaved, useMembers } from "@/lib/mine";
 import { clearWhere } from "@/lib/prefs";
 import { useCtx } from "@/lib/use-ctx";
+import { useToday } from "@/lib/use-day";
 import { useUrl } from "@/lib/use-url";
 import { fmtDist } from "@/lib/where";
 import AskShop from "./AskShop";
+import OtherSide from "./OtherSide";
+import SearchBox from "./SearchBox";
 import BirthdaySwitch from "./BirthdaySwitch";
 import CatGroups from "./CatGroups";
 import OfferCard from "./OfferCard";
+import TypoHint from "./TypoHint";
 import Unplaced, { UnplacedHint } from "./Unplaced";
 import { CatChips, CatTiles, chip, QuickFilters, Row, ShareList, WhereBlock, type Quick } from "./FilterParts";
 import { RADII } from "./RadiusBar";
@@ -28,6 +32,8 @@ type Props = {
   home?: boolean;
   /** 首頁：有一般優惠的品牌數（「沒有壽星」那邊） */
   general?: number;
+  /** 「沒有壽星」那邊的品牌，搜尋時指路用 */
+  others?: string[];
   /** 聚餐頁：各品牌不用生日也能用的優惠 */
   deals?: Record<string, Deal[]>;
   day?: string;
@@ -36,7 +42,7 @@ type Props = {
 /** 不看地點 */
 const NOWHERE: Ctx = { hasPos: false, hasArea: false, dist: new Map(), area: new Map(), party: false };
 
-export default function OfferBrowser({ offers: all, party = false, initial = {}, lockCat = false, home = false, general = 0, deals, day = "" }: Props) {
+export default function OfferBrowser({ offers: all, party = false, initial = {}, lockCat = false, home = false, general = 0, others, deals, day = "" }: Props) {
   const base = useMemo<F>(() => ({ ...EMPTY, ...(party && { people: 6 }), ...initial }), [party, initial]);
   // 活動期限已過的不列，數字才會跟標題一致
   const offers = useMemo(() => all.filter((o) => !o.expired), [all]);
@@ -46,7 +52,8 @@ export default function OfferBrowser({ offers: all, party = false, initial = {},
   const flip = <K extends "tags" | "styles" | "gifts" | "whens">(k: K, v: F[K][number]) => setF((x) => ({ ...x, [k]: toggled<string>(x[k], v) }));
   const { ctx: ctx0, where, loading, failed } = useCtx(offers, party);
   const [members] = useMembers();
-  const ctx = useMemo(() => ({ ...ctx0, members }), [ctx0, members]);
+  const today = useToday();
+  const ctx = useMemo(() => ({ ...ctx0, members, day: today }), [ctx0, members, today]);
   const [showAll, setShowAll] = useState(false);
   /** 條件面板（「全部類別」和「更多條件」打開的是同一個） */
   const [panel, setPanel] = useState(false);
@@ -110,6 +117,13 @@ export default function OfferBrowser({ offers: all, party = false, initial = {},
 
   const shown = showAll ? list : list.slice(0, 30);
 
+  // 整頁本來就都符合（免消費頁的「壽星免費吃」、素食頁的「素食可」）或都不符合的條件：按了沒差，不放
+  const useless = useMemo(() => {
+    const n = (p: Partial<F>) => filterOffers(offers, { ...EMPTY, ...p }, NOWHERE).length;
+    const test: [string, Partial<F>][] = [["free", { tags: ["free-meal"] }], ["day", { whens: ["day"] }], ["join", { noAdvance: true }], ["veg", { diet: "veg" }], ["meat", { diet: "meat" }]];
+    return new Set(test.filter(([, p]) => [0, offers.length].includes(n(p))).map(([k]) => k));
+  }, [offers]);
+
   // 聚餐頁選「沒有壽星」：只留跟壽星優惠無關的條件
   const bday = !(party && !f.hasBirthday);
   // 常用條件放外面，其他的在「更多條件」；同一個條件不要兩邊都放
@@ -124,7 +138,7 @@ export default function OfferBrowser({ offers: all, party = false, initial = {},
         ]
       : [{ key: "meat", label: "🍖 葷食", on: f.diet === "meat", toggle: () => set({ diet: f.diet === "meat" ? "" : "meat" }) }]),
     { key: "veg", label: "🥬 素食可", on: f.diet === "veg", toggle: () => set({ diet: f.diet === "veg" ? "" : "veg" }) },
-  ];
+  ].filter((x) => x.on || !useless.has(x.key));
   /** 選到 3 類以上：每一類的口味會排成好幾排，把結果推很遠，改放進「更多條件」面板 */
   const manyCats = bday && f.cats.length > 2;
   const picked = !bday
@@ -215,7 +229,7 @@ export default function OfferBrowser({ offers: all, party = false, initial = {},
       {home && <div data-tour="where" className="space-y-4">{whereBlock}</div>}
 
       <div className="space-y-4 rounded-3xl border border-oat-300/70 bg-card p-4">
-        <input value={f.q} onChange={(e) => set({ q: e.target.value })} aria-label="搜尋品牌或類別" placeholder="搜尋品牌或類別，例如：原燒、麻辣鍋、蛋糕" className="w-full rounded-xl border border-oat-300 bg-card px-3 py-2 text-sm outline-none focus:border-accent" />
+        <SearchBox value={f.q} onChange={(q) => set({ q })} label="搜尋品牌或類別" placeholder="找品牌或類別，例如：原燒、麻辣鍋" />
 
         {party && (
           <>
@@ -303,6 +317,7 @@ export default function OfferBrowser({ offers: all, party = false, initial = {},
         )}
       </div>
       {failed && <p role="status" className="rounded-2xl bg-warn-bg p-3 text-sm text-warn">分店位置暫時載入失敗，先列出全部品牌（沒有依距離篩選）。重新整理頁面可以再試一次。</p>}
+      {others && <OtherSide q={f.q} others={others} birthday only={!offers.some((o) => searchHit(o, f.q) === 2)} />}
       <h2 className="sr-only">優惠清單</h2>
       {groups.length > 0 && list.length > 0 ? (
         <div data-tour="results">
@@ -345,14 +360,7 @@ export default function OfferBrowser({ offers: all, party = false, initial = {},
           ) : (
             <p>{ctx.hasPos && f.radius ? `${f.radius} 公里內` : ctx.hasArea && !ctx.hasPos ? "這個地區" : ""}沒有同時符合這些條件的優惠。</p>
           )}
-          {typo.length > 0 && (
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              <span>你是不是要找</span>
-              {typo.map((n) => (
-                <button key={n} type="button" onClick={() => set({ q: n })} className="rounded-full border border-accent px-4 py-2 font-medium text-accent">{n}</button>
-              ))}
-            </div>
-          )}
+          <TypoHint names={typo} onPick={(q) => set({ q })} />
           {unknown && <AskShop q={f.q} />}
           {/* 搜尋的品牌就列在下面：不要叫人清掉搜尋 */}
           {relax.length > 0 && !(f.q.trim() && elsewhere.length + over.length > 0) && (

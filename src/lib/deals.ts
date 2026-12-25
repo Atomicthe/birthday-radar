@@ -1,4 +1,5 @@
 import { dealNeedsMember, searchKey } from "./drink-rules";
+import { nameHit, wordHit } from "./near-names";
 import { CATEGORIES, type Category } from "./offers";
 
 /**
@@ -69,7 +70,7 @@ export function dealOk(d: Deal, f: DealF, day: string): boolean {
 /** 搜尋：品牌名、類別名對得上就列全部優惠；不然只列內容對得上的那幾則 */
 export function dealHits(b: DealBrand, deals: Deal[], q: string): Deal[] {
   const k = searchKey(q);
-  if (!k || searchKey(b.name).includes(k) || searchKey(dealCat(b.cat).label).includes(k)) return deals;
+  if (!k || nameHit([b.name], q) || wordHit([dealCat(b.cat).label], q)) return deals;
   return deals.filter((d) => d.item || searchKey(`${d.text}${d.conditions ?? ""}`).includes(k));
 }
 /** 今天能用的排前面，再來是快結束的，最後是沒寫期限的 */
@@ -106,6 +107,25 @@ export function readDealUrl(search: string, have: (c: string) => boolean): Parti
   if (Number.isInteger(km) && km >= 0 && km <= 100) out.radius = km;
   if (u.get("q")) out.q = u.get("q")!.slice(0, 60);
   return out;
+}
+/** 超市特區看哪一頁（同類一起比、價差排行、我的清單）也寫進網址：重新整理、按上一頁回來還在同一頁 */
+export type Zone = { view: "shop" | "same" | "rank" | "mine"; my: "fav" | "buy" | "bell"; /** 同類一起比選了哪一種 */ item: string };
+export function readZone(search: string): Partial<Zone> {
+  const u = new URLSearchParams(search);
+  const my = u.get("my");
+  if (my === "fav" || my === "buy" || my === "bell") return { view: "mine", my };
+  const v = u.get("view");
+  if (v === "rank") return { view: "rank" };
+  const item = u.get("item") ?? "";
+  return v === "same" ? { view: "same", ...(/^[a-z-]{2,20}$/.test(item) && { item }) } : {};
+}
+export function writeZone(search: string, z: Zone): string {
+  const u = new URLSearchParams(search);
+  const put = (k: string, v: string) => (v ? u.set(k, v) : u.delete(k));
+  put("view", z.view === "rank" || z.view === "same" ? z.view : "");
+  put("my", z.view === "mine" ? z.my : "");
+  put("item", z.view === "same" ? z.item : "");
+  return u.toString().replace(/%2C/g, ",");
 }
 export function writeDealUrl(f: DealF, base: DealF, search = ""): string {
   const u = new URLSearchParams(search);

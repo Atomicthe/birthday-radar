@@ -1,5 +1,8 @@
 "use client";
 
+import SearchBox from "./SearchBox";
+import TypoHint from "./TypoHint";
+import { nameHit, similarNames } from "@/lib/near-names";
 import { useMemo, useState } from "react";
 import { CATEGORIES, reqOf, type Offer } from "@/lib/offers";
 import { searchKey } from "@/lib/drink-rules";
@@ -21,7 +24,7 @@ export default function MyMembers({ offers }: { offers: Offer[] }) {
   if (!ready) return <div className="h-[540px] animate-pulse rounded-2xl bg-oat-200/60" />;
   const kw = searchKey(q);
   const mine = need.filter((o) => members.has(o.slug));
-  const rest = need.filter((o) => !members.has(o.slug) && (!kw || [o.brand, ...(o.aliases ?? [])].some((n) => searchKey(n).includes(kw))));
+  const rest = need.filter((o) => !members.has(o.slug) && (!kw || nameHit([o.brand, ...(o.aliases ?? [])], q)));
   const shown = open || kw ? rest : rest.slice(0, 12);
   const free = offers.filter((o) => !reqOf(o)?.member).length;
 
@@ -52,12 +55,17 @@ export default function MyMembers({ offers }: { offers: Offer[] }) {
       </div>
       <p className="text-xs text-mute">勾選你已經加入的會員（只存在這台裝置）。找優惠時可以只看「我的會員能用」，生日月攻略也會提醒還沒加入的。</p>
       {mine.length > 0 && <ul className="grid gap-1.5 rounded-xl bg-leaf/10 p-3 sm:grid-cols-2">{mine.map(row)}</ul>}
-      <input value={q} aria-label="搜尋要先加會員的品牌" onChange={(e) => setQ(e.target.value)} placeholder={`搜尋要先加會員的 ${need.length} 個品牌`} className="w-full rounded-xl border border-oat-300 bg-card px-3 py-2 text-sm outline-none focus:border-accent" />
+      <SearchBox value={q} onChange={setQ} label="搜尋要先加會員的品牌" placeholder={`搜尋要先加會員的 ${need.length} 個品牌`} />
       <ul className="grid gap-1.5 sm:grid-cols-2">{shown.map(row)}</ul>
       {!kw && rest.length > shown.length && (
         <button type="button" onClick={() => setOpen(true)} className="w-full rounded-xl border border-oat-300 py-2 text-xs">看全部 {rest.length} 個</button>
       )}
-      {kw && !rest.length && <p className="text-xs text-mute">沒有找到「{q}」。</p>}
+      {kw && !rest.length && (
+        <div className="space-y-2 text-center text-xs text-mute">
+          <p>{offers.some((o) => nameHit([o.brand, ...(o.aliases ?? [])], q)) ? `「${q}」不用先加入會員就能用，或是你已經勾選了。` : `沒有找到「${q}」。`}</p>
+          <TypoHint names={similarNames(need.map((o) => ({ name: o.brand, aliases: o.aliases })), q).filter((n) => !searchKey(n).includes(kw))} onPick={setQ} />
+        </div>
+      )}
     </section>
   );
 }

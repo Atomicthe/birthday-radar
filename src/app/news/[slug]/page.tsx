@@ -2,7 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { dealEnds } from "@/lib/article-dates";
+import { articleSources, type ShownSource } from "@/lib/article-sources";
 import { getArticle, getArticleCards } from "@/lib/data";
+import { newsOg, ogMeta } from "@/lib/og-url";
 import { crumbsLd, JsonLd } from "@/lib/seo";
 import { marketOf } from "@/lib/market";
 import { SITE_NAME, SITE_URL } from "@/lib/site";
@@ -34,15 +36,29 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
     title: a.title,
     description: a.desc,
     alternates: { canonical: `/news/${a.slug}` },
-    openGraph: { type: "article", title: a.title, description: a.desc, publishedTime: a.at, ...(a.image && { images: [{ url: a.image.url, alt: a.image.alt }] }) },
+    openGraph: { ...ogMeta("news", a.slug, newsOg(a, TONE[a.kind] ?? TONE.daily), { title: a.title, description: a.desc }), type: "article", publishedTime: a.at, ...(a.image && { images: [{ url: a.image.url, alt: a.image.alt }] }) },
   };
 }
+
+const Sources = ({ list }: { list: ShownSource[] }) => (
+  <ul className="space-y-0.5">
+    {list.map((s) => (
+      <li key={s.url} className="[overflow-wrap:anywhere]">
+        {s.site}：
+        <a href={s.url} target="_blank" rel="noopener noreferrer" className="underline">
+          {s.title || "看原文"}
+        </a>
+      </li>
+    ))}
+  </ul>
+);
 
 export default async function ArticlePage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   const a = await getArticle(slug);
   if (!a) notFound();
   const cards = await getArticleCards();
+  const from = articleSources(a.sources, a.brands.map((b) => b.name));
   const prev = a.prev ? cards.find((x) => x.slug === a.prev) : undefined;
   const later = cards.filter((x) => x.prev === a.slug);
   const more = cards.filter((x) => x.slug !== a.slug && !later.includes(x)).slice(0, 4);
@@ -124,16 +140,13 @@ export default async function ArticlePage({ params }: { params: Promise<{ slug: 
       {a.sources.length > 0 && (
         <section className="space-y-1 text-[12px] text-mute">
           <p className="font-semibold">資料來源</p>
-          <ul className="space-y-0.5">
-            {a.sources.map((s) => (
-              <li key={s.url}>
-                <a href={s.url} target="_blank" rel="noopener noreferrer" className="underline">
-                  {s.site.replace(/^www\./, "")}
-                </a>
-                ：{s.title}
-              </li>
-            ))}
-          </ul>
+          <Sources list={from.main} />
+          {from.other.length > 0 && (
+            <details>
+              <summary className="cursor-pointer py-1">其他參考 {from.other.length} 篇（主題不同，裡面提到相關優惠）</summary>
+              <Sources list={from.other} />
+            </details>
+          )}
           <p>優惠常提早結束或部分門市不參加，出發前請以店家公告為準。</p>
         </section>
       )}

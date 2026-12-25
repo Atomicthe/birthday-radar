@@ -66,6 +66,9 @@ export function deadlineFor(a: Advance, birthday: Date): Date {
 /** 一件要先做的事；同集團共用（例：王品 App）會合併成一筆 */
 export type Todo = { what: string; kind: Advance["kind"]; date: Date; offers: Offer[] };
 
+/** 「要先做的事」只用得到這些欄位（做什麼、送什麼、條件、去哪加入） */
+export const forTodos = ({ slug, brand, category, perks, conditions, advance, join, website }: Offer): Offer => ({ slug, brand, category, perks, conditions, advance, ...(join && { join }), ...(website && { website }), tags: [], sources: [], lastSeen: "", verifiedAt: null });
+
 /** 這次生日要先準備的事項，依日期排序 */
 export function todosFor(b: Birthday, offers: Offer[], today = new Date()): Todo[] {
   const bd = nextBirthday(b, today);

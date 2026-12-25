@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { CATEGORIES, usedCategories, type Category } from "@/lib/offers";
 import { getOffers, sortOffers } from "@/lib/data";
+import { categoryOg, ogMeta } from "@/lib/og-url";
 import OfferBrowser from "../../OfferBrowser";
 import { crumbsLd, itemListLd, JsonLd } from "@/lib/seo";
 
@@ -20,13 +21,10 @@ export async function generateMetadata({ params }: { params: Promise<{ c: string
   const cat = CATEGORIES[c as Category];
   if (!cat) return {};
   const offers = await getOffers();
-  const empty = !offers.some((o) => !o.expired && o.category === c);
-  return {
-    ...(empty && { robots: { index: false } }),
-    title: `${cat.seo}整理：低消、人數、會員條件一次看`,
-    description: `全台${cat.label}品牌壽星優惠整理，標出生日當天或當月、低消、幾人同行與是否要先加入會員。`,
-    alternates: { canonical: `/category/${c}` },
-  };
+  const count = offers.filter((o) => !o.expired && o.category === c).length;
+  const title = `${cat.seo}整理：低消、人數、會員條件一次看`;
+  const description = `全台${cat.label}品牌壽星優惠整理，標出生日當天或當月、低消、幾人同行與是否要先加入會員。`;
+  return { ...(!count && { robots: { index: false } }), title, description, alternates: { canonical: `/category/${c}` }, openGraph: ogMeta("category", c, categoryOg(c as Category, count), { title, description }) };
 }
 
 export default async function CategoryPage({ params }: { params: Promise<{ c: string }> }) {

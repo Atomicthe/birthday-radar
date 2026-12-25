@@ -172,3 +172,12 @@ test("品名開頭認得出品牌；產地、口味、形容詞不算", () => {
   for (const [a, b] of [["冷凍毛豆", "冷凍玉米"], ["義大利直麵", "義大利醋"], ["巧克力派", "巧克力棒"], ["抗菌洗手乳", "抗菌濕紙巾"], ["義美鮮乳", "光泉鮮乳"]]) assert.ok(!hit(a, b), `${a} ${b}`);
   assert.deepEqual(brandKeys("Premium 特級初榨"), []);
 });
+
+test("線上「一組」沒寫幾瓶、價錢又差一大截：分不出來就不當同款", () => {
+  const one = item("韋恩特濃咖啡(320ml)", 20, { u: "罐", a: 1, t: "4罐79元" });
+  const link = (more: Partial<MarketItem>) => linkPrices([one], [item("韋恩特濃咖啡320ml", 79, { id: "1", ...more })]).px[0];
+  assert.equal(link({ u: "組" }).s, undefined);
+  assert.equal(link({ u: "組" }).l, undefined);
+  assert.equal(link({ u: "罐" }).s, "1"); // 單位寫清楚的照樣比
+  assert.equal(linkPrices([one], [item("韋恩特濃咖啡320ml", 28, { id: "1", u: "組" })]).px[0].s, "1"); // 價錢接近：就是一罐
+});

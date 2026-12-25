@@ -7,7 +7,7 @@ import type { RunLog } from "./run";
  * 需要環境變數 BREVO_API_KEY、BREVO_SENDER_EMAIL、ALERT_EMAIL；沒設定就只記在後台。
  * 24 小時內最多寄一封，恢復正常時寄一封通知。
  */
-type AlertState = { lastSent?: string; failing?: boolean; mailed?: boolean /* 這次出問題有寄過信，恢復時才需要通知 */; sources?: string[] /* 已經寄信提醒過的壞掉來源 */ };
+type AlertState = { lastSent?: string; failing?: boolean; mailed?: boolean /* 這次出問題有寄過信，恢復時才需要通知 */; sources?: string[] /* 已經寄信提醒過的壞掉來源 */; prices?: string[] /* 已經寄信提醒過的超市價格 */ };
 
 const broken = (r: RunLog) => r.errors.some((e) => e.startsWith("流程中斷"));
 const aiFailed = (r: RunLog) => r.queueLeft > 0 && r.offersFound === 0 && r.errors.some((e) => e.startsWith("AI"));
@@ -52,7 +52,7 @@ export async function sendMail(subject: string, text: string): Promise<{ ok: boo
 
 let sentHere = 0; // 資料庫掛掉時記不住寄信時間，至少同一個程序裡 24 小時只寄一次
 
-export async function sendAlert(log: RunLog, prev: RunLog[]) {
+export async function sendAlert(log: RunLog, prev: RunLog[], /** 沒給＝這一輪沒檢查到，不當成恢復 */ prices?: { id: string; text: string }[]) {
   const issue = problem(log, prev);
   const state: AlertState = (await readJson<AlertState>("alert").catch(() => null)) ?? {};
   const send = (subject: string, text: string) => sendMail(subject, text).then((r) => r.ok);
@@ -76,6 +76,13 @@ export async function sendAlert(log: RunLog, prev: RunLog[]) {
     const fresh = down.filter((d) => !told.includes(d.id));
     if (fresh.length && (await send(`壽星雷達：${fresh.length} 個新聞來源失效`, `${fresh.map((d) => `・${d.name}（${d.since} 起）：${d.why}`).join("\n")}\n\n其他來源照常運作。有空時換成新的 RSS 網址即可（src/lib/agents/sources.ts）。`))) told.push(...fresh.map((d) => d.id));
     state.sources = told;
+  }
+  // 超市價格讀不到：同一家只寄一次，恢復後再壞才會再寄
+  if (prices) {
+    const toldPrices = (state.prices ?? []).filter((id) => prices.some((p) => p.id === id));
+    const freshPrices = prices.filter((p) => !toldPrices.includes(p.id));
+    if (freshPrices.length && (await send("壽星雷達：超市價格讀不到", `${freshPrices.map((p) => `・${p.text}`).join("\n")}\n\n多半是官網改版。其他功能照常運作。`))) toldPrices.push(...freshPrices.map((p) => p.id));
+    state.prices = toldPrices;
   }
   await writeJson("alert", state).catch(() => {});
 }

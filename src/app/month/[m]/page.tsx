@@ -3,8 +3,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getOffers, sortOffers } from "@/lib/data";
+import { monthOg, ogMeta } from "@/lib/og-url";
 import { nextYm, trustOf, usableIn, type Offer } from "@/lib/offers";
 import CalendarSubscribe from "../../CalendarSubscribe";
+import MonthTodos from "../../MonthTodos";
 import CardList from "../../CardList";
 import { crumbsLd, itemListLd, JsonLd } from "@/lib/seo";
 
@@ -24,11 +26,9 @@ const parse = (s: string) => {
 export async function generateMetadata({ params }: { params: Promise<{ m: string }> }): Promise<Metadata> {
   const m = parse((await params).m);
   if (!m) return {};
-  return {
-    title: `${m}月壽星優惠：${m}月生日要先加入哪些會員`,
-    description: `${m}月生日壽星優惠整理，並列出${m === 1 ? 12 : m - 1}月就要先註冊會員、先下載 App 的品牌，避免錯過壽星券。`,
-    alternates: { canonical: `/month/${m}` },
-  };
+  const title = `${m}月壽星優惠：${m}月生日要先加入哪些會員`;
+  const description = `${m}月生日壽星優惠整理，並列出${m === 1 ? 12 : m - 1}月就要先註冊會員、先下載 App 的品牌，避免錯過壽星券。`;
+  return { title, description, alternates: { canonical: `/month/${m}` }, openGraph: ogMeta("month", String(m), monthOg(m), { title, description }) };
 }
 
 export default async function MonthPage({ params }: { params: Promise<{ m: string }> }) {
@@ -41,6 +41,8 @@ export default async function MonthPage({ params }: { params: Promise<{ m: strin
   const EARLIER = all.filter((o) => trustOf(o) !== "stale" && !usableIn(o, ym));
   const prev = m === 1 ? 12 : m - 1;
   const lastDay = new Date(m === 1 ? Number(ym.slice(0, 4)) - 1 : Number(ym.slice(0, 4)), prev, 0).getDate();
+
+  const prevYm = `${m === 1 ? Number(ym.slice(0, 4)) - 1 : ym.slice(0, 4)}-${String(prev).padStart(2, "0")}`;
 
   // 依截止日分組（與年份無關，只看前一個月的幾號）
   const groups = new Map<string, { day: number; what: string; offers: Offer[] }>();
@@ -62,14 +64,7 @@ export default async function MonthPage({ params }: { params: Promise<{ m: strin
       <h1 className="text-xl font-bold">{m} 月壽星優惠</h1>
       <section className="space-y-2 rounded-2xl border border-accent/30 bg-accent-50 p-5">
         <h2 className="font-semibold">⏰ {m} 月壽星，{prev} 月就要先做的事</h2>
-        <ol className="space-y-2 text-sm">
-          {todo.map((g) => (
-            <li key={g.day + g.what} className="rounded-xl bg-card p-3">
-              <span className="font-bold">{prev}/{g.day} 前</span>・{g.what}
-              <div className="text-xs text-mute">{g.offers.map((o) => o.brand).join("、")}</div>
-            </li>
-          ))}
-        </ol>
+        <MonthTodos prev={prev} list={todo.map((g) => ({ due: `${prevYm}-${String(g.day).padStart(2, "0")}`, day: g.day, what: g.what, brands: g.offers.map((o) => ({ slug: o.slug, brand: o.brand })) }))} />
         <Link href="/me" className="inline-block text-sm text-accent">輸入完整生日、加到行事曆 →</Link>
       </section>
       <CalendarSubscribe month={m} />

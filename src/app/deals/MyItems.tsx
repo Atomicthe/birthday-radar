@@ -1,17 +1,20 @@
 "use client";
 
 import Link from "next/link";
+import { useExtras } from "@/lib/use-extras";
 import { useEffect, useMemo, useState } from "react";
 import { itemUnitText, kindOf, unitNote } from "@/lib/compare";
 import { itemEmoji } from "@/lib/item-emoji";
 import { itemUrl, priceText, shopName } from "@/lib/market";
 import type { PriceBook } from "@/lib/market-client";
-import { acked, newsOf, nowOf, settle, type News, type Priced, type Saved } from "@/lib/my-items";
+import { acked, endsSoon, newsOf, nowOf, settle, type News, type Priced, type Saved } from "@/lib/my-items";
 import { useDay } from "@/lib/use-day";
-import { dropItem, hasBell, updateItems, useItems } from "@/lib/use-items";
+import { dropItem, hasBell, savedKeys, seenEnd, updateItems, useItems } from "@/lib/use-items";
 import { Failed, Line, Loading, md, Shop, usePrices, yuan } from "./Compare";
+import BuyList from "./BuyList";
 import { ItemButtons } from "./ItemButtons";
 
+export type MyTab = "fav" | "buy" | "bell";
 type Now = { x: Saved; own?: Priced; mate?: Priced; news: News | null };
 /** 存起來的每一項配上現在的價錢 */
 function useNow(list: Saved[], data: PriceBook | null, day: string): Now[] {
@@ -76,6 +79,46 @@ export function PriceAlert({ day: serverDay, link = false, onOpen }: { day: stri
         <span className="flex gap-2">
           {hits.length > 1 && <button type="button" onClick={() => ack()} className={open}>全部知道了</button>}
           {all}
+        </span>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * 收藏、追蹤的商品今天或明天就結束特價：趁還來得及先講。只看打開頁面時就在清單裡的，
+ * 剛剛才按收藏的不跳出來（整頁往下掉會按錯）。
+ */
+export function EndingAlert({ day, onOpen }: { day: string; onOpen: () => void }) {
+  const items = useItems();
+  const [had, setHad] = useState<Set<string>>();
+  useEffect(() => {
+    // 只在打開頁面時記一次
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setHad(new Set(savedKeys()));
+  }, []);
+  const { data } = usePrices(Boolean(had?.size));
+  if (!data || !had) return null;
+  const hits = items.flatMap((x) => {
+    const { own } = had.has(x.k) ? nowOf(x, data, day) : {};
+    const end = endsSoon(x, own, day);
+    return end && own ? [{ x, own, end }] : [];
+  }).sort((a, b) => a.end.localeCompare(b.end));
+  if (!hits.length) return null;
+  const today = hits.filter((h) => h.end === day).length;
+  return (
+    <section aria-label="快結束的收藏" className="space-y-2 rounded-3xl border border-oat-300/70 bg-warn-bg p-4 text-warn">
+      <h2 className="text-sm font-bold">⏰ 你存的 {hits.length} 項{today === hits.length ? "今天最後一天" : today ? "今明兩天就結束" : "明天最後一天"}</h2>
+      <ul className="space-y-1 text-[13px] leading-snug">
+        {hits.slice(0, 3).map(({ x, own }) => (
+          <li key={x.k} className="break-words [overflow-wrap:anywhere]"><span aria-hidden>{itemEmoji(own)} </span>{x.n}<span className="text-xs">・{shopName(own.shop)} {own.t ?? priceText(own)}</span></li>
+        ))}
+      </ul>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span>{hits.length > 3 ? `還有 ${hits.length - 3} 項` : ""}</span>
+        <span className="flex gap-2">
+          <button type="button" onClick={() => seenEnd(new Map(hits.map((h) => [h.x.k, h.end])))} className="rounded-full border border-oat-300 bg-card px-3 py-1.5 font-medium text-ink">知道了</button>
+          <button type="button" onClick={onOpen} className="rounded-full border border-oat-300 bg-card px-3 py-1.5 font-medium text-ink">看買菜清單</button>
         </span>
       </div>
     </section>
@@ -207,28 +250,38 @@ function Bells({ list }: { list: Now[] }) {
 }
 
 /** 我的清單：收藏比價、追蹤中 */
-export default function MyItems({ day, tab, onTab, onFind }: { day: string; tab: "fav" | "bell"; onTab: (t: "fav" | "bell") => void; onFind: () => void }) {
+export default function MyItems({ day, tab, onTab, onFind, onTour, kinds, onLook }: { day: string; tab: MyTab; onTab: (t: MyTab) => void; onFind: () => void; /** 還沒有東西時：看教學 */ onTour?: () => void; /** 有得比的常買東西 */ kinds: Set<string>; onLook: (kind: string) => void }) {
   const items = useItems();
-  const { data, failed } = usePrices(items.length > 0);
+  const extras = useExtras();
+  const { data, failed, retry } = usePrices(items.length > 0);
   const now = useNow(items, data, day);
   const [favs, bells] = [now.filter((n) => n.x.fav), now.filter((n) => n.x.bell)];
-  const n = { fav: items.filter((x) => x.fav).length, bell: items.filter((x) => x.bell).length };
-  const find = <button type="button" onClick={onFind} className="mt-3 block w-full rounded-full bg-accent px-4 py-2 font-medium text-on-accent">去價差排行挑商品</button>;
+  const n = { fav: items.filter((x) => x.fav).length, buy: items.filter((x) => x.fav && !x.got).length + extras.filter((x) => !x.got).length, bell: items.filter((x) => x.bell).length };
+  const find = (
+    <>
+      <button type="button" onClick={onFind} className="mt-3 block w-full rounded-full bg-accent px-4 py-2 font-medium text-on-accent">去價差排行挑商品</button>
+      {onTour && <button type="button" onClick={onTour} className="mt-2 block w-full rounded-full border border-oat-300 bg-card px-4 py-2 text-ink">❓ 帶我操作一次</button>}
+    </>
+  );
   return (
-    <div className="space-y-3">
-      <div role="group" aria-label="看哪一份" className="grid grid-cols-2 gap-1.5">
-        {([["fav", "❤️ 收藏比價"], ["bell", "🔔 追蹤中"]] as const).map(([k, l]) => (
-          <button key={k} type="button" aria-pressed={tab === k} onClick={() => onTab(k)} className={`rounded-2xl border px-2 py-2.5 text-sm transition ${tab === k ? "border-accent bg-accent-50 font-semibold text-accent" : "border-oat-300/70 hover:border-accent"}`}>
+    <div data-tour="mk-mine" className="space-y-3">
+      <div role="group" aria-label="看哪一份" className="grid grid-cols-3 gap-1.5">
+        {([["fav", "❤️ 收藏比價"], ["buy", "🧾 買菜清單"], ["bell", "🔔 追蹤中"]] as const).map(([k, l]) => (
+          <button key={k} type="button" aria-pressed={tab === k} onClick={() => onTab(k)} className={`whitespace-nowrap rounded-2xl border px-0.5 py-2.5 text-[clamp(11px,3.2vw,14px)] transition ${tab === k ? "border-accent bg-accent-50 font-semibold text-accent" : "border-oat-300/70 hover:border-accent"}`}>
             {l} {n[k]}
           </button>
         ))}
       </div>
       <div role="region" aria-label="我的清單" className="min-h-[26rem] rounded-2xl border border-accent/40 p-3">
-        {!n[tab] ? (
+        {tab === "buy" ? (
+          <BuyList list={data ? favs : []} day={day} extra={extras} kinds={kinds} onLook={onLook}>
+            {!n.fav ? !extras.length && <Empty>還沒有要買的。<br />收藏的商品會照店家排成一張清單，可以改數量、打勾，也會算好總共多少錢。{find}</Empty> : failed ? <Failed retry={retry} /> : !data ? <Loading /> : null}
+          </BuyList>
+        ) : !(tab === "bell" ? n.bell : n.fav) ? (
           tab === "fav" ? <Empty>還沒有收藏。<br />在商品右下角按「❤️ 收藏」，就能拿到這裡一起比單價。{find}</Empty> : <Empty>還沒有追蹤。<br />在商品右下角按「🔔 追蹤」，降價時會寫在這一頁最上面。{find}</Empty>
-        ) : failed ? <Failed /> : !data ? <Loading /> : tab === "fav" ? <Favs list={favs} /> : <Bells list={bells} />}
+        ) : failed ? <Failed retry={retry} /> : !data ? <Loading /> : tab === "fav" ? <Favs list={favs} /> : <Bells list={bells} />}
       </div>
-      <p className="text-[11px] leading-relaxed text-mute">清單只存在這台裝置，換手機或清除瀏覽器資料就會不見。價格大約每 3 天重新讀一次，打開網站時才會檢查，不會傳通知到手機。</p>
+      <p className="text-[11px] leading-relaxed text-mute">清單只存在這台裝置，清除瀏覽器資料就會不見；換手機時按「買菜清單 → 📤 傳給家人」傳給自己，打開就能加回來。價格大約每 3 天重新讀一次，打開網站時才會檢查，不會傳通知到手機。</p>
     </div>
   );
 }

@@ -47,6 +47,8 @@ export type Offer = {
   expired?: boolean; // 活動期限已過（過期巡查標記；有新文章或官網再提到會清掉）
   /** 提到這個優惠的所有來源，新的在前 */
   sources: Source[];
+  /** 送到瀏覽器時來源只留要用的幾個，這是原本有幾個（見 slimSources） */
+  srcN?: number;
   /** 最近一次有來源提到它的日期（文章日期），用來判斷是否過期 */
   lastSeen: string;
   verifiedAt: string | null; // 最後一次對照官方資料的日期
@@ -226,6 +228,8 @@ export function periodLabel(p: Pick<Perk, "period" | "before" | "after">) {
   if (!a) return `生日前 ${b} 天內`;
   return `生日前 ${b} 天～後 ${a} 天`;
 }
+/** 寫成一句話（標題、分享、搜尋摘要）：「生日當月：打 9 折」；期間不明的只寫優惠，不要變成「期間未載明打 9 折」 */
+export const perkLine = (p: Perk) => (p.period === "unknown" ? p.text : `${periodLabel(p)}：${p.text}`);
 
 /** 從文字判斷期間（舊資料不花 AI 補上天數；也用來檢查 AI 的結果） */
 export function periodFromText(text: string): Pick<Perk, "period" | "before" | "after"> | null {
@@ -262,7 +266,7 @@ export const usedCategories = (offers: Offer[]) => [...new Set(offers.map((o) =>
 export const usedTags = (offers: Offer[]) => [...new Set(offers.flatMap((o) => o.tags))];
 
 /** 活動已經過了公布的截止日（跟「太久沒人提到」不同：這是確定結束） */
-export const ended = (o: Offer, today = new Date()) => Boolean(o.validUntil && o.validUntil < new Date(today.getTime() + 8 * 3600_000).toISOString().slice(0, 10));
+export const ended = (o: Pick<Offer, "validUntil">, today = new Date()) => Boolean(o.validUntil && o.validUntil < new Date(today.getTime() + 8 * 3600_000).toISOString().slice(0, 10));
 
 /** 可信度：官方查證 > 多個網站都這樣寫 > 只有一個來源 ；太久沒人提到 → 可能過期 */
 export type Trust = "official" | "multi" | "single" | "stale";
@@ -273,7 +277,22 @@ export const STALE_DAYS = 400;
 export const OFFICIAL_DAYS = 120;
 export const officialFresh = (o: Pick<Offer, "verifiedAt">, today = new Date()) => Boolean(o.verifiedAt && (today.getTime() - Date.parse(o.verifiedAt)) / 86400000 <= OFFICIAL_DAYS);
 
-export function trustOf(o: Offer, today = new Date()): Trust {
+/** 一共有幾個來源（瘦身過的也算得出原本的數量） */
+export const srcCount = (o: Pick<Offer, "sources" | "srcN">) => o.srcN ?? o.sources.length;
+const siteOf = (s: Source) => s.site ?? new URL(s.url).hostname;
+/**
+ * 送到瀏覽器的來源：畫面只列前兩個，其他的只拿來算可信度。
+ * 可信度看「最近有沒有兩個不同的網站提到」，所以每個網站留最新的一筆、最多兩個網站就夠，不管哪一天打開結果都一樣。
+ */
+export function slimSources(list: Source[]): Pick<Offer, "sources" | "srcN"> {
+  const newest = new Map<string, Source>();
+  for (const s of list.filter((x) => !x.undated).sort((a, b) => b.date.localeCompare(a.date))) if (!newest.has(siteOf(s))) newest.set(siteOf(s), s);
+  const keep = new Set([...list.slice(0, 2), ...[...newest.values()].slice(0, 2)]);
+  const sources = list.filter((s) => keep.has(s)).map((s) => ({ title: "", url: list.indexOf(s) < 2 ? s.url : "", date: s.date, type: s.type, site: siteOf(s), ...(s.undated && { undated: s.undated }) }));
+  return { sources, ...(sources.length < list.length && { srcN: list.length }) };
+}
+
+export function trustOf(o: Pick<Offer, "lastSeen" | "sources" | "verifiedAt" | "validUntil" | "expired">, today = new Date()): Trust {
   const age = (today.getTime() - new Date(o.lastSeen).getTime()) / 86400000;
   if (o.expired || ended(o, today)) return "stale";
   if (officialFresh(o, today)) return "official";

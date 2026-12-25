@@ -21,6 +21,8 @@ export default function ThemeToggle() {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setMode((local.getItem(KEY) as Mode) || "system");
+    // 手機瀏覽器最上面那一條的顏色也要跟著深色，不然一打開是亮的
+    applyTheme((local.getItem(KEY) as Mode) || "system");
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     const on = () => (local.getItem(KEY) || "system") === "system" && applyTheme("system");
     mq.addEventListener("change", on);
