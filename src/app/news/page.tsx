@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { photoSite } from "@/lib/article-photo";
 import { getArticleCards } from "@/lib/data";
 import { crumbsLd, JsonLd } from "@/lib/seo";
 import Cover from "./Cover";
+import Photo from "./Photo";
 import { EndedBadge } from "./Ended";
 
 export const revalidate = 604800; // 新文章發出時 agent 會通知更新（tag "articles"）
@@ -26,13 +28,17 @@ export default async function NewsPage() {
       </header>
       {!list.length && <p className="rounded-2xl bg-oat-200/60 p-4 text-sm text-mute">第一篇整理中，很快就會出現。</p>}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        {list.map((a) => (
-          <Link key={a.slug} href={`/news/${a.slug}`} className="reveal block overflow-hidden rounded-3xl border border-oat-300/70 bg-card transition hover:border-accent/40 hover:shadow-md">
-            <Cover a={a} small />
+        {list.map((a, n) => (
+          <Link key={a.slug} href={`/news/${a.slug}`} className="reveal group block overflow-hidden rounded-3xl border border-oat-300/70 bg-card transition hover:border-accent/40 hover:shadow-md">
+            <Photo img={a.image} box={1200 / 630} eager={n < 2}>
+              <Cover a={a} small />
+            </Photo>
             <div className="space-y-1 p-4">
               <p className="text-[11px] text-mute">
                 {LABEL[a.kind]}・{a.date.slice(5).replace("-", "/")}
                 <EndedBadge end={a.end} />
+                {/* 照片有顯示才寫出處；變成 emoji 就不寫 */}
+                {a.image && <span className="hidden group-has-[[data-photo=ok]]:inline">・圖：{photoSite(a.image)}官網</span>}
               </p>
               <h2 className="font-bold leading-snug">{a.title}</h2>
               <p className="line-clamp-2 text-sm text-mute">{a.desc}</p>

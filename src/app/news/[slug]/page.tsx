@@ -13,7 +13,7 @@ import ShareCard from "../../ShareCard";
 import { articleCardSpec } from "@/lib/share";
 import ArticleBody from "../ArticleBody";
 import { EndedNotice } from "../Ended";
-import OfficialImage from "../OfficialImage";
+import Photo from "../Photo";
 
 /** 超市、超商沒有品牌頁：連到超市優惠那一頁 */
 const shop = (name: string) => {
@@ -73,7 +73,7 @@ export default async function ArticlePage({ params }: { params: Promise<{ slug: 
     author: { "@type": "Organization", name: SITE_NAME, url: SITE_URL },
     publisher: { "@type": "Organization", name: SITE_NAME, url: SITE_URL },
     mainEntityOfPage: `${SITE_URL}/news/${a.slug}`,
-    ...(a.image && { image: [a.image.url] }),
+    ...(a.image && { image: [a.image, ...(a.photos ?? [])].map((p) => p.url) }),
   };
   return (
     <article className="mx-auto max-w-2xl space-y-5">
@@ -84,9 +84,9 @@ export default async function ArticlePage({ params }: { params: Promise<{ slug: 
         </Link>{" "}
         › {a.date.replace(/-/g, "/")}
       </nav>
-      <div className="overflow-hidden rounded-3xl">
+      <Photo img={a.image} box={1200 / 630} eager caption className="rounded-3xl">
         <Cover a={a} />
-      </div>
+      </Photo>
       <header className="space-y-2">
         <h1 className="text-2xl font-extrabold leading-snug">{a.title}</h1>
         <p className="text-sm text-mute">
@@ -115,8 +115,7 @@ export default async function ArticlePage({ params }: { params: Promise<{ slug: 
           ))}
         </p>
       )}
-      {a.image && <OfficialImage img={a.image} />}
-      <ArticleBody a={a} />
+      <ArticleBody a={a} tone={TONE[a.kind] ?? TONE.daily} />
       <div className="flex flex-col items-center gap-2 rounded-3xl bg-accent-50 p-4 text-center text-sm">
         <p className="font-semibold">🎉 覺得有用？傳給要過生日的朋友</p>
         <ShareCard spec={articleCardSpec(a, TONE[a.kind] ?? TONE.daily)} label="📤 分享給朋友" className="rounded-full bg-accent px-4 py-2 font-semibold text-on-accent" />

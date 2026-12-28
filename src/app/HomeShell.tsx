@@ -9,6 +9,7 @@ import { forTodos } from "@/lib/birthday";
 import HowTo from "./HowTo";
 import MyBirthday from "./MyBirthday";
 import { SHORTCUT, ShortcutFace } from "./Shortcut";
+import Photo, { EmojiTile } from "./news/Photo";
 
 /** 頁面產生當下往回算 7 天（ISR 頁面，不在瀏覽器重算） */
 const withinWeek = (iso: string) => Date.now() - Date.parse(iso) < 7 * 86400_000;
@@ -117,7 +118,9 @@ export default async function HomeShell({ birthday, faq, children }: { birthday:
             {ARTICLES.slice(0, 3).map((a) => (
               <li key={a.slug}>
                 <Link href={`/news/${a.slug}`} className="flex items-center gap-3 rounded-2xl border border-oat-300/70 bg-card p-3 transition hover:border-accent/40">
-                  <span className="text-2xl">{a.cover.emoji}</span>
+                  <Photo img={a.image} box={1} crop className="h-14 w-14 shrink-0 rounded-xl">
+                    <EmojiTile emoji={a.cover.emoji} small />
+                  </Photo>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-semibold">{a.title}</span>
                     <span className="block text-[11px] text-mute">

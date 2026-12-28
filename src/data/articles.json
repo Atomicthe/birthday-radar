@@ -293,12 +293,248 @@
     "site": "www.walkerland.com.tw"
    }
   ],
-  "updated": "2026-12-25T06:00:00.000Z"
+  "updated": "2026-12-25T06:00:00.000Z",
+  "image": {
+   "url": "https://www.citycafe.com.tw/event/24reservecafe/images/banner/banner_261209-5.png",
+   "page": "https://www.citycafe.com.tw/event/24reservecafe/index.html",
+   "site": "citycafe.com.tw",
+   "by": "CITY CAFE",
+   "alt": "12/25 冠軍美式、拿鐵任選買 2 送 2",
+   "about": "大杯冠軍美式",
+   "w": 750,
+   "h": 390
+  },
+  "photos": [
+   {
+    "url": "https://www.citycafe.com.tw/event/24reservecafe/images/banner/banner_261209-4.png",
+    "page": "https://www.citycafe.com.tw/event/24reservecafe/index.html",
+    "site": "citycafe.com.tw",
+    "by": "CITY CAFE",
+    "alt": "姓名有「不、可、思、議」，免費喝中杯冠軍美式",
+    "about": "名字對中，免費喝一杯",
+    "w": 750,
+    "h": 390
+   },
+   {
+    "url": "https://www.7-11.com.tw/2week/261223/2026Mobile/1221berry_m.jpg",
+    "page": "https://www.7-11.com.tw/",
+    "site": "7-11.com.tw",
+    "by": "7-ELEVEN",
+    "alt": "7-ELEVEN 草莓季甜點與麵包",
+    "about": "新品和草莓季",
+    "w": 980,
+    "h": 817
+   }
+  ]
  },
  "2026-12-24-prep-01b31a": {
   "replace": {
-   "系統固定每月 20 日發放次月壽星券。建議 1 月壽星在 12/20 前完成註冊。": "每月 20 日會發下個月的壽星券，1 月壽星的已經在 12/20 發出，本來就是會員的打開 App 看票匣。還沒加入的也可以現在註冊：開飯川食堂寫明「新會員註冊隔日發送」，其他品牌先問店家。"
+   "系統固定每月 20 日發放次月壽星券。建議 1 月壽星在 12/20 前完成註冊。": "每月 20 日會發下個月的壽星券，1 月壽星的已經在 12/20 發出，本來就是會員的打開 App 看票匣。還沒加入的也可以現在註冊：開飯川食堂寫明「新會員註冊隔日發送」，其他品牌先問店家。",
+   "活動效期至 2027/01/07，請提前準備。": "1 月壽星的票券 12/25 已經發出，2027/2/7 前都能用；還沒加入的，現在註冊也會馬上收到。",
+   "2027/01/07": "2027/2/7"
   },
-  "updated": "2026-12-25T06:00:00.000Z"
+  "updated": "2026-12-28T03:00:00.000Z",
+  "image": {
+   "url": "https://wowfmsphoto.s3.ap-northeast-1.amazonaws.com/1797997194673.jpg",
+   "page": "https://www.wowfms.com/content/202701birthdaygift",
+   "site": "wowfms.com",
+   "by": "王品瘋美食",
+   "alt": "王品集團 1 月壽星專屬生日禮",
+   "about": "王品牛排",
+   "w": 960,
+   "h": 600
+  }
+ },
+ "2026-12-28-weekly-2147be": {
+  "image": {
+   "url": "https://burgerkingimage.azureedge.net/picsave/goshopping8-3-520000/665d194b-3708-4a5f-a28b-a8eda4ea8d7e.jpg",
+   "page": "https://www.burgerking.com.tw/",
+   "site": "burgerking.com.tw",
+   "by": "漢堡王",
+   "alt": "漢堡王 BBQ 犇牛堡限時回歸",
+   "about": "漢堡王：5層BBQ犇牛堡回歸",
+   "w": 1800,
+   "h": 760
+  }
+ },
+ "2026-12-27-daily-656645": {
+  "image": {
+   "url": "https://image.pizzahut.com.tw/dynamic/ad/83d2bbc2601714f29260686caeb79e6b.jpg",
+   "page": "https://www.pizzahut.com.tw/",
+   "site": "pizzahut.com.tw",
+   "by": "必勝客",
+   "alt": "聖誕花圈嫩雞芝心比薩、紅酒嫩牛松露大蝦雙拼",
+   "about": "聖誕花圈嫩雞芝心比薩",
+   "w": 644,
+   "h": 380
+  },
+  "photos": [
+   {
+    "url": "https://image.pizzahut.com.tw/dynamic/ad/3cba5101753763d8bab16696d69d0b3b.jpg",
+    "page": "https://www.pizzahut.com.tw/",
+    "site": "pizzahut.com.tw",
+    "by": "必勝客",
+    "alt": "聖誕跨年小套餐 659 元起",
+    "about": "聖誕跨年享樂餐與小套餐",
+    "w": 644,
+    "h": 380
+   }
+  ]
+ },
+ "2026-12-26-followup-bd1b3b": {
+  "image": {
+   "url": "https://www.7-11.com.tw/2week/261223/2026Mobile/1221city_m.jpg",
+   "page": "https://www.7-11.com.tw/",
+   "site": "7-11.com.tw",
+   "by": "7-ELEVEN",
+   "alt": "GODIVA 開心果風味黑巧克力，129 元",
+   "about": "GODIVA開心果風味黑巧克力飲",
+   "w": 980,
+   "h": 817
+  },
+  "photos": [
+   {
+    "url": "https://www.citycafe.com.tw/event/24reservecafe/images/banner/banner_261209-4.png",
+    "page": "https://www.citycafe.com.tw/event/24reservecafe/index.html",
+    "site": "citycafe.com.tw",
+    "by": "CITY CAFE",
+    "alt": "姓名有「不、可、思、議」，免費喝中杯冠軍美式",
+    "about": "中杯冠軍美式",
+    "w": 750,
+    "h": 390
+   }
+  ]
+ },
+ "2026-12-24-daily-dc68a9": {
+  "image": {
+   "url": "https://www.7-11.com.tw/2week/261223/2026Mobile/1221city_m.jpg",
+   "page": "https://www.7-11.com.tw/",
+   "site": "7-11.com.tw",
+   "by": "7-ELEVEN",
+   "alt": "GODIVA 開心果風味黑巧克力，129 元",
+   "about": "GODIVA開心果黑巧克力飲",
+   "w": 980,
+   "h": 817
+  },
+  "photos": [
+   {
+    "url": "https://www.citycafe.com.tw/event/24reservecafe/images/banner/banner_261209-5.png",
+    "page": "https://www.citycafe.com.tw/event/24reservecafe/index.html",
+    "site": "citycafe.com.tw",
+    "by": "CITY CAFE",
+    "alt": "12/25 冠軍美式、拿鐵任選買 2 送 2",
+    "about": "大杯不可思議美式/拿鐵",
+    "w": 750,
+    "h": 390
+   },
+   {
+    "url": "https://www.7-11.com.tw/2week/261223/2026Mobile/1221berry_m.jpg",
+    "page": "https://www.7-11.com.tw/",
+    "site": "7-11.com.tw",
+    "by": "7-ELEVEN",
+    "alt": "7-ELEVEN 草莓季甜點與麵包",
+    "about": "新品與草莓季",
+    "w": 980,
+    "h": 817
+   },
+   {
+    "url": "https://www.citycafe.com.tw/event/24reservecafe/images/banner/banner_261209-4.png",
+    "page": "https://www.citycafe.com.tw/event/24reservecafe/index.html",
+    "site": "citycafe.com.tw",
+    "by": "CITY CAFE",
+    "alt": "姓名有「不、可、思、議」，免費喝中杯冠軍美式",
+    "about": "冠軍美式咖啡",
+    "w": 750,
+    "h": 390
+   }
+  ]
+ },
+ "2026-12-23-daily-01995d": {
+  "image": {
+   "url": "https://www.starbucks.com.tw/common/objects/images/storeevent/2026112512224791_90.jpg",
+   "page": "https://www.starbucks.com.tw/stores/allevent/show.jspx?n=5424",
+   "site": "starbucks.com.tw",
+   "by": "星巴克",
+   "alt": "DINOTAENG 與星巴克聯名商品",
+   "about": "DINOTAENG 聯名",
+   "w": 1080,
+   "h": 660
+  },
+  "photos": [
+   {
+    "url": "https://www.starbucks.com.tw/common/objects/images/storeevent/2026121811484507_40.jpg",
+    "page": "https://www.starbucks.com.tw/stores/allevent/show.jspx?n=5541",
+    "site": "starbucks.com.tw",
+    "by": "星巴克",
+    "alt": "星沁爽特大杯 99 元",
+    "about": "草莓巴西莓星沁爽",
+    "w": 1080,
+    "h": 660
+   },
+   {
+    "url": "https://www.starbucks.com.tw/common/objects/images/storeevent/2026112416075493_20.jpg",
+    "page": "https://www.starbucks.com.tw/stores/allevent/show.jspx?n=5520",
+    "site": "starbucks.com.tw",
+    "by": "星巴克",
+    "alt": "點指定星冰樂送巧克力棉花糖餅乾",
+    "about": "大杯星冰樂",
+    "w": 1080,
+    "h": 660
+   },
+   {
+    "url": "https://www.starbucks.com.tw/common/objects/images/storeevent/2026121610282673_53.jpg",
+    "page": "https://www.starbucks.com.tw/stores/allevent/show.jspx?n=5557",
+    "site": "starbucks.com.tw",
+    "by": "星巴克",
+    "alt": "115 點換大杯蛋白雲朵美式",
+    "about": "蛋白雲朵美式",
+    "w": 1080,
+    "h": 660
+   }
+  ]
+ },
+ "2026-12-22-daily-46c074": {
+  "image": {
+   "url": "https://www.starbucks.com.tw/common/objects/images/storeevent/2026121811484507_40.jpg",
+   "page": "https://www.starbucks.com.tw/stores/allevent/show.jspx?n=5541",
+   "site": "starbucks.com.tw",
+   "by": "星巴克",
+   "alt": "星沁爽特大杯 99 元",
+   "about": "草莓巴西莓星沁爽",
+   "w": 1080,
+   "h": 660
+  },
+  "photos": [
+   {
+    "url": "https://www.starbucks.com.tw/common/objects/images/storeevent/2026112416075493_20.jpg",
+    "page": "https://www.starbucks.com.tw/stores/allevent/show.jspx?n=5520",
+    "site": "starbucks.com.tw",
+    "by": "星巴克",
+    "alt": "點指定星冰樂送巧克力棉花糖餅乾",
+    "about": "指定大杯星冰樂",
+    "w": 1080,
+    "h": 660
+   },
+   {
+    "url": "https://www.starbucks.com.tw/common/objects/images/storeevent/2026121010291063_44.jpg",
+    "page": "https://www.starbucks.com.tw/stores/allevent/show.jspx?n=5552",
+    "site": "starbucks.com.tw",
+    "by": "星巴克",
+    "alt": "星巴克免費 LINE 貼圖，送爆米花或星格脆",
+    "about": "LINE 貼圖活動",
+    "w": 1080,
+    "h": 660
+   },
+   {
+    "url": "https://www.starbucks.com.tw/common/objects/images/storeevent/2026121610282673_53.jpg",
+    "page": "https://www.starbucks.com.tw/stores/allevent/show.jspx?n=5557",
+    "site": "starbucks.com.tw",
+    "by": "星巴克",
+    "alt": "115 點換大杯蛋白雲朵美式",
+    "about": "OPENPOINT 兌換",
+    "w": 1080,
+    "h": 660
+   }
+  ]
  }
 }

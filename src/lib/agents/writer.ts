@@ -9,8 +9,7 @@ import type { BrandNews, DrinkDeal, DrinkState } from "./drinks";
 import { findBrand } from "./drinks";
 import type { GeminiSession } from "./gemini";
 import { menuItems, type MenuState } from "./menus";
-import { UA } from "./sources";
-import { allowedByRobots, getText, linksOf } from "./web";
+import { addPhotos } from "./article-photos";
 
 /**
  * 寫文章 agent（像部落客，但只寫我們手上有來源的事）：
@@ -18,7 +17,7 @@ import { allowedByRobots, getText, linksOf } from "./web";
  * - 固定專題：每週一「本週必喝必吃優惠」、每月 1～3 日「本月壽星必吃優惠」、每月 24 日後「下個月壽星：月底前要先做的事」。
  * - 題目分數都用規則算（不花 AI）；寫稿用 Flash（品質比 Lite 好）。
  * - 查核不花 AI：文章裡的每個數字（價錢、日期）都要出現在提供的資料裡，對不上的段落刪掉；刪太多就不發。
- * - 圖片：只用品牌官網的圖（網址引用，不下載、不轉存），註明出處並連回官網；找不到就用程式畫的封面。
+ * - 照片：品牌官網上對應的活動圖（article-photos.ts）；找不到就用程式畫的 emoji 封面。
  */
 
 /** 編輯排好的版面積木（手機上好讀：重點、優惠卡片、步驟、提醒） */
@@ -28,7 +27,8 @@ export type Block =
   | { t: "h" | "p" | "tip" | "warn"; text: string }
   | { t: "deals"; deals: Deal[] };
 export type ArticleKind = "daily" | "followup" | "weekly" | "monthly" | "prep";
-export type ArticleImage = { url: string; page: string; site: string; alt: string };
+/** 官網活動照片：引用網址，不轉存。about＝在講文章的哪一項（決定放在哪一段）、by＝出處寫的名字、w/h＝先留好位置，載入時畫面不跳 */
+export type ArticleImage = { url: string; page: string; site: string; alt: string; about?: string; by?: string; w?: number; h?: number };
 export type Article = {
   slug: string;
   kind: ArticleKind;
@@ -39,7 +39,12 @@ export type Article = {
   date: string; // YYYY-MM-DD（台灣）
   at: string;
   cover: { emoji: string; kicker: string; headline: string; sub: string };
+  /** 封面照片；沒有就用 emoji 封面 */
   image?: ArticleImage;
+  /** 內文照片 */
+  photos?: ArticleImage[];
+  /** 找照片的紀錄：找過幾次、哪天找的、哪天檢查過圖還在 */
+  photo?: { tries: number; at: string; checked?: string };
   sections: { h: string; p: string[]; items: string[] }[];
   brands: { name: string; slug?: string; key?: string }[];
   sources: { title: string; url: string; site: string }[];
@@ -64,7 +69,7 @@ const weekOf = (day: string) => addDays(day, -((dow(day) + 6) % 7));
 const KIND_LABEL: Record<DrinkDeal["kind"], string> = { bogo: "買一送一", second: "第二杯優惠", off: "折扣特價", free: "免費", points: "集點加購", other: "優惠" };
 const NEWS_LABEL: Record<BrandNews["kind"], string> = { new: "新品", collab: "聯名", limited: "期間限定", return: "回歸" };
 
-type Topic = { key: string; kind: ArticleKind; score: number; angle: string; facts: Record<string, unknown>; brands: Article["brands"]; sources: (Article["sources"][number] & { /** 這個來源提供了什麼：寫完只留真的用到的 */ about?: string })[]; site?: string; keywords?: string[]; what?: string; prev?: Article };
+type Topic = { key: string; kind: ArticleKind; score: number; angle: string; facts: Record<string, unknown>; brands: Article["brands"]; sources: (Article["sources"][number] & { /** 這個來源提供了什麼：寫完只留真的用到的 */ about?: string })[]; prev?: Article };
 
 /* ───────── 題目：每個候選都附上「只能用這些資料」的事實包 ───────── */
 
@@ -106,7 +111,7 @@ function menuFact(menus: MenuState, key: string | undefined, keywords: string[] 
   return pick.map((i) => `${i.name}（${i.cat ?? catOf(i.name)}）${i.m ? ` 中杯 ${i.m} 元` : ""}${i.l ? ` 大杯 ${i.l} 元` : ""}${i.one ? ` ${i.one} 元` : ""}`);
 }
 const srcOf = (s: { title: string; url: string; site: string }) => ({ title: s.title.slice(0, 80), url: s.url, site: s.site });
-/** 新品文字裡的關鍵字（找官網圖片、菜單品項用）：2～4 個字的中文詞 */
+/** 新品文字裡的關鍵字（找菜單品項用）：2～4 個字的中文詞 */
 const keywordsOf = (s: string) => [...new Set((s.match(/[\p{Script=Han}]{2,6}/gu) ?? []).filter((w) => !/新品|限定|聯名|推出|上市|開賣|回歸|系列|期間|優惠|品牌/.test(w)))].slice(0, 6);
 
 export function candidates({ drinks, offers, menus, state, today, hour }: { drinks: DrinkState; offers: Offer[]; menus: MenuState; state: ArticleState; today: string; hour: number }): Topic[] {
@@ -132,7 +137,16 @@ export function candidates({ drinks, offers, menus, state, today, hour }: { drin
         score: 100,
         angle: `本週（${md(wk)}～${md(end)}）必喝必吃優惠整理：先挑最划算、最多人能用的，再補新品和新收錄的壽星優惠。`,
         facts: { 這週: `${wk} 到 ${end}`, 手搖與咖啡優惠: deals.map(dealFact), 新品: news.map((n) => ({ 品牌: n.brand, 內容: n.what, 類型: NEWS_LABEL[n.kind], ...(n.price && { 價錢: n.price }), ...(n.until && { 到: n.until }) })), 這週新收錄的壽星優惠: fresh.map((o) => offerFact(o)) },
-        brands: [...deals.map((d) => ({ name: d.brand, key: d.key })), ...fresh.map((o) => ({ name: o.brand, slug: o.slug }))],
+        // 新品的品牌也要列：不然「文中品牌」和照片會漏掉（12/28 那篇的漢堡王）
+        brands: [
+          ...deals.map((d) => ({ name: d.brand, key: d.key })),
+          ...news.map((n) => {
+            const key = findBrand(drinks, n.brand);
+            const slug = live.find((o) => o.brand === n.brand || o.aliases?.includes(n.brand))?.slug;
+            return { name: n.brand, ...(key && { key }), ...(slug && { slug }) };
+          }),
+          ...fresh.map((o) => ({ name: o.brand, slug: o.slug })),
+        ],
         sources: [...deals.map((d) => ({ ...srcOf(d.src), about: `${d.brand}${d.text}` })), ...news.map((n) => ({ ...srcOf(n.src), about: `${n.brand}${n.what}` }))],
       });
   }
@@ -198,9 +212,6 @@ export function candidates({ drinks, offers, menus, state, today, hour }: { drin
       facts: { ...facts, ...(prev && { 上一篇: { 標題: prev.title, 日期: prev.date } }) },
       brands: [{ name: brand, ...(key && { key }), ...(offer && { slug: offer.slug }) }],
       sources: [...list.map((n) => ({ ...srcOf(n.src), about: n.what })), ...deals.map((d) => ({ ...srcOf(d.src), about: d.text }))],
-      site: (key && drinks.brands[key]?.site) || offer?.website,
-      keywords: kw,
-      what: `${brand} ${list.map((n) => n.what).join("、")}`.slice(0, 100),
       prev,
     });
   }
@@ -225,9 +236,6 @@ export function candidates({ drinks, offers, menus, state, today, hour }: { drin
       facts: { 品牌: b.name, 優惠: list.map(dealFact), ...(menuFact(menus, key) && { 官網菜單價錢: menuFact(menus, key) }), ...(offer && { 壽星優惠: offerFact(offer) }), ...(prev && { 上一篇: { 標題: prev.title, 日期: prev.date } }) },
       brands: [{ name: b.name, key, ...(b.slug && { slug: b.slug }) }],
       sources: list.map((d) => ({ ...srcOf(d.src), about: d.text })),
-      site: b.site,
-      keywords: keywordsOf(list.map((d) => d.text).join(" ")),
-      what: `${b.name} ${list.map((d) => d.text).join("、")}`.slice(0, 100),
       prev,
     });
   }
@@ -243,94 +251,6 @@ export function sourcesIn(sources: Topic["sources"], text: string): Article["sou
 function dedupe<T>(l: T[], k: (x: T) => string) {
   const seen = new Set<string>();
   return l.filter((x) => !seen.has(k(x)) && seen.add(k(x)));
-}
-
-/* ───────── 官網圖片（網址引用，不下載轉存） ───────── */
-
-const GENERIC_IMG = /logo|icon|share|fb_|fb-|og[-_]|default|qrcode|qr_|line|footer|btn|arrow|favicon/i;
-const ogOf = (html: string) => html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i)?.[1] ?? html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i)?.[1];
-
-/**
- * 找跟這篇有關的官網圖（只要對得上商品名稱的，不用 logo、通用分享圖、不相干的輪播）：
- * ① 首頁圖片的說明或檔名有商品關鍵字 ② 首頁上提到關鍵字的連結（新品頁、最新消息）→ 那一頁的主圖
- */
-export async function officialImage(ai: GeminiSession | null, site: string | undefined, keywords: string[] = [], alt = "", what = ""): Promise<ArticleImage | undefined> {
-  if (!site || !/^https?:\/\//.test(site) || !keywords.length) return undefined;
-  try {
-    if (!(await allowedByRobots(site))) return undefined;
-    const home = await getText(site);
-    if (home.status !== 200) return undefined;
-    const host = new URL(home.finalUrl).hostname;
-    const cands: { url: string; base: string; page: string; alt: string }[] = [];
-    for (const m of home.text.matchAll(/<img\b[^>]*>/gi)) {
-      const src = m[0].match(/\b(?:data-src|data-lazy-src|src)=["']([^"']+\.(?:jpe?g|png|webp)(?:\?[^"']*)?)["']/i)?.[1];
-      if (!src || GENERIC_IMG.test(src)) continue;
-      const a = m[0].match(/\balt=["']([^"']*)["']/i)?.[1] ?? "";
-      let file = src;
-      try {
-        file = decodeURIComponent(src);
-      } catch {}
-      if (keywords.some((k) => a.includes(k) || file.includes(k))) cands.push({ url: src, base: home.finalUrl, page: home.finalUrl, alt: a });
-    }
-    if (!cands.length) {
-      const links = linksOf(home.text, home.finalUrl).filter((l) => new URL(l.href).hostname === host && keywords.some((k) => l.text.includes(k))).slice(0, 2);
-      for (const l of links) {
-        if (!(await allowedByRobots(l.href))) continue;
-        const p = await getText(l.href).catch(() => null);
-        const og = p?.status === 200 ? ogOf(p.text) : undefined;
-        if (og && !GENERIC_IMG.test(og)) cands.push({ url: og, base: p!.finalUrl, page: p!.finalUrl, alt: l.text });
-      }
-    }
-    // ③ 首頁輪播大圖（多半沒有說明文字）：請 Lite 看圖挑出在宣傳這個商品的那一張，都不是就不用
-    if (!cands.length && ai && what) {
-      const banners: { url: string; buf: Buffer; type: string }[] = [];
-      for (const m of home.text.matchAll(/<img\b[^>]*>/gi)) {
-        if (banners.length >= 6) break;
-        const tag = m[0];
-        const src = tag.match(/\b(?:data-src|data-lazy-src|src)=["']([^"']+\.(?:jpe?g|png|webp)(?:\?[^"']*)?)["']/i)?.[1];
-        if (!src || GENERIC_IMG.test(src)) continue;
-        const big = /banner|slide|carousel|kv|hero|swiper|main/i.test(tag) || Number(tag.match(/\bwidth=["']?(\d+)/i)?.[1] ?? 0) >= 600;
-        if (!big) continue;
-        let url: string;
-        try {
-          url = new URL(src, home.finalUrl).href;
-        } catch {
-          continue;
-        }
-        if (!url.startsWith("https://") || banners.some((b) => b.url === url)) continue;
-        const r = await fetch(url, { headers: { "user-agent": UA }, signal: AbortSignal.timeout(15_000) }).catch(() => null);
-        const type = r?.headers.get("content-type") ?? "";
-        if (!r || r.status !== 200 || !/^image\/(jpeg|png|webp)/.test(type)) continue;
-        const buf = Buffer.from(await r.arrayBuffer());
-        if (buf.length < 30_000 || buf.length > 3_000_000) continue;
-        banners.push({ url, buf, type: type.split(";")[0] });
-      }
-      if (banners.length) {
-        const r = await ai.json<{ pick: number }>(
-          `這 ${banners.length} 張是品牌官網首頁的輪播圖（依序編號 1～${banners.length}）。哪一張是在宣傳「${what}」？要圖上的商品或文字明確對得上才算；都不是就回 0。`,
-          { type: "OBJECT", properties: { pick: { type: "INTEGER" } }, required: ["pick"] },
-          { images: banners.map((b) => ({ mimeType: b.type, data: b.buf.toString("base64") })), timeoutMs: 45_000 },
-        );
-        const i = (r.data?.pick ?? 0) - 1;
-        if (i >= 0 && i < banners.length) return { url: banners[i].url, page: home.finalUrl, site: host.replace(/^www\./, ""), alt: (alt || what).slice(0, 60) };
-      }
-    }
-    for (const c of cands.slice(0, 4)) {
-      let url: string;
-      try {
-        url = new URL(c.url, c.base).href;
-      } catch {
-        continue;
-      }
-      if (!url.startsWith("https://")) continue; // http 圖片放在 https 頁面會被瀏覽器擋
-      const r = await fetch(url, { headers: { "user-agent": UA }, signal: AbortSignal.timeout(15_000) }).catch(() => null);
-      if (!r || r.status !== 200 || !/^image\//.test(r.headers.get("content-type") ?? "")) continue;
-      const size = (await r.arrayBuffer()).byteLength;
-      if (size < 15_000) continue; // 太小多半是圖示
-      return { url, page: c.page, site: host.replace(/^www\./, ""), alt: (c.alt || alt).slice(0, 60) };
-    }
-  } catch {}
-  return undefined;
 }
 
 /* ───────── 寫稿＋查核 ───────── */
@@ -556,7 +476,7 @@ async function layoutOnce(ai: GeminiSession, a: Article, facts?: unknown, again 
     } else if (b.t === "deals") {
       const deals = (b.deals ?? [])
         .filter((d) => pass([d.name, d.offer, d.until, d.note, ...(d.tags ?? [])].filter(Boolean).join(" ")))
-        .map((d) => ({ name: clip(d.name, 24), offer: clip(d.offer, 30), until: clip(d.until ?? "", 16), tags: (d.tags ?? []).map((x) => clip(x, 12)).filter(Boolean).slice(0, 4), note: clip(d.note ?? "", 50) }));
+        .map((d) => ({ name: clip(d.name, 24), offer: clip(d.offer, 30), until: clip(d.until ?? "", 24), tags: (d.tags ?? []).map((x) => clip(x, 12)).filter(Boolean).slice(0, 4), note: clip(d.note ?? "", 50) }));
       if (deals.length) out.push({ t: "deals", deals: deals.slice(0, 12) });
     } else if (b.text && pass(b.text)) out.push({ t: b.t, text: clip(b.text, b.t === "h" ? 24 : 140) } as Block);
   }
@@ -577,7 +497,7 @@ async function runEditor(ai: GeminiSession, a: Article, facts?: unknown) {
  * 一輪最多寫 1 篇：固定專題（週一、月初、月底）優先，其次每天 1 篇（台灣時間 11 點後）。
  * 同一題目當天失敗就不再試（明天再說），避免一直花 AI。
  */
-export async function writeArticles(ai: GeminiSession, ctx: { drinks: DrinkState; offers: Offer[]; menus: MenuState; state: ArticleState; today: string; hour: number }) {
+export async function writeArticles(ai: GeminiSession, ctx: { drinks: DrinkState; offers: Offer[]; menus: MenuState; state: ArticleState; today: string; hour: number; timeLeft?: () => number }) {
   const { state, today, hour } = ctx;
   state.tries ??= {};
   for (const [k, d] of Object.entries(state.tries)) if (d < addDays(today, -7)) delete state.tries[k];
@@ -596,9 +516,10 @@ export async function writeArticles(ai: GeminiSession, ctx: { drinks: DrinkState
   state.tries[t.key] = today;
   const r = await writeArticle(ai, t, today);
   if (!r.article) return { wrote: undefined, note: `文章「${t.angle.slice(0, 20)}…」沒發：${r.error}` };
-  r.article.image = await officialImage(ai, t.site, t.keywords, t.brands[0]?.name, t.what);
   const e = await runEditor(ai, r.article, t.facts);
+  // 排好版再找照片（照片要對到版面上的優惠）；找不到不影響發文，之後幾天會再找
+  const photo = await addPhotos(ai, r.article, today, ctx).catch((x: Error) => `找照片出錯（${x.message.slice(0, 40)}）`);
   state.list.unshift(r.article);
   state.list = state.list.slice(0, 500);
-  return { wrote: r.article, note: `寫了文章：${r.article.title}${r.article.image ? "（附官網圖）" : ""}${e.layout ? "，編輯排好版面" : `，編輯排版沒成功（${e.error}），先用原段落`}` };
+  return { wrote: r.article, note: `寫了文章：${r.article.title}（${photo}）${e.layout ? "，編輯排好版面" : `，編輯排版沒成功（${e.error}），先用原段落`}` };
 }

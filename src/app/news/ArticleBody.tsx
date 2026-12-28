@@ -1,7 +1,10 @@
-import type { Article, Block } from "@/lib/agents/writer";
+import { Fragment } from "react";
+import type { Article, ArticleImage, Block } from "@/lib/agents/writer";
 import { endOf, isUntil, md, rawParts } from "@/lib/article-dates";
+import { bodyPhotos } from "@/lib/article-photo";
 import { splitEmoji } from "@/lib/share";
 import { UntilTag } from "./Ended";
+import Photo, { EmojiTile } from "./Photo";
 
 /**
  * 文章內文：有編輯排好的版面（layout）就照積木畫；
@@ -82,7 +85,7 @@ function BlockView({ b, id, date }: { b: Block; id: string; date: string }) {
               <p className="text-lg font-extrabold leading-snug text-accent">{md(d.offer)}</p>
               {(d.until || d.tags.length > 0) && (
                 <div className="flex flex-wrap gap-1.5">
-                  {d.until && <UntilTag text={/^\d/.test(d.until) ? `到 ${md(d.until)}` : md(d.until)} end={endOf(d.until, date)} />}
+                  {d.until && <UntilTag text={/^\d/.test(d.until) && !/[～起]/.test(d.until) ? `到 ${md(d.until)}` : md(d.until)} end={endOf(d.until, date)} />}
                   {d.tags.map((t) => (
                     <Tag key={t}>{t}</Tag>
                   ))}
@@ -141,10 +144,26 @@ function RawItem({ x, date }: { x: string; date: string }) {
   );
 }
 
-export default function ArticleBody({ a }: { a: Pick<Article, "date" | "sections" | "layout"> }) {
+/** 這一段對應的官網活動照片；破圖就變成這一段的 emoji */
+function SectionPhotos({ list, head, tone }: { list?: ArticleImage[]; head: string; tone: [string, string] }) {
+  if (!list?.length) return null;
+  return (
+    <div className={`grid gap-3 ${list.length > 1 ? "sm:grid-cols-2" : ""}`}>
+      {list.map((p) => (
+        <Photo key={p.url} img={p} box={Math.min(2.4, Math.max(1.5, p.w && p.h ? p.w / p.h : 1.9))} caption className="rounded-2xl">
+          <EmojiTile emoji={headIcon(head)} tone={tone} />
+        </Photo>
+      ))}
+    </div>
+  );
+}
+
+export default function ArticleBody({ a, tone }: { a: Pick<Article, "date" | "sections" | "layout" | "image" | "photos">; tone: [string, string] }) {
+  const photos = bodyPhotos(a);
   if (a.layout?.length) {
     const heads = a.layout.flatMap((b) => (b.t === "h" ? [b.text] : []));
     let h = 0;
+    const shown = new Set<number>();
     return (
       <div className="space-y-3.5">
         {a.layout.map((b, n) => {
@@ -164,7 +183,17 @@ export default function ArticleBody({ a }: { a: Pick<Article, "date" | "sections
                 </nav>
               </div>
             );
-          return view;
+          // 照片放在這一段的小標和開頭文字後面、優惠卡片前面
+          const next = a.layout![n + 1];
+          const list = h > 0 && (b.t === "h" || b.t === "p") && next?.t !== "p" && !shown.has(h - 1) ? photos.get(h - 1) : undefined;
+          if (!list) return view;
+          shown.add(h - 1);
+          return (
+            <Fragment key={n}>
+              {view}
+              <SectionPhotos list={list} head={heads[h - 1]} tone={tone} />
+            </Fragment>
+          );
         })}
       </div>
     );
@@ -179,6 +208,7 @@ export default function ArticleBody({ a }: { a: Pick<Article, "date" | "sections
               {md(p)}
             </p>
           ))}
+          <SectionPhotos list={photos.get(k)} head={s.h} tone={tone} />
           {s.items.length > 0 && (
             <ul className="space-y-2">
               {s.items.map((x) => (

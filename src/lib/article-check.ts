@@ -1,5 +1,5 @@
 import type { Article, Block, Deal } from "./agents/writer";
-import { endOf, isUntil, rawParts } from "./article-dates";
+import { endOf, isUntil, rawParts, tidyUntil } from "./article-dates";
 import { marketOf } from "./market";
 import { splitEmoji } from "./share";
 import pack from "@/data/articles.json";
@@ -125,6 +125,8 @@ function noPast(layout: Block[], date: string): Block[] {
 type Fix = Partial<Article> & { /** 只改幾句話：原文 → 新的 */ replace?: Record<string, string> };
 /** 整篇版面都人工改寫過 */
 export const hasFix = (slug: string) => Boolean((pack as unknown as Record<string, Fix>)[slug]?.layout);
+/** 照片由人工選好的，agent 不用再找 */
+export const hasPhoto = (slug: string) => Boolean((pack as unknown as Record<string, Fix>)[slug]?.image);
 /** 人工改寫過的文章（src/data/articles.json）：以改寫的為準，資料庫不動 */
 export function withFixes(a: Article, fixes = pack as unknown as Record<string, Fix>): Article {
   const fix = Object.hasOwn(fixes, a.slug) ? fixes[a.slug] : undefined;
@@ -144,7 +146,7 @@ export function readable(raw: Article): Article | undefined {
   let layout = a.layout;
   if (layout?.length && hollow(layout)) layout = rebuild(a);
   else if (layout?.length && thinHeads(layout).length) layout = fillThin(layout, a.sections);
-  if (layout) layout = noPast(layout, a.date);
+  if (layout) layout = noPast(layout, a.date).map((b) => ("deals" in b ? { ...b, deals: b.deals.map((d) => ({ ...d, until: tidyUntil(d.until) })) } : b));
   if (layout?.length ? hollow(layout) : !factCount(a.sections)) return undefined;
   return { ...a, ...(layout && { layout }), brands: brandsIn(a.brands, textOf({ ...a, layout })) };
 }

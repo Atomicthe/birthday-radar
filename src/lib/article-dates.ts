@@ -54,6 +54,15 @@ export function fixArticleDays(a: Article): Article {
   };
 }
 
+/** 期限文字整理：「2027/1/6 至 2027/」後半被截掉了，只剩開始日 → 「2027/1/6 起」；「12/25 到 12/30」→「12/25～12/30」（前面不會再多一個「到」） */
+export function tidyUntil(until: string): string {
+  const D = String.raw`(?:\d{4}[-/])?\d{1,2}[-/]\d{1,2}`;
+  const cut = until.match(new RegExp(String.raw`^(${D})\s*(?:至|到|~|～|-|–)\s*(?:\d{4}[-/]?(?:\d{1,2}[-/]?)?)?$`));
+  if (cut) return `${cut[1]} 起`;
+  const both = until.match(new RegExp(String.raw`^(${D})\s*(?:至|到|~|～|–)\s*(${D})$`));
+  return both ? `${both[1]}～${both[2]}` : until;
+}
+
 /** 期限文字 → 結束日（YYYY-MM-DD）；沒有寫結束日（每週二、12/25 起）回傳 undefined */
 export function endOf(until: string, date: string): string | undefined {
   const all = [...until.matchAll(/(?:(\d{4})\s*[-/年]\s*)?(\d{1,2})\s*[-/月]\s*(\d{1,2})(?!\d)\s*日?\s*(起|開始|開賣|後)?/g)];

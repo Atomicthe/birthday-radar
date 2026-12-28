@@ -314,11 +314,11 @@ export const getArticleCards = unstable_cache(
       const points = a.layout?.flatMap((b) => (b.t === "tldr" ? b.items : [])) ?? [];
       return { slug, kind, title, desc: fullDesc(desc, points, title), date, cover, ...(image && { image }), ...(prev && { prev }), ...(end && { end }) };
     }),
-  ["article-cards-v4"],
+  ["article-cards-v5"],
   { revalidate: 604800, tags: ["articles"] },
 );
 export const getArticle = (slug: string) =>
-  unstable_cache(async () => (await loadArticles()).find((a) => a.slug === slug) ?? null, ["article-v3", slug], { revalidate: 604800, tags: ["articles"] })();
+  unstable_cache(async () => (await loadArticles()).find((a) => a.slug === slug) ?? null, ["article-v4", slug], { revalidate: 604800, tags: ["articles"] })();
 
 /** 超市・超商官網的本檔資料（酒類已在 agent 濾掉），以及只拿來比價的平常價 */
 async function loadMarket(): Promise<{ books: MarketBook[]; more: MarketItem[]; hot?: string[] }> {

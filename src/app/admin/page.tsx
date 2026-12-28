@@ -132,7 +132,7 @@ export default async function AdminPage() {
                 <a href={`/news/${a.slug}`} className="underline">
                   {a.title}
                 </a>
-                {a.image ? "・🖼️官網圖" : ""}・{a.model}
+                {a.image ? `・📷 ${1 + (a.photos?.length ?? 0)} 張官網照片` : "・emoji 封面"}・{a.model}
               </li>
             ))}
           </ul>

@@ -361,3 +361,10 @@ details.expand[open] > summary .chev {
   .claim-pop { animation: none; }
   .confetti { display: none; }
 }
+
+/* 文章照片：先留白等照片；1.5 秒還沒來就先顯示底下的 emoji（不用等程式，沒有 JavaScript 也會出現） */
+.photo-late { animation: photo-late 0.3s 1.5s ease-out both; }
+@keyframes photo-late {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}

@@ -4,6 +4,8 @@ import { checkPlaza, priceTrouble } from "./prices";
 import { logPrices } from "./price-log";
 import { checkMenus, type MenuState } from "./menus";
 import { emptyArticles, writeArticles, type ArticleState } from "./writer";
+import { photoRound } from "./article-photos";
+import { hasPhoto } from "../article-check";
 import { checkDeals, emptyFoodDeals, hasBirthdayToo, isFoodDealTitle, linkFood, mergeFoodDeals, splitDeals, tidyFoodDeals, type FoodDealState } from "./food-deals";
 import { applyStyles, canonDrinks, DEAL_KEYWORDS, mergeNews, NEWS_KEYWORDS, drinkBranches, emptyDrinks, expireDeals, extractDeals, findBrand, judgeDrinkChains, mergeDeals, refreshDrinkBrands, stylesTodo, type DrinkState } from "./drinks";
 import "server-only";
@@ -1144,10 +1146,14 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     if (timeLeft() > 200_000 && aiLeft() && !aiBroken()) {
       try {
         const hour = new Date(Date.now() + 8 * 3600_000).getUTCHours();
-        const r = await writeArticles(ai, { drinks, offers, menus, state: articles, today, hour });
+        const r = await writeArticles(ai, { drinks, offers, menus, state: articles, today, hour, timeLeft });
         if (r.note) log.notes.push(r.note);
         if (r.wrote) newArticles.push(r.wrote.slug);
         if ("edited" in r && r.edited) newArticles.push(r.edited);
+        // 活動照片：官網撤下的拿掉、還沒有照片的再找一次
+        const p = await photoRound(ai, articles, today, { drinks, offers, timeLeft }, hasPhoto);
+        log.notes.push(...p.notes);
+        newArticles.push(...p.changed.filter((x) => !newArticles.includes(x)));
       } catch (e) {
         log.errors.push(`寫文章：${(e as Error).message.slice(0, 80)}`);
       }
