@@ -195,7 +195,7 @@ async function checkImage(ai: GeminiSession, brand: string, img: MenuImage, hint
   }
   const mimeType = (res.headers.get("content-type") ?? "").split(";")[0] || (/\.png/i.test(img.url) ? "image/png" : /\.webp/i.test(img.url) ? "image/webp" : "image/jpeg");
   // 看圖：Lite 先（快、額度多），不開思考，每次最多等 45 秒
-  const r = await ai.json<Read>(PROMPT(brand, hint), ITEM_SCHEMA, { images: [{ mimeType, data: buf.toString("base64") }], timeoutMs: 45_000 });
+  const r = await ai.json<Read>(PROMPT(brand, hint), ITEM_SCHEMA, { images: [{ mimeType, data: buf.toString("base64") }], job: "look", timeoutMs: 45_000 });
   if (!r.data) return { read: true, failed: true, changed: false };
   mark();
   img.hash = hash;
@@ -277,7 +277,7 @@ export async function checkMenus(ai: GeminiSession, drinks: DrinkState, menus: M
           const groups: BrandMenu["textItems"] = [];
           let missed = false;
           for (const p of textPages) {
-            const r = await ai.json<Read>(PROMPT(b.name, `${p.title} ${p.url}`) + `\n\n網頁文字：\n${priceText(htmlToText(p.html).text).slice(0, 15000)}`, ITEM_SCHEMA, { preferFlash: true });
+            const r = await ai.json<Read>(PROMPT(b.name, `${p.title} ${p.url}`) + `\n\n網頁文字：\n${priceText(htmlToText(p.html).text).slice(0, 15000)}`, ITEM_SCHEMA, { job: "official" });
             read++;
             if (!r.data) {
               failed++;

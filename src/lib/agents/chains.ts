@@ -223,7 +223,7 @@ export async function classifyChains(ai: GeminiSession, state: ChainState): Prom
   const prompt = `下面是台灣地圖上的連鎖品牌名稱。請挑出「餐飲品牌」：餐廳、火鍋、燒肉、速食、早餐店、飲料手搖、咖啡、甜點、冰品、麵包、蛋糕、小吃連鎖。
 超商、超市、量販店、食品工廠、加油站、銀行、商店、服務業都不算。照原樣回傳名稱，不要改字。
 ${todo.map((c) => c.name).join("\n")}`;
-  const r = await ai.json<{ food: string[] }>(prompt, schema, { useFlash: false });
+  const r = await ai.json<{ food: string[] }>(prompt, schema);
   if (!r.data) return { done: 0, failed: true };
   const yes = new Set(r.data.food.map(keyOf));
   for (const c of todo) c.food = yes.has(keyOf(c.name));

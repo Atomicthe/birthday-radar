@@ -287,6 +287,8 @@ const metaOf = (html: string, name: string) =>
 export const htmlDate = (html: string) => saneDate(metaOf(html, "article:published_time") ?? metaOf(html, "datePublished") ?? metaOf(html, "pubdate") ?? html.match(/"datePublished"\s*:\s*"([^"]+)"/)?.[1]);
 
 /** HTML → 純文字（只保留內文區塊；用來給 Gemini 讀和查核，不存檔不發布） */
+/** 新聞中間夾的廣告連結（「➤好評延長！某某年菜 $3,899➔【立即訂購】」）：不是報導內容 */
+const AD_LINE = /^[^\n]{0,80}【\s*立即(?:訂購|購買|搶購|選購|下單)\s*】[ ]*$/gm;
 export function htmlToText(html: string): { text: string; title: string; date?: string } {
   const title = decode(metaOf(html, "og:title") ?? html.match(/<title>([\s\S]*?)<\/title>/i)?.[1] ?? "");
   const date = htmlDate(html);
@@ -301,6 +303,7 @@ export function htmlToText(html: string): { text: string; title: string; date?: 
       .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n))),
   )
     .replace(/[ \t]+/g, " ")
+    .replace(AD_LINE, "")
     .replace(/\n\s*\n+/g, "\n")
     .trim();
   return { text: text.slice(0, 60_000), title, date };

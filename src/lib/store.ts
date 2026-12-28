@@ -73,8 +73,22 @@ const TRANSIENT = /fetch failed|terminated|ECONN|ETIMEDOUT|EAI_AGAIN|socket|netw
 const HOPELESS = /quota|exceeded|402|password|authentication/i;
 const RETRY_MS = [400, 1500];
 
+/**
+ * 資料庫醒著多久（估計值）：Neon 最後一次查詢後再等 5 分鐘才休眠。
+ * 免費額度算的是「醒著的時間」，不是程式跑的時間 → 中間不查資料庫，跑再久也不多花。
+ */
+const IDLE_MS = 5 * 60_000;
+const awake = { ms: 0, until: 0 };
+function touch(now = Date.now()) {
+  const end = now + IDLE_MS;
+  awake.ms += end - Math.max(now, awake.until);
+  awake.until = end;
+}
+export const awakeMs = () => awake.ms;
+
 /** again＝做兩次結果也一樣的指令（讀取、整筆覆寫）才重試；新增一筆、搶鎖不重試 */
 async function q(text: string, params: unknown[] = [], again = false): Promise<Row[]> {
+  touch();
   for (let n = 0; ; n++) {
     try {
       g.__brDb ??= createRunner().catch((e) => {

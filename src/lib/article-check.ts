@@ -142,6 +142,7 @@ export function withFixes(a: Article, fixes = pack as unknown as Record<string, 
 }
 /** 讀出來給頁面用：套用人工改寫、空殼版面換成草稿內容、文中品牌只留寫到的。整篇都沒有內容就不顯示 */
 export function readable(raw: Article): Article | undefined {
+  if (raw.hold) return undefined; // 驗證員擋下的不顯示
   const a = withFixes(raw);
   let layout = a.layout;
   if (layout?.length && hollow(layout)) layout = rebuild(a);

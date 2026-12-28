@@ -76,7 +76,7 @@ export async function readOfferImages(ai: GeminiSession, brand: string, urls: st
     const r = await ai.json<{ birthday: boolean; text: string }>(
       `這是台灣品牌「${brand}」官網上的一張圖片。如果上面有寫壽星或生日優惠，把圖片上的文字照原樣抄下來（優惠內容、數字、期間、條件、注意事項都要），不要整理、不要補充、看不清楚的不要猜。沒有壽星優惠就 birthday=false。`,
       SCHEMA,
-      { images: [{ mimeType: b.mime, data: b.buf.toString("base64") }], timeoutMs: 45_000 },
+      { images: [{ mimeType: b.mime, data: b.buf.toString("base64") }], job: "look", timeoutMs: 45_000 },
     );
     if (!r.data) {
       failed = true;

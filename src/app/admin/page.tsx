@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { dailyCap, type Usage } from "@/lib/agents/gemini";
+import type { Usage } from "@/lib/agents/gemini";
+import QuotaPanel from "./QuotaPanel";
 import type { Change } from "@/lib/agents/merge";
 import { K, type QueueItem, type RunLog, type SeenEntry, type Signal } from "@/lib/agents/run";
 import { SOURCES } from "@/lib/agents/sources";
@@ -105,6 +106,7 @@ export default async function AdminPage() {
       </div>
 
       <SafetyPanel offers={offers} />
+      <QuotaPanel usage={data.usage} plan={data.governor} articles={data.articles} />
       <HealthPanel />
 
       <TrafficPanel
@@ -192,7 +194,7 @@ export default async function AdminPage() {
         <h2 className="mb-2 font-semibold">調度員（最近一次的決定）</h2>
         {data.governor ? (
           <div className="space-y-1 text-xs">
-            <p>{fmt(data.governor.at)}・最多 {data.governor.minutes} 分鐘・呼叫間隔 ×{data.governor.gapFactor}・次要額度 ×{data.governor.paceBoost}・標籤頁 {data.governor.backfillPages} 頁・驗證 {data.governor.verifyMax} 個・連鎖品牌 {data.governor.chainMax ?? "-"} 個</p>
+            <p>{fmt(data.governor.at)}・最多 {data.governor.minutes} 分鐘・呼叫間隔 ×{data.governor.gapFactor}・次要額度 ×{data.governor.paceBoost}・標籤頁 {data.governor.backfillPages} 頁・驗證 {data.governor.verifyMax} 個・連鎖品牌 {data.governor.chainMax ?? "-"} 個{data.governor.saveEvery ? `・每 ${data.governor.saveEvery} 分鐘存檔` : ""}</p>
             <ul className="list-disc pl-5">
               {data.governor.reasons.map((r) => (
                 <li key={r}>{r}</li>
@@ -265,7 +267,7 @@ export default async function AdminPage() {
       </section>
 
       <section className={box}>
-        <h2 className="mb-2 font-semibold">Gemini 用量（每日自家上限 {dailyCap()} 次）</h2>
+        <h2 className="mb-2 font-semibold">Gemini 用量（最近 7 天）</h2>
         <table className="w-full text-xs">
           <thead className="text-left text-mute"><tr><th>日期</th><th>成功次數（依模型）</th><th>失敗</th><th>tokens</th><th>用完的模型</th><th>Decision 2</th></tr></thead>
           <tbody>

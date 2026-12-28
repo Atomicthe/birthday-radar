@@ -297,7 +297,7 @@ export async function readBirthdayPages(
       delete o.doubtAt; // 官網還寫著：網友「好像沒有了」的回報不成立
       return { changes, unchanged: true, aiError, sawBirthday, imgRead };
     }
-    const r = await extractOffers(ai, { title: title || o.brand, text, date: today }, { preferFlash: true });
+    const r = await extractOffers(ai, { title: title || o.brand, text, date: today }, { job: "official" });
     if (!r.data) {
       aiError = r.error ?? "AI 失敗";
       continue;
@@ -356,7 +356,7 @@ async function fromImages(
     if (r.hashes) Object.assign(st, { imgHash: r.hashes, imgFound: false, birthdayUrl: st.birthdayUrl ?? url });
     return { found: false, unchanged: false, read: r.read };
   }
-  const x = await extractOffers(ai, { title: title || o.brand, text: r.text, date: today }, { preferFlash: true });
+  const x = await extractOffers(ai, { title: title || o.brand, text: r.text, date: today }, { job: "official" });
   if (!x.data) return { found: false, unchanged: false, read: r.read, error: x.error ?? "AI 失敗" };
   const ok = x.data.offers.map((e) => guardOffer(e, r.text).offer).filter((e): e is NonNullable<typeof e> => Boolean(e));
   const mine0 = ok.filter((e) => findSame([o], e) || (o.group && e.group === o.group));

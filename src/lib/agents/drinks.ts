@@ -1,3 +1,4 @@
+import { newsDays } from "../deal-dates";
 import { brandKey, DISPLAY, KEY_ALIAS } from "../brand-names";
 import { isDrinkBrand, isDrinkDeal, sameDealText } from "../drink-rules";
 import "server-only";
@@ -7,6 +8,7 @@ import type { Branch, Category, Offer } from "../offers";
 import { CATEGORIES, STYLES } from "../offers";
 import type { ChainState } from "./chains";
 import type { GeminiSession } from "./gemini";
+import type { Job } from "./quota";
 import { normalize } from "./guard";
 import { OSM_BATCH, OSM_V, osmPlaces, syncBranches } from "./osm";
 
@@ -171,7 +173,7 @@ export type DealItem = { brand: string; cat: DealCat; text: string; kind: DealKi
 /** 一般優惠的類別：吃的喝的＋飯店（自助餐、下午茶）＋超商超市 */
 const DEAL_CATS = [...(Object.keys(CATEGORIES) as Category[]).filter((c) => CATEGORIES[c].group !== "life"), "hotel", "store"];
 /** ② 從文章整理餐飲優惠（不限壽星、不限飲料；手搖頁和「沒有壽星」頁共用，一次讀完） */
-export async function extractDeals(ai: GeminiSession, a: { title: string; text: string; date: string }) {
+export async function extractDeals(ai: GeminiSession, a: { title: string; text: string; date: string }, opts: { job?: Job; /** 換一個模型讀（二次細讀） */ avoid?: string[] } = {}) {
   const S = (d: string) => ({ type: "STRING", description: d });
   const schema = {
     type: "OBJECT",
@@ -222,12 +224,13 @@ export async function extractDeals(ai: GeminiSession, a: { title: string; text: 
 - kind：買一送一＝bogo；第二件（杯、份）半價或折扣＝second；打折、特價、折價券、幾人同行一人免費＝off；免費招待、贈送＝free；集點、加購＝points；其他＝other
 - channel：只限門市＝store；只限外送平台（Uber Eats、foodpanda）＝delivery；只限品牌 App／會員＝app；沒限制或沒寫＝any
 - 日期要換成 YYYY-MM-DD（年份依文章日期推算）；原文沒寫就空字串，不要猜。
+- 只有一天的活動（「12/22 推出…限時 9 小時」「限定 1 天」「今日限定」）：from 和 until 都寫那一天。
 - conditions：要是會員、要下載 App、要綁定 LINE、要先註冊的，一定要寫進去（例如「限會員」「需下載 App 領券」）。
 - 只抄原文有寫的優惠，數字照抄；已經結束的活動、只是介紹新品或平常定價沒有優惠的，不要列在 items。
 - news：文中提到的餐飲品牌新品、聯名、期間限定、回歸商品（new＝新品、collab＝聯名、limited＝期間限定、return＝回歸），一個品牌一則；沒有就空陣列。價錢、日期只抄原文。
-標題：${a.title}
-${a.text.slice(0, 20_000)}`;
-  return ai.json<{ items: DealItem[]; news?: NewsItem[] }>(prompt, schema);
+標題：${newsDays(a.title, a.date)}
+${newsDays(a.text.slice(0, 20_000), a.date)}`;
+  return ai.json<{ items: DealItem[]; news?: NewsItem[] }>(prompt, schema, { job: "read", ...opts });
 }
 
 /** 原文沒寫結束日：從報導那天（還沒開始的從開始那天）起算 10 天 */

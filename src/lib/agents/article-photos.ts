@@ -342,7 +342,7 @@ export async function findPhotos(ai: GeminiSession, a: Article, ctx: Ctx): Promi
     for (const s of got) if (!shots.some((x) => x.hash === s.hash) && shots.reduce((n, x) => n + x.buf.length, s.buf.length) <= MAX_BYTES) shots.push(s);
   }
   if (!shots.length) return { photos: [], note: `${tried} 個官網都沒有可用的圖` };
-  const r = await ai.json<{ images: Seen[] }>(PROMPT(shots, items), SCHEMA, { images: shots.map((s) => ({ mimeType: s.info.type, data: s.buf.toString("base64") })), timeoutMs: 60_000 });
+  const r = await ai.json<{ images: Seen[] }>(PROMPT(shots, items), SCHEMA, { images: shots.map((s) => ({ mimeType: s.info.type, data: s.buf.toString("base64") })), job: "look", timeoutMs: 60_000 });
   if (!r.data) return { photos: [], note: `看圖沒有回應（${r.error ?? ""}）` };
   const pairs = matchShots(shots, items, r.data.images ?? [], a.date, brands.map((b) => b.name));
   const list = pairs.map(({ shot, item }): ArticleImage => {
@@ -401,6 +401,14 @@ export async function photoAlive(url: string): Promise<boolean | null> {
 export async function photoRound(ai: GeminiSession, state: ArticleState, today: string, ctx: Ctx, packed: (slug: string) => boolean, alive = photoAlive): Promise<{ changed: string[]; notes: string[] }> {
   const changed: string[] = [];
   const notes: string[] = [];
+  // 舊程式挑的（沒記是哪一項活動）：沒核對過，拿掉重找。12/28 星巴克新品那篇配到上一檔的聯名照
+  for (const a of state.list) {
+    if (!a.image || a.image.about || packed(a.slug)) continue;
+    apply(a, { photos: [] });
+    a.photo = undefined;
+    changed.push(a.slug);
+    notes.push(`照片：「${a.title.slice(0, 14)}…」的舊照片沒有核對過，拿掉重找`);
+  }
   const due = state.list.filter((a) => (a.image || a.photos?.length) && days(today, a.date) <= 120 && days(today, a.photo?.checked ?? "2000-01-01") >= 7).slice(0, 5);
   for (const a of due) {
     if ((ctx.timeLeft?.() ?? Infinity) < 90_000) break;
@@ -418,7 +426,7 @@ export async function photoRound(ai: GeminiSession, state: ArticleState, today: 
   if (next && (ctx.timeLeft?.() ?? Infinity) > 150_000) {
     const note = await addPhotos(ai, next, today, ctx);
     notes.push(`照片：「${next.title.slice(0, 14)}…」${note}`);
-    if (next.image) changed.push(next.slug);
+    if (next.image && !changed.includes(next.slug)) changed.push(next.slug);
   }
   return { changed, notes };
 }

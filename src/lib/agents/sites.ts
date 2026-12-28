@@ -186,7 +186,7 @@ export async function sitesFromAi(ai: GeminiSession, offers: Offer[], state: Off
 不要給 Facebook、Instagram、LINE、訂位平台（inline、EZTABLE）、外送平台、購物網站、媒體報導或部落格。
 集團旗下品牌若只有集團網站裡的品牌頁，可以給那一頁。不確定就回空字串，不要猜。
 ${todo.map((o) => `${o.slug}｜${o.brand}${o.group ? `（${o.group}）` : ""}`).join("\n")}`;
-  const r = await ai.json<{ items: { slug: string; url: string }[] }>(prompt, schema, { useFlash: true });
+  const r = await ai.json<{ items: { slug: string; url: string }[] }>(prompt, schema);
   if (!r.data) return { found: 0, failed: true, tried: todo.length };
   let found = 0;
   // 記錄嘗試次數：前 4 次每週再找，之後每月

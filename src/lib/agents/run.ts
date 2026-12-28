@@ -3,7 +3,11 @@ import { checkMarkets, marketBranches, type MarketState } from "./market";
 import { checkPlaza, priceTrouble } from "./prices";
 import { logPrices } from "./price-log";
 import { checkMenus, type MenuState } from "./menus";
-import { emptyArticles, writeArticles, type ArticleState } from "./writer";
+import { emptyArticles, ownFacts, writeArticles, type ArticleState, type Verify } from "./writer";
+import { verifyArticle } from "./article-verify";
+import type { AuditState } from "./audit";
+import { pageBook } from "./pages";
+import { scoutModels } from "./scout";
 import { photoRound } from "./article-photos";
 import { hasPhoto } from "../article-check";
 import { checkDeals, emptyFoodDeals, hasBirthdayToo, isFoodDealTitle, linkFood, mergeFoodDeals, splitDeals, tidyFoodDeals, type FoodDealState } from "./food-deals";
@@ -29,7 +33,7 @@ import { recheckUntil, requeueDropped } from "./recheck";
 import { reviewOffers } from "./review";
 import { processAsks } from "./asks";
 import { emptyReports, processReports, type ReportsState, type TipDecision } from "./reports";
-import { recordRun } from "./neon-budget";
+import { recordAwake } from "./neon-budget";
 import type { Plan } from "./governor";
 import { pingIndexNow } from "./indexnow";
 import { isAbroad, sitesFromAi, sitesFromArticles, sitesFromWikiSearch, verifySite } from "./sites";
@@ -243,7 +247,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
   try {
     if (!locked) throw new Error("資料庫連不上，今天不執行");
     // 一次查詢讀完所有資料；存檔時跟這份比，沒變的不寫（省 Neon 寫入）
-    const written = await readMany([...Object.values(K).filter((k) => k !== K.runs && k !== K.signals), "tip-decisions"]);
+    const written = await readMany([...Object.values(K).filter((k) => k !== K.runs && k !== K.signals), "tip-decisions", "audit"]);
     const load = <T>(key: string): T | null => {
       const text = written.get(key);
       if (text === undefined) return null;
@@ -272,6 +276,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     const articles0 = load<ArticleState>(K.articles);
     const perkHist0 = load<PerkHistory>(K.perkHistory);
     const reports0 = load<ReportsState>(K.reports);
+    const audit0 = load<AuditState>("audit"); // 對照巡查員的記號（quiet.ts 寫的，這裡只讀）
     const tipDecisions0 = load<TipDecision[]>("tip-decisions");
     const health0 = load<HealthState>(K.health);
     const health: HealthState = health0 ?? {};
@@ -367,8 +372,8 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
       }
       if (!final) console.log(`[run] 已存檔：讀 ${log.read} 篇、AI ${ai.calls} 次、分店 ${log.branches}、座標 ${log.geocoded}`);
     };
-    // 存檔間隔：長跑每 5 分鐘；Vercel 短跑（4 分鐘）每 1 分鐘，被強制中斷也不會白做
-    const saveEvery = Math.min(5 * 60_000, Math.max(60_000, timeBudgetMs / 4));
+    // 存檔間隔：GitHub 長跑由調度員照 Neon 預算決定（存得少，資料庫才睡得著）；沒指定就每 5 分鐘；Vercel 短跑（4 分鐘）每 1 分鐘，被強制中斷也不會白做
+    const saveEvery = plan.saveEvery ? plan.saveEvery * 60_000 : Math.min(5 * 60_000, Math.max(60_000, timeBudgetMs / 4));
     let saving = false; // 好幾個工作者同時在跑，同一時間只存一次
     const maybeSave = async () => {
       if (saving || Date.now() - lastSave <= saveEvery) return;
@@ -418,7 +423,10 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     ai.deadline = started + timeBudgetMs;
     ai.gapFactor = plan.gapFactor ?? 1;
     ai.paceBoost = plan.paceBoost ?? 1;
+    ai.keep = plan.keep ?? 0;
     if (plan.reasons?.length) log.notes.push(`調度員：${plan.reasons.join("；")}`);
+    // ①-00 額度：每天點名一次有哪些模型、新的先考試（一天最多 4 次呼叫）
+    if (runner === "github" || process.env.SCOUT === "1") log.notes.push(...(await scoutModels(ai, today, timeLeft).catch((e: Error) => [`模型點名出錯：${e.message.slice(0, 60)}`])));
     // ①-1 網友回報：👎 排進重新查證、多人說沒有就標示；App 補充先篩過，等站長確認
     try {
       const r = await processReports(ai, reports, offers, official, tipDecisions0 ?? [], today);
@@ -1146,9 +1154,15 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     if (timeLeft() > 200_000 && aiLeft() && !aiBroken()) {
       try {
         const hour = new Date(Date.now() + 8 * 3600_000).getUTCHours();
-        const r = await writeArticles(ai, { drinks, offers, menus, state: articles, today, hour, timeLeft });
+        const page = pageBook(today);
+        const verify: Verify = async (a) => {
+          if (timeLeft() < 180_000) return undefined; // 時間不夠：先不發，等安靜時段驗完再上
+          const pages = (await Promise.all(a.sources.map((s) => page(s.url)))).filter((p) => p !== null);
+          return verifyArticle(ai, a, pages, ownFacts(a, { offers, menus }), today, a.sources.length - pages.length);
+        };
+        const r = await writeArticles(ai, { drinks, offers, menus, state: articles, today, hour, timeLeft, audit: audit0, verify });
         if (r.note) log.notes.push(r.note);
-        if (r.wrote) newArticles.push(r.wrote.slug);
+        if (r.wrote && !r.wrote.hold) newArticles.push(r.wrote.slug);
         if ("edited" in r && r.edited) newArticles.push(r.edited);
         // 活動照片：官網撤下的拿掉、還沒有照片的再找一次
         const p = await photoRound(ai, articles, today, { drinks, offers, timeLeft }, hasPhoto);
@@ -1187,7 +1201,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
       }
       // ⑦-2 菜單價錢：每個手搖品牌每天輕量檢查一次（菜單沒換就不下載、不花 AI），分北中南
       if (timeLeft() > 180_000) {
-        const r = await checkMenus(ai, drinks, menus, today, timeLeft, MENU_MAX, () => aiPaced() && !aiBroken());
+        const r = await checkMenus(ai, drinks, menus, today, timeLeft, plan.menuMax ?? MENU_MAX, () => aiPaced() && !aiBroken());
         aiFails += r.failed;
         if (r.changed) {
           dirty = true;
@@ -1230,7 +1244,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     log.errors.push(`流程中斷：${(e as Error).message}`);
   } finally {
     log.ms = Date.now() - started;
-    if (runner === "github") await recordRun(log.ms).catch(() => {});
+    if (runner === "github") await recordAwake().catch(() => {});
     let runs: RunLog[] = [];
     try {
       runs = (await readJson<RunLog[]>(K.runs)) ?? [];

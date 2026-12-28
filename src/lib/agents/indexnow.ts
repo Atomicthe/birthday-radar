@@ -8,7 +8,7 @@ export const INDEXNOW_KEY = "4356e3f7ec08494f6b8332e942aa8d37";
 
 export async function pingIndexNow(paths: string[]): Promise<string> {
   const site = (process.env.SITE_URL || process.env.NEXT_PUBLIC_SITE_URL || "").replace(/\/$/, "");
-  if (!site || /localhost|127\.0\.0\.1/.test(site) || !paths.length) return "略過";
+  if (!site || /localhost|127\.0\.0\.1/.test(site) || !paths.length) return "搜尋引擎通知：略過（本機或沒有要通知的頁）";
   const host = new URL(site).host;
   try {
     const r = await fetch("https://api.indexnow.org/indexnow", {

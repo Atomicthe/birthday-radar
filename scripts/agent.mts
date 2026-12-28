@@ -2,6 +2,8 @@
 // 執行：node --conditions=react-server --import tsx scripts/agent.mts
 import { runDaily, type PageRefresh } from "../src/lib/agents/run.ts";
 import { makePlan } from "../src/lib/agents/governor.ts";
+import { quietWork } from "../src/lib/agents/quiet.ts";
+import { recordAwake } from "../src/lib/agents/neon-budget.ts";
 import { collectTraffic } from "../src/lib/agents/traffic.ts";
 import { maybeBackup } from "../src/lib/agents/backup.ts";
 import { sendMail } from "../src/lib/agents/alert.ts";
@@ -78,6 +80,17 @@ for (let pass = 1; ; pass++) {
     if (m) console.log(m);
   }
   const next = passStart + 60 * 60_000;
+  // 安靜時段：到下一輪之前的空檔，用今天剩下的額度對原文（中間不碰資料庫）。手動執行最多 15 分鐘
+  const until = loopMs ? Math.min(next - 3 * 60_000, begun + loopMs - 2 * 60_000) : Date.now() + Number(process.env.QUIET_MINUTES || 15) * 60_000;
+  if (!log.errors.some((e) => e.startsWith("流程中斷"))) {
+    try {
+      const w = await quietWork({ timeBudgetMs: until - Date.now(), onSaved: revalidate });
+      console.log(`[安靜時段] ${w.text}\n- ${w.notes.join("\n- ")}`);
+      await recordAwake();
+    } catch (e) {
+      console.error("[安靜時段] 出錯", (e as Error).message);
+    }
+  }
   // 下一輪若會超過總時間（再留 50 分鐘給那一輪），就結束
   if (!loopMs || next + 50 * 60_000 > begun + loopMs) break;
   console.log(`休息到 ${new Date(next).toISOString()} 再跑下一輪`);

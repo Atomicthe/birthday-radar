@@ -1,4 +1,255 @@
 {
+ "2026-12-28-followup-abda5d": {
+  "title": "星巴克跨年新品 12/29 會員先喝，買一送一、99 元優惠只到 12/28",
+  "desc": "星巴克紫耀那堤、草莓優格星冰樂 12/30 開賣，會員 12/29 先喝。聯名卡買一送一、星沁爽特大杯 99 元、點數換咖啡都只到 12/28，一次整理。",
+  "cover": {
+   "emoji": "☕",
+   "kicker": "後續追蹤",
+   "headline": "跨年新品 12/29 會員先喝",
+   "sub": "紫耀那堤、草莓優格星冰樂"
+  },
+  "layout": [
+   {
+    "t": "tldr",
+    "items": [
+     "🥤 跨年新品：紫耀那堤、草莓優格星冰樂，12/30 開賣，會員 12/29 先喝",
+     "☕ 買一送一：刷 uniopen 聯名卡，12/28 是最後一個星期一",
+     "🍓 星沁爽特大杯 99 元：只到 12/28",
+     "🎁 外送雙杯組、點數換咖啡：也只到 12/28"
+    ]
+   },
+   {
+    "t": "h",
+    "text": "🆕 跨年新品與新年周邊"
+   },
+   {
+    "t": "p",
+    "text": "紫耀那堤、紫耀抹茶那堤、草莓優格星冰樂、鹹焦糖奶油爆米花風味那堤 12/30 全台開賣，星禮程會員 12/29 可以先喝。12/30 到 1/3 會員原價買大杯以上新品，還多送 3 顆星。"
+   },
+   {
+    "t": "deals",
+    "deals": [
+     {
+      "name": "歡喜爆花招財禮",
+      "offer": "1380 元",
+      "until": "12/29 起取貨",
+      "tags": [
+       "新年周邊"
+      ],
+      "note": "招財貓造型，裝焦糖爆米花，可當收納桶"
+     },
+     {
+      "name": "達摩小熊禮盒",
+      "offer": "980 元",
+      "until": "",
+      "tags": [
+       "新年周邊"
+      ],
+      "note": "羊年盲盒，共 4 款"
+     }
+    ]
+   },
+   {
+    "t": "h",
+    "text": "💰 買一送一和第二杯半價"
+   },
+   {
+    "t": "p",
+    "text": "買一送一限星期一，要刷 uniopen 聯名卡。活動到 12/31，所以 12/28 是最後一次。"
+   },
+   {
+    "t": "deals",
+    "deals": [
+     {
+      "name": "聯名卡週一好友分享",
+      "offer": "買一送一",
+      "until": "只有 12/28",
+      "tags": [
+       "限門市",
+       "刷 uniopen 聯名卡"
+      ],
+      "note": "大杯以上、容量冰熱口味都一樣，每人每次最多買 2 送 2"
+     },
+     {
+      "name": "美式咖啡",
+      "offer": "第二杯半價",
+      "until": "12/31",
+      "tags": [
+       "限門市"
+      ],
+      "note": ""
+     }
+    ]
+   },
+   {
+    "t": "h",
+    "text": "⚠️ 12/28 截止優惠"
+   },
+   {
+    "t": "p",
+    "text": "以下優惠僅到 12/28，請把握最後機會。包含星沁爽特價與外送平台優惠。"
+   },
+   {
+    "t": "deals",
+    "deals": [
+     {
+      "name": "星沁爽特大杯",
+      "offer": "99 元",
+      "until": "只有 12/28",
+      "tags": [
+       "限門市"
+      ],
+      "note": "草莓巴西莓系列"
+     },
+     {
+      "name": "foodomo 雙杯組",
+      "offer": "250 元起",
+      "until": "只有 12/28",
+      "tags": [
+       "外送平台"
+      ],
+      "note": "指定耶誕快樂雙杯組"
+     },
+     {
+      "name": "OPENPOINT 兌換",
+      "offer": "115 點換美式",
+      "until": "只有 12/28",
+      "tags": [
+       "需綁定帳號"
+      ],
+      "note": "限指定蛋白雲朵美式"
+     }
+    ]
+   },
+   {
+    "t": "h",
+    "text": "📱 聯名卡與會員好康"
+   },
+   {
+    "t": "list",
+    "items": [
+     "💳 聯名卡週二：飲料糕點組合 8 折（至 12/31）",
+     "🎁 LINE 貼圖抽獎：送爆米花或星格脆（抽獎至 12/31）",
+     "✏️ 免費刻名：買聯名凍杯享服務（至 2/28）"
+    ]
+   },
+   {
+    "t": "h",
+    "text": "🎂 壽星專屬權益"
+   },
+   {
+    "t": "p",
+    "text": "綠星級會員生日當月享專屬回饋。記得在期限內前往門市或透過行動預點兌換。"
+   },
+   {
+    "t": "list",
+    "items": [
+     "🍰 生日當月送切片蛋糕（中杯以上飲料）",
+     "🏷️ 指定商品 85 折優惠一次",
+     "📱 行動預點好友分享回饋一張"
+    ]
+   },
+   {
+    "t": "tip",
+    "text": "記得確認會員等級與活動適用門市，部分優惠不適用外送與行動預點。"
+   }
+  ],
+  "sources": [
+   {
+    "title": "星禮程會員獨享 新品搶先喝｜12/29",
+    "url": "https://www.starbucks.com.tw/stores/allevent/show.jspx?n=5559",
+    "site": "星巴克官網"
+   },
+   {
+    "title": "星禮程會員 新品飲料多贈 3 星｜12/30～1/3",
+    "url": "https://www.starbucks.com.tw/stores/allevent/show.jspx?n=5494",
+    "site": "星巴克官網"
+   },
+   {
+    "title": "uniopen 聯名卡｜每週一飲料好友分享、每週二指定飲料糕點組合享 8 折優惠",
+    "url": "https://www.starbucks.com.tw/stores/allevent/show.jspx?n=5404",
+    "site": "星巴克官網"
+   },
+   {
+    "title": "星沁爽指定品項 特大杯單一價 99 元｜12/2～12/28",
+    "url": "https://www.starbucks.com.tw/stores/allevent/show.jspx?n=5541",
+    "site": "星巴克官網"
+   },
+   {
+    "title": "星巴克明天買一送一！12/28週一限定「好友分享日」，大杯飲料免費多一杯",
+    "url": "https://www.elle.com/tw/life/hot-news/g74797102/starbucks-buyonegetonefree-1228/",
+    "site": "www.elle.com"
+   },
+   {
+    "title": "星巴克跨年開喝紫耀抹茶、鹹焦糖奶油爆米花那堤！2027招財貓新品",
+    "url": "https://www.nownews.com/news/6903990",
+    "site": "www.nownews.com"
+   },
+   {
+    "title": "星巴克買一送一！大杯55元起 星沁爽99元、星冰樂送餅乾最後一天",
+    "url": "https://www.nownews.com/news/6904073",
+    "site": "www.nownews.com"
+   },
+   {
+    "title": "星巴克買一送一最後１天！紫耀抹茶、草莓優格星冰樂開賣，星沁爽99元倒數",
+    "url": "https://supertaste.tvbs.com.tw/pack/363136",
+    "site": "supertaste.tvbs.com.tw"
+   },
+   {
+    "title": "2026聖誕優惠！買一送一麥當勞、CoCo飲料、星巴克咖啡 樂園免費",
+    "url": "https://www.nownews.com/news/6903521",
+    "site": "www.nownews.com"
+   },
+   {
+    "title": "無條件喝星巴克買一送一！9小時限定0元多一杯星巴克，免費貼圖再送爆米花",
+    "url": "https://www.walkerland.com.tw/subject/view/426068",
+    "site": "www.walkerland.com.tw"
+   },
+   {
+    "title": "7間買一送一爽吃到跨年！星巴克咖啡、麥當勞大薯、TWG馬卡龍0元多一份，省錢攻略吃",
+    "url": "https://www.walkerland.com.tw/subject/view/426059",
+    "site": "www.walkerland.com.tw"
+   },
+   {
+    "title": "把握機會！超商咖啡第2杯5元 還有買10送10快囤",
+    "url": "https://tw.news.yahoo.com/%E6%8A%8A%E6%8F%A1%E6%A9%9F%E6%9C%83-%E8%B6%85%E5%95%86%E5%92%96%E5%95%A1%E7%AC%AC2%E6%9D%AF5%E5%85%83-%E9%82%84%E6%9C%89%E8%B2%B710%E9%80%8110%E5%BF%AB%E5%9B%A4-001318268.html",
+    "site": "tw.news.yahoo.com"
+   }
+  ],
+  "updated": "2026-12-28T08:00:00.000Z",
+  "image": {
+   "url": "https://www.starbucks.com.tw/common/objects/images/storeevent/2026122216241325_91.jpg",
+   "page": "https://www.starbucks.com.tw/stores/allevent/show.jspx?n=5559",
+   "site": "starbucks.com.tw",
+   "by": "星巴克",
+   "alt": "星巴克紫耀系列，12/29 會員搶先喝",
+   "about": "紫耀那堤",
+   "w": 1080,
+   "h": 660
+  },
+  "photos": [
+   {
+    "url": "https://www.starbucks.com.tw/common/objects/images/storeevent/2026121811484507_40.jpg",
+    "page": "https://www.starbucks.com.tw/stores/allevent/show.jspx?n=5541",
+    "site": "starbucks.com.tw",
+    "by": "星巴克",
+    "alt": "星沁爽特大杯 99 元",
+    "about": "星沁爽特大杯",
+    "w": 1080,
+    "h": 660
+   },
+   {
+    "url": "https://www.starbucks.com.tw/common/objects/images/storeevent/2026121610282673_53.jpg",
+    "page": "https://www.starbucks.com.tw/stores/allevent/show.jspx?n=5557",
+    "site": "starbucks.com.tw",
+    "by": "星巴克",
+    "alt": "115 點換大杯蛋白雲朵美式",
+    "about": "OPENPOINT 兌換",
+    "w": 1080,
+    "h": 660
+   }
+  ]
+ },
  "2026-12-25-followup-db33c6": {
   "title": "7-ELEVEN 聖誕優惠：買 2 送 2 只有 12/25，第 2 杯 10 元到 12/27",
   "desc": "冠軍美式、拿鐵 12/25 買 2 送 2；一般門市燕麥拿鐵第 2 杯 10 元到 12/27；名字有「不、可、思、議」任一字，1/5 前可免費換一杯。門市火鍋只有台南一家。",
@@ -346,6 +597,190 @@
   }
  },
  "2026-12-28-weekly-2147be": {
+  "title": "本週優惠：CoCo 買一送一、漢堡王犇牛堡回歸與壽星好康",
+  "desc": "12/28 到 1/3 的優惠整理：CoCo 買一送一、星巴克聯名卡最後一次買一送一、漢堡王犇牛堡回歸，還有最新壽星優惠。",
+  "cover": {
+   "emoji": "🧋",
+   "kicker": "本週必喝必吃",
+   "headline": "跨年週買一送一攻略",
+   "sub": "CoCo、星巴克、漢堡王"
+  },
+  "layout": [
+   {
+    "t": "tldr",
+    "items": [
+     "☕ 星巴克買一送一：刷聯名卡，12/28 是最後一個星期一",
+     "🥤 CoCo 買一送一優惠多",
+     "🍔 漢堡王 5 層犇牛堡回歸",
+     "🎂 壽星聚餐優惠懶人包"
+    ]
+   },
+   {
+    "t": "h",
+    "text": "☕ 咖啡買一送一"
+   },
+   {
+    "t": "p",
+    "text": "星巴克每週一刷 uniopen 聯名卡，大杯以上買一送一。活動到 12/31，所以 12/28 是最後一次，想喝別錯過。"
+   },
+   {
+    "t": "deals",
+    "deals": [
+     {
+      "name": "星巴克",
+      "offer": "聯名卡買一送一",
+      "until": "只有 12/28",
+      "tags": [
+       "限門市",
+       "刷 uniopen 聯名卡"
+      ],
+      "note": "大杯以上、容量冰熱口味都一樣，每人每次最多買 2 送 2"
+     },
+     {
+      "name": "西雅圖極品咖啡",
+      "offer": "咖啡豆買一送一",
+      "until": "12/31",
+      "tags": [
+       "指定門市"
+      ],
+      "note": "限 ESP 精緻義式焙煎綜合咖啡豆"
+     }
+    ]
+   },
+   {
+    "t": "h",
+    "text": "🧋 CoCo 都可外送門市攻略"
+   },
+   {
+    "t": "p",
+    "text": "CoCo 這週優惠滿檔，包含外送、門市與 App 會員限定。出發前請看清楚規則！"
+   },
+   {
+    "t": "deals",
+    "deals": [
+     {
+      "name": "foodpanda 外送",
+      "offer": "指定飲品買一送一",
+      "until": "12/25～12/30",
+      "tags": [
+       "外送限定"
+      ],
+      "note": "含焙茶、珍珠奶茶、葡萄柚果粒茶等"
+     },
+     {
+      "name": "官方 LINE 會員",
+      "offer": "百香雙響炮買一送一",
+      "until": "1/2",
+      "tags": [
+       "需領券"
+      ],
+      "note": "限大杯"
+     },
+     {
+      "name": "粉角奶茶",
+      "offer": "兩杯 60 元",
+      "until": "只有 12/30",
+      "tags": [
+       "限官方 LINE"
+      ],
+      "note": "每人限領 2 張券，最多買 4 杯"
+     }
+    ]
+   },
+   {
+    "t": "h",
+    "text": "🍔 本週話題新品與回歸"
+   },
+   {
+    "t": "list",
+    "items": [
+     "🍔 漢堡王：5層BBQ犇牛堡回歸（至 2/15）",
+     "🍗 繼光香香雞：聯名套餐 269 元",
+     "🍵 CAFE!N：威利聯名飲品與周邊（至 2/20）",
+     "🍓 手作功夫茶：草莓季新品 65 元起（至 2/28）",
+     "🍲 7-ELEVEN：和牛火鍋新品開賣",
+     "🧸 芥末熊：盲盒與周邊新品上市（至 1/4）"
+    ]
+   },
+   {
+    "t": "h",
+    "text": "🎂 壽星優惠懶人包"
+   },
+   {
+    "t": "p",
+    "text": "這週補上最新壽星禮遇。大部分優惠需提前註冊會員或出示證件，慶生別錯過！"
+   },
+   {
+    "t": "list",
+    "items": [
+     "🥩 Lawry's：當月送 600 元餐飲券",
+     "🥩 PRIME ONE：當月贈蛋糕，當日包廂升等",
+     "🍲 養鍋：當月贈肉盤，當日享 66 折",
+     "🦀 港佬大：當月壽星 8 折，當日送餐券",
+     "🥢 粵亮：當月送小壽桃（需 3 天前預約）",
+     "🐟 島語：當月贈瑪德蓮或茶禮",
+     "🍽️ 饗賓集團：當月點數 2 倍送及 96 折",
+     "🍗 肯德基：生日禮金及歡聚餐優惠"
+    ]
+   },
+   {
+    "t": "warn",
+    "text": "優惠活動細節多，建議前往門市前先確認官網或 App 最新公告，避免撲空。"
+   }
+  ],
+  "sources": [
+   {
+    "title": "uniopen 聯名卡｜每週一飲料好友分享、每週二指定飲料糕點組合享 8 折優惠",
+    "url": "https://www.starbucks.com.tw/stores/allevent/show.jspx?n=5404",
+    "site": "星巴克官網"
+   },
+   {
+    "title": "7間買一送一爽吃到跨年！星巴克咖啡、麥當勞大薯、TWG馬卡龍0元多一份，省錢攻略吃",
+    "url": "https://www.walkerland.com.tw/subject/view/426059",
+    "site": "www.walkerland.com.tw"
+   },
+   {
+    "title": "今星巴克買1送1！超商咖啡買30送30 特濃咖啡5元爽喝",
+    "url": "https://life.tw/article/%E4%BB%8A%E6%98%9F%E5%B7%B4%E5%85%8B%E8%B2%B71%E9%80%811-%E8%B6%85%E5%95%86%E5%92%96%E5%95%A1%E8%B2%B730%E9%80%8130-%E7%89%B9%E6%BF%83%E5%92%96%E5%95%A15%E5%85%83%E7%88%BD%E5%96%9D-3276801",
+    "site": "life.tw"
+   },
+   {
+    "title": "2026聖誕優惠！買一送一麥當勞、CoCo飲料、星巴克咖啡 樂園免費",
+    "url": "https://www.nownews.com/news/6903521",
+    "site": "www.nownews.com"
+   },
+   {
+    "title": "不用對身分證！「手搖飲買一送一、半價」CoCo/迷客夏/可不可都優惠，12月聖誕節全台飲料店特價",
+    "url": "https://www.storm.mg/lifestyle/11193506",
+    "site": "www.storm.mg"
+   },
+   {
+    "title": "星巴克今天買1送1！太妃核果那堤快嘗鮮 CoCo都可珍奶39元",
+    "url": "https://tw.news.yahoo.com/%E6%98%9F%E5%B7%B4%E5%85%8B%E4%BB%8A%E5%A4%A9%E8%B2%B71%E9%80%811-%E5%A4%AA%E5%A6%83%E6%A0%B8%E6%9E%9C%E9%82%A3%E5%A0%A4%E5%BF%AB%E5%98%97%E9%AE%AE-coco%E9%83%BD%E5%8F%AF%E7%8F%8D%E5%A5%B639%E5%85%83-001500786.html",
+    "site": "tw.news.yahoo.com"
+   },
+   {
+    "title": "星巴克今天買1送1！太妃核果那堤快嘗鮮 CoCo都可珍奶39元",
+    "url": "https://www.setn.com/news/1959415",
+    "site": "www.setn.com"
+   },
+   {
+    "title": "耶誕省錢喝爆！ 星巴克買1送1今限9小時、明搶CoCo百香雙響炮、大苑子2杯119元、迷客夏甜蜜99元",
+    "url": "https://travel.udn.com/travel/story/7186/9954760",
+    "site": "travel.udn.com"
+   },
+   {
+    "title": "星巴克買一送一！星沁爽單杯99元、買星冰樂送餅乾 聖誕咖啡優惠",
+    "url": "https://www.nownews.com/news/6902400",
+    "site": "www.nownews.com"
+   },
+   {
+    "title": "那堤70元！星巴克12/21買一送一限聯名卡，超商咖啡5折、三商炸雞179元",
+    "url": "https://www.walkerland.com.tw/subject/view/426057",
+    "site": "www.walkerland.com.tw"
+   }
+  ],
+  "updated": "2026-12-28T08:00:00.000Z",
   "image": {
    "url": "https://burgerkingimage.azureedge.net/picsave/goshopping8-3-520000/665d194b-3708-4a5f-a28b-a8eda4ea8d7e.jpg",
    "page": "https://www.burgerking.com.tw/",
@@ -382,6 +817,11 @@
   ]
  },
  "2026-12-26-followup-bd1b3b": {
+  "replace": {
+   "2027/1/31": "1/31",
+   "2027/1/3": "1/4"
+  },
+  "updated": "2026-12-28T08:00:00.000Z",
   "image": {
    "url": "https://www.7-11.com.tw/2week/261223/2026Mobile/1221city_m.jpg",
    "page": "https://www.7-11.com.tw/",
@@ -494,6 +934,10 @@
   ]
  },
  "2026-12-22-daily-46c074": {
+  "replace": {
+   "01/01": "只有 12/22"
+  },
+  "updated": "2026-12-28T08:00:00.000Z",
   "image": {
    "url": "https://www.starbucks.com.tw/common/objects/images/storeevent/2026121811484507_40.jpg",
    "page": "https://www.starbucks.com.tw/stores/allevent/show.jspx?n=5541",

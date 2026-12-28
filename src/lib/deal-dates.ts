@@ -26,7 +26,22 @@ export function onlyDay(text: string, reported: string): string | undefined {
   return undefined;
 }
 
+/** 新聞寫法「今（22）日」「明（23）日」「今天（22日）」→「12/22」：很多報導隔幾天才被讀到，不換成日期 AI 會當成沒寫期限 */
+export function newsDays(text: string, reported: string): string {
+  return text.replace(/(今|明|昨)[天日]?\s*[（(]\s*(\d{1,2})\s*日?\s*[）)]\s*[天日]?/g, (all, _w, n: string) => {
+    for (let back = -3; back <= 27; back++) {
+      const day = plus(reported, -back);
+      if (Number(day.slice(8)) === Number(n)) return ` ${Number(day.slice(5, 7))}/${Number(n)} `;
+    }
+    return all;
+  });
+}
+
+/** 人工查過、其實早就結束的：這一頁列的是舊聞摘要，星巴克買一送一只有 12/22，85度C 第 2 杯 30 元和麵包半價只有 12/24 */
+const ENDED: Record<string, string> = { "https://news.tvbs.com.tw/travel/4071087": "2026-12-24" };
+
 export function fixDates<T extends Pick<Deal, "text" | "conditions" | "from" | "until" | "guess" | "src">>(d: T): T {
+  if (d.guess && ENDED[d.src.url]) return { ...d, until: ENDED[d.src.url], guess: undefined };
   if (d.guess) {
     const day = onlyDay(`${d.text}；${d.conditions ?? ""}`, d.src.date);
     if (day) {

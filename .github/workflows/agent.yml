@@ -36,7 +36,7 @@ permissions:
 jobs:
   agent:
     runs-on: ubuntu-latest
-    timeout-minutes: 358 # GitHub 上限 360。排程：每小時一輪、共 6 輪；每輪時間依 Neon 預算 4～45 分鐘
+    timeout-minutes: 358 # GitHub 上限 360。排程：每小時一輪、共 6 輪；每輪 4～30 分鐘（依 Neon 預算），剩下的空檔用免費額度對照原文
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

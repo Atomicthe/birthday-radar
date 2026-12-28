@@ -85,7 +85,7 @@ function BlockView({ b, id, date }: { b: Block; id: string; date: string }) {
               <p className="text-lg font-extrabold leading-snug text-accent">{md(d.offer)}</p>
               {(d.until || d.tags.length > 0) && (
                 <div className="flex flex-wrap gap-1.5">
-                  {d.until && <UntilTag text={/^\d/.test(d.until) && !/[～起]/.test(d.until) ? `到 ${md(d.until)}` : md(d.until)} end={endOf(d.until, date)} />}
+                  {d.until && <UntilTag text={/^\d/.test(d.until) && !/[～起後]|開賣|開始|上市/.test(d.until) ? `到 ${md(d.until)}` : md(d.until)} end={endOf(d.until, date)} />}
                   {d.tags.map((t) => (
                     <Tag key={t}>{t}</Tag>
                   ))}

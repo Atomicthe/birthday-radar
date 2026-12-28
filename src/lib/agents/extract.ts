@@ -1,6 +1,7 @@
 import "server-only";
 import { CATEGORIES, STYLES, TAGS, type Category, type Period, type Tag } from "../offers";
 import type { GeminiSession } from "./gemini";
+import type { Job } from "./quota";
 
 /** 閱讀 agent：把一篇文章整理成結構化的壽星優惠 */
 
@@ -117,9 +118,9 @@ export const RULES = `你是台灣「壽星優惠」資料整理員，用繁體�
 - 同一集團的多個品牌要分開列，每個品牌一筆。
 - 文章不是在講壽星優惠，offers 回空陣列。`;
 
-export async function extractOffers(ai: GeminiSession, article: { title: string; text: string; date: string }, { only, ...opts }: { preferFlash?: boolean; /** 只整理這些品牌（漏網複查） */ only?: string[] } = {}) {
+export async function extractOffers(ai: GeminiSession, article: { title: string; text: string; date: string }, { only, job = "read", avoid }: { job?: Job; /** 換一個模型讀（二次細讀） */ avoid?: string[]; /** 只整理這些品牌（漏網複查） */ only?: string[] } = {}) {
   const prompt = `${RULES}\n\n文章標題：${article.title}\n文章日期：${article.date}${only?.length ? `\n\n這篇第一次整理時漏了幾個品牌。這次只整理下面這些品牌，其他都不要列；文章沒有寫到它給壽星的優惠就不要列：${only.join("、")}` : ""}\n\n文章內文：\n${article.text}`;
-  return ai.json<{ taiwan: boolean; offers: Extracted[] }>(prompt, SCHEMA, opts);
+  return ai.json<{ taiwan: boolean; offers: Extracted[] }>(prompt, SCHEMA, { job, avoid });
 }
 
 /** 舊資料重新分類（類別變多了）：一次一批 */
@@ -151,7 +152,7 @@ export async function extractRooms(ai: GeminiSession, a: { title: string; text: 
 - 人數、低消原文有寫才填，沒寫就空字串。不要猜。
 標題：${a.title}
 ${a.text.slice(0, 12000)}`;
-  return ai.json<{ items: RoomFact[] }>(prompt, schema);
+  return ai.json<{ items: RoomFact[] }>(prompt, schema, { job: "read" });
 }
 
 /** 類型：每個品牌從所屬類別的固定選項挑 0～3 個（例如火鍋：個人鍋、共鍋、麻辣鍋） */

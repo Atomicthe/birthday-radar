@@ -10,6 +10,8 @@ import { findBrand } from "./drinks";
 import type { GeminiSession } from "./gemini";
 import { menuItems, type MenuState } from "./menus";
 import { addPhotos } from "./article-photos";
+import type { VerifyNote } from "./article-verify";
+import type { AuditState } from "./audit";
 
 /**
  * 寫文章 agent（像部落客，但只寫我們手上有來源的事）：
@@ -56,8 +58,12 @@ export type Article = {
   updated?: string;
   /** 編輯紀錄：版本、試過幾次 */
   edit?: { v: number; tries: number; model?: string; at?: string };
+  /** 文章驗證員的紀錄（article-verify.ts） */
+  check?: VerifyNote;
+  /** 先不發：還沒驗證完 */
+  hold?: string;
 };
-export type ArticleState = { list: Article[]; tries?: Record<string, string> };
+export type ArticleState = { list: Article[]; tries?: Record<string, string>; /** 驗證沒過、沒發出去的（題目 key → 幾次、為什麼）：同一題目最多重寫一次 */ held?: Record<string, { n: number; at: string; title: string; why: string[] }> };
 export const emptyArticles = (): ArticleState => ({ list: [] });
 
 const addDays = (day: string, n: number) => new Date(Date.parse(day) + n * 86400_000).toISOString().slice(0, 10);
@@ -73,8 +79,9 @@ type Topic = { key: string; kind: ArticleKind; score: number; angle: string; fac
 
 /* ───────── 題目：每個候選都附上「只能用這些資料」的事實包 ───────── */
 
-function dealFact(d: DrinkDeal) {
-  return { 品牌: d.brand, 優惠: d.text, 方式: KIND_LABEL[d.kind], ...(d.from && { 開始: d.from }), ...(d.until && { 結束: d.until }), ...(d.days?.length && { 限星期: d.days.map((x) => "日一二三四五六"[x]).join("、") }), ...(d.channel !== "any" && { 通路: { store: "限門市", delivery: "限外送平台", app: "限 App／會員" }[d.channel] }), ...(d.conditions && { 條件: d.conditions }), 來源: d.src.site };
+export function dealFact(d: DrinkDeal) {
+  // guess＝系統暫定「報導日＋10 天」下架，不是活動真的期限：12/28 就這樣把只有一天的買一送一寫成「到 1/6」
+  return { 品牌: d.brand, 優惠: d.text, 方式: KIND_LABEL[d.kind], ...(d.from && { 開始: d.from }), ...(d.until && { 結束: d.guess ? "原文沒寫結束日，不要寫期限，也不要說還在進行" : d.until }), ...(d.days?.length && { 限星期: d.days.map((x) => "日一二三四五六"[x]).join("、") }), ...(d.channel !== "any" && { 通路: { store: "限門市", delivery: "限外送平台", app: "限 App／會員" }[d.channel] }), ...(d.conditions && { 條件: d.conditions }), 來源: d.src.site };
 }
 /** 生日月 ym（YYYY-MM）的前一個月 */
 const monthBefore = (ym: string) => addDays(`${ym}-01`, -1).slice(0, 7);
@@ -320,7 +327,7 @@ const badWords = (text: string, facts: string) => (text.match(/[A-Za-z][A-Za-z'�
 
 /** 寫一篇；查核不過的段落刪掉，刪超過三成就放棄（回傳 null） */
 export async function writeArticle(ai: GeminiSession, t: Topic, today: string): Promise<{ article?: Article; error?: string }> {
-  const r = await ai.json<Draft>(PROMPT(t, today), SCHEMA, { preferFlash: true, timeoutMs: 120_000 });
+  const r = await ai.json<Draft>(PROMPT(t, today), SCHEMA, { job: "write", timeoutMs: 120_000 });
   if (!r.data) return { error: r.error ?? "AI 沒有回應" };
   const d = r.data;
   const ok = allowedNumbers(t.facts, today);
@@ -452,7 +459,7 @@ export async function editArticle(ai: GeminiSession, a: Article, facts?: unknown
 }
 async function layoutOnce(ai: GeminiSession, a: Article, facts?: unknown, again = ""): Promise<{ layout?: Block[]; model?: string; error?: string; /** 底下沒有內容的小標 */ thin?: string[] }> {
   const draft = { title: a.title, desc: a.desc, sections: a.sections };
-  const r = await ai.json<{ blocks: RawBlock[] }>(EDIT_PROMPT(draft, again), BLOCK_SCHEMA, { timeoutMs: 90_000 });
+  const r = await ai.json<{ blocks: RawBlock[] }>(EDIT_PROMPT(draft, again), BLOCK_SCHEMA, { job: "write", timeoutMs: 90_000 });
   if (!r.data?.blocks?.length) return { error: r.error ?? "編輯沒有回應" };
   const src = JSON.stringify(draft) + (facts ? JSON.stringify(facts) : "");
   const ok = allowedNumbers(src, a.date);
@@ -493,12 +500,28 @@ async function runEditor(ai: GeminiSession, a: Article, facts?: unknown) {
   return e;
 }
 
+/** 驗證一篇；時間不夠回傳 undefined（先不發，等安靜時段再驗） */
+export type Verify = (a: Article) => Promise<{ article: Article; check: VerifyNote } | undefined>;
+/** 我們自己的資料裡，跟這篇有關的價錢和壽星優惠（官網菜單、已收錄的壽星優惠）：驗證時當成另一份佐證 */
+export function ownFacts(a: Article, d: { offers: Offer[]; menus: MenuState }): string {
+  return a.brands
+    .flatMap((b) => {
+      const o = b.slug ? d.offers.find((x) => x.slug === b.slug) : undefined;
+      const m = menuFact(d.menus, b.key);
+      return [m && `${b.name} 官網菜單價錢：${m.join("、")}`, o && `${b.name} 壽星優惠：${[...o.perks.map((p) => p.text), ...o.conditions, ...(o.advance ?? []).map((x) => x.what)].join("；")}`].filter(Boolean);
+    })
+    .join("\n");
+}
+
 /**
  * 一輪最多寫 1 篇：固定專題（週一、月初、月底）優先，其次每天 1 篇（台灣時間 11 點後）。
  * 同一題目當天失敗就不再試（明天再說），避免一直花 AI。
  */
-export async function writeArticles(ai: GeminiSession, ctx: { drinks: DrinkState; offers: Offer[]; menus: MenuState; state: ArticleState; today: string; hour: number; timeLeft?: () => number }) {
-  const { state, today, hour } = ctx;
+export async function writeArticles(ai: GeminiSession, given: { drinks: DrinkState; offers: Offer[]; menus: MenuState; state: ArticleState; today: string; hour: number; timeLeft?: () => number; /** 對照巡查員查過的優惠；有查過的才拿來寫 */ audit?: AuditState | null; verify?: Verify }) {
+  const { state, today, hour, audit } = given;
+  // 還沒對過原文的優惠先不寫（每輪結束後就會查，下一輪就能用）；巡查員停擺超過兩天就照舊
+  const fresh = Boolean(audit?.done?.[0] && audit.done[0].at.slice(0, 10) >= addDays(today, -2));
+  const ctx = fresh ? { ...given, drinks: { ...given.drinks, deals: given.drinks.deals.filter((d) => audit!.deals[d.id]) } } : given;
   state.tries ??= {};
   for (const [k, d] of Object.entries(state.tries)) if (d < addDays(today, -7)) delete state.tries[k];
   const todays = state.list.filter((a) => a.date === today);
@@ -517,9 +540,19 @@ export async function writeArticles(ai: GeminiSession, ctx: { drinks: DrinkState
   const r = await writeArticle(ai, t, today);
   if (!r.article) return { wrote: undefined, note: `文章「${t.angle.slice(0, 20)}…」沒發：${r.error}` };
   const e = await runEditor(ai, r.article, t.facts);
+  // 文章驗證員：每張優惠卡回新聞原文對一次，對不上的改掉；錯太多就不發
+  const v = await given.verify?.(r.article);
+  if (v?.check.state === "hold") {
+    const n = (state.held?.[t.key]?.n ?? 0) + 1;
+    state.held = { ...state.held, [t.key]: { n, at: today, title: r.article.title, why: v.check.notes } };
+    if (n < 2) delete state.tries[t.key]; // 錯的優惠這時候也會被巡查員修掉，下一輪用對的資料再寫一次
+    return { wrote: undefined, note: `文章「${r.article.title}」驗證沒過，先不發（第 ${n} 次）：${v.check.notes.slice(0, 3).join("；")}` };
+  }
+  if (v) Object.assign(r.article, v.article, { check: v.check });
+  else if (given.verify) r.article.hold = "等待驗證";
   // 排好版再找照片（照片要對到版面上的優惠）；找不到不影響發文，之後幾天會再找
   const photo = await addPhotos(ai, r.article, today, ctx).catch((x: Error) => `找照片出錯（${x.message.slice(0, 40)}）`);
   state.list.unshift(r.article);
   state.list = state.list.slice(0, 500);
-  return { wrote: r.article, note: `寫了文章：${r.article.title}（${photo}）${e.layout ? "，編輯排好版面" : `，編輯排版沒成功（${e.error}），先用原段落`}` };
+  return { wrote: r.article, note: `寫了文章：${r.article.title}（${photo}${v ? `；驗證：${v.check.ok} 個優惠都對${v.check.notes.length ? `，改了 ${v.check.notes.length} 處` : ""}` : given.verify ? "；等待驗證" : ""}）${e.layout ? "，編輯排好版面" : `，編輯排版沒成功（${e.error}），先用原段落`}` };
 }

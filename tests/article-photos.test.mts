@@ -108,9 +108,9 @@ test("照片放在講那個優惠的段落；封面那張不重複、對不到�
 test("每輪檢查：官網撤下的拿掉、封面沒了由內文遞補、連不上先不動", async () => {
   const drinks = { deals: [], brands: {} } as never;
   const list = [
-    art({ slug: "a", image: img({ url: "gone" }), photos: [img({ url: "ok" })] }),
-    art({ slug: "b", image: img({ url: "down" }) }),
-    art({ slug: "c", image: img({ url: "gone" }), photo: { tries: 1, at: "2026-12-26", checked: "2026-12-26" } }),
+    art({ slug: "a", image: img({ url: "gone", about: "x" }), photos: [img({ url: "ok", about: "x" })] }),
+    art({ slug: "b", image: img({ url: "down", about: "x" }) }),
+    art({ slug: "c", image: img({ url: "gone", about: "x" }), photo: { tries: 1, at: "2026-12-26", checked: "2026-12-26" } }),
   ];
   const r = await photoRound({} as never, { list }, "2026-12-28", { drinks, offers: [], timeLeft: () => 100_000 }, () => true, async (u) => (u === "gone" ? false : u === "down" ? null : true));
   assert.deepEqual(r.changed, ["a"]);
@@ -118,6 +118,14 @@ test("每輪檢查：官網撤下的拿掉、封面沒了由內文遞補、連�
   assert.equal(list[0].photos, undefined);
   assert.equal(list[1].image?.url, "down");
   assert.equal(list[2].image?.url, "gone", "這週檢查過的不重複檢查");
+});
+
+test("舊程式挑的照片沒有核對過：拿掉重找；人工選的不動", async () => {
+  const list = [art({ slug: "old", image: img({ url: "wrong" }) }), art({ slug: "hand", image: img({ url: "mine" }) })];
+  const r = await photoRound({} as never, { list }, "2026-12-28", { drinks: { deals: [], brands: {} } as never, offers: [], timeLeft: () => 100_000 }, (s) => s === "hand", async () => true);
+  assert.deepEqual(r.changed, ["old"]);
+  assert.equal(list[0].image, undefined);
+  assert.equal(list[1].image?.url, "mine");
 });
 
 test("期限文字：被截掉的、兩個日期的", () => {
