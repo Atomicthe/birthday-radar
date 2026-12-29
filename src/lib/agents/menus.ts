@@ -251,7 +251,8 @@ export async function checkMenus(ai: GeminiSession, drinks: DrinkState, menus: M
   let failed = 0;
   const due = Object.entries(drinks.brands)
     .filter(([k, b]) => b.site && menus[k]?.checkAt !== today)
-    .sort((a, b) => Number(Boolean(b[1].slug)) - Number(Boolean(a[1].slug)) || (b[1].count ?? 0) - (a[1].count ?? 0))
+    // 最久沒看的先：一天看不完全部時，排後面的品牌也輪得到
+    .sort((a, b) => (menus[a[0]]?.checkAt ?? "").localeCompare(menus[b[0]]?.checkAt ?? "") || Number(Boolean(b[1].slug)) - Number(Boolean(a[1].slug)) || (b[1].count ?? 0) - (a[1].count ?? 0))
     .slice(0, max);
   for (const [k, b] of due) {
     if (timeLeft() < 150_000) break;

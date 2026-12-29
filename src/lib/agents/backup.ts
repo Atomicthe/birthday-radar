@@ -15,7 +15,7 @@ import { dumpAll, readJson, writeJson } from "../store";
  */
 
 const MAGIC = Buffer.from("BRB1");
-const EVERY_MS = 20 * 3600_000; // 一天一次（留一點彈性：每小時跑的排程不會剛好 24 小時）
+const EVERY_MS = 20 * 3600_000; // 一天一次（留一點彈性：排程不會剛好 24 小時）
 export type BackupRow = { key: string; value: string; updatedAt: string };
 export type BackupState = { at: string; keys: number; bytes: number; file: string };
 

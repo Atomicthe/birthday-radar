@@ -1,5 +1,6 @@
 import "server-only";
 import { readMany, writeJson } from "../store";
+import { ROUND_HOURS } from "./pace";
 import { allowance, capacity, fitBook, JOB_LABEL, learn, leftOf, note, noteSuccess, orderFor, readRefusal, usedOf, type Job, type QuotaBook } from "./quota";
 
 /**
@@ -98,6 +99,8 @@ export class GeminiSession {
   paceBoost = 1;
   /** 替安靜時段（對照原文）留幾次，這一輪的次要工作不能用 */
   keep = 0;
+  /** 今天的文章還沒寫：最後四小時也替它留著 Flash（輪數少，寫文章常常就在這時候） */
+  holdFlash = false;
   private left = () => this.deadline - Date.now();
   async init() {
     const had = await readMany([USAGE_KEY, QUOTA_KEY]);
@@ -132,11 +135,11 @@ export class GeminiSession {
   }
 
   /**
-   * 額度平均分配（學 DTA）：每小時都有一輪，次要工作（重新分類、AI 找官網、讀官網、對照原文）
-   * 只能用到「到目前這個小時為止」的份量，避免前幾個小時就用光；最後四小時全開，當天的額度不留到過期。讀新文章不受限。
+   * 額度平均分配（學 DTA）：次要工作（重新分類、AI 找官網、讀官網、對照原文）
+   * 只能用到「到下一輪開始前」的份量，避免前幾輪就用光；最後四小時全開，當天的額度不留到過期。讀新文章不受限。
    */
   pacedLeft() {
-    return Math.max(0, Math.min(this.remaining(), allowance(dailyCap(this.book), quotaHour(), this.paceBoost) - usedOf(this.today)) - this.keep);
+    return Math.max(0, Math.min(this.remaining(), allowance(dailyCap(this.book), quotaHour(), this.paceBoost, ROUND_HOURS) - usedOf(this.today)) - this.keep);
   }
   decisionsLeft() {
     return this.decisionOff ? 0 : Math.max(0, decisionCap(this.book) - (this.today.decisions ?? 0));
@@ -229,7 +232,7 @@ export class GeminiSession {
     const ready = (m: string) => (lastCall.get(m) ?? 0) + this.gap(m);
     const tier = (m: string) => this.book.models[m]?.tier;
     // 同一級的模型輪流用（先用等最短的），速度加倍；寫文章照品質排，不輪流
-    const plan = orderFor(this.book, this.today, job, this.day, quotaHour(), avoid);
+    const plan = orderFor(this.book, this.today, job, this.day, this.holdFlash ? Math.min(quotaHour(), 19) : quotaHour(), avoid);
     const order = job === "write" ? plan : [...new Set(plan.map(tier))].flatMap((t) => plan.filter((m) => tier(m) === t).sort((a, b) => ready(a) - ready(b)));
     if (process.env.GEMINI_MODEL && !avoid.includes(process.env.GEMINI_MODEL)) order.unshift(process.env.GEMINI_MODEL);
     const errors: string[] = [];

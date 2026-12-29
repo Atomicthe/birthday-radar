@@ -4,6 +4,7 @@ import { withPack } from "./branch-pack";
 import { isLive, type Deal, type DealBrand, type DealCat, type DealData } from "./deals";
 import { brandName } from "./brand-names";
 import { fixDates } from "./deal-dates";
+import { isWrong, type Ended } from "./agents/deal-sense";
 import { dedupeDeals } from "./deal-dedupe";
 import { isDrinkBrand, isDrinkDeal, sameDealText, searchKey } from "./drink-rules";
 import { hotKinds } from "./hot";
@@ -94,7 +95,7 @@ export function getBrand(slug: string) {
       const { by, list } = relatedTo(o, offers);
       return { o, branches: branches[slug] ?? [], related: sortOffers(list).slice(0, 4), relatedBy: by, history: hist?.[slug] ?? [], deals: general.deals.filter((d) => d.key === slug) };
     },
-    ["brand-v6", slug],
+    ["brand-v7", slug],
     { revalidate: 7 * 86400, tags: [brandTag(slug)] },
   )();
 }
@@ -118,7 +119,7 @@ async function loadDrinks(): Promise<DrinkData> {
     const s = await readJson<import("./agents/drinks").DrinkState>("drinks");
     if (!s) return { brands: [], deals: [] };
     const today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
-    const all = dedupeDeals((s.deals ?? []).map(fixDates).filter((d) => isLive(d, today) && isDrinkDeal(s.brands[d.key]?.name ?? d.brand, d.text))) as typeof s.deals;
+    const all = dedupeDeals((s.deals ?? []).map(fixDates).filter((d) => isLive(d, today) && !isWrong(d, s.ended, today) && isDrinkDeal(s.brands[d.key]?.name ?? d.brand, d.text))) as typeof s.deals;
     const withDeal = new Set(all.map((d) => d.key));
     const menus = (await readJson<Record<string, unknown>>("menus")) ?? {};
     // 什麼都還沒有的品牌（沒優惠、沒口味、沒菜單）先不列，點開也是空的
@@ -129,7 +130,7 @@ async function loadDrinks(): Promise<DrinkData> {
     throw e;
   }
 }
-export const getDrinks = unstable_cache(loadDrinks, ["drinks-v3"], { revalidate: 86400, tags: [OFFERS_TAG] });
+export const getDrinks = unstable_cache(loadDrinks, ["drinks-v4"], { revalidate: 86400, tags: [OFFERS_TAG] });
 
 /** 速食、咖啡店：手搖資料沒有分類，用名字分 */
 const FAST_NAME = /麥當勞|肯德基|摩斯|漢堡王|必勝客|達美樂|拿坡里/;
@@ -149,10 +150,10 @@ async function loadDeals(offersNow = loadOffers()): Promise<DealData> {
     const keyOf = new Map<string, string>();
     const brands = new Map<string, DealBrand>();
     const deals: Deal[] = [];
-    const add = (list: Deal[], of: (key: string) => { name: string; slug?: string; cat?: DealCat } | undefined) => {
+    const add = (list: Deal[], ended: Ended[] | undefined, of: (key: string) => { name: string; slug?: string; cat?: DealCat } | undefined) => {
       for (const d of list.map(fixDates)) {
         const b = of(d.key);
-        if (!isLive(d, today) || !isDrinkBrand(b?.name ?? d.brand)) continue;
+        if (!isLive(d, today) || isWrong(d, ended, today) || !isDrinkBrand(b?.name ?? d.brand)) continue;
         const raw = brandName(b?.name ?? d.brand);
         const o = (b?.slug ? slugs.get(b.slug) : undefined) ?? byName.get(searchKey(raw));
         const m = marketOf(raw);
@@ -165,8 +166,8 @@ async function loadDeals(offersNow = loadOffers()): Promise<DealData> {
         deals.push({ ...d, key, brand: name });
       }
     };
-    add(food?.deals ?? [], (k) => food!.brands[k]);
-    add(drinks?.deals ?? [], (k) => drinks!.brands[k]);
+    add(food?.deals ?? [], food?.ended, (k) => food!.brands[k]);
+    add(drinks?.deals ?? [], drinks?.ended, (k) => drinks!.brands[k]);
     for (const b of books) {
       const list = bookDeals(b, today);
       const m = marketByKey(b.key)!;
@@ -185,7 +186,7 @@ async function loadDeals(offersNow = loadOffers()): Promise<DealData> {
     throw e;
   }
 }
-export const getDeals = unstable_cache(() => loadDeals(), ["deals-v10"], { revalidate: 86400, tags: [OFFERS_TAG] });
+export const getDeals = unstable_cache(() => loadDeals(), ["deals-v11"], { revalidate: 86400, tags: [OFFERS_TAG] });
 
 /** 一般優惠的分店（只送目前有優惠的品牌）：[品牌 key, 分店名, 縣市, 行政區, 緯度, 經度] */
 async function loadDealRows(): Promise<[string, string, string, string, number, number][]> {
@@ -208,7 +209,7 @@ async function loadDealRows(): Promise<[string, string, string, string, number, 
     throw e;
   }
 }
-export const getDealRows = unstable_cache(loadDealRows, ["deal-rows-v3"], { revalidate: 86400, tags: [OFFERS_TAG] });
+export const getDealRows = unstable_cache(loadDealRows, ["deal-rows-v4"], { revalidate: 86400, tags: [OFFERS_TAG] });
 
 /** 首頁「我們查了多少」：監看的媒體、對照過的官網、有優惠的品牌、優惠則數、分店（一般優惠和手搖也算進來） */
 export type Reach = { media: string[]; official: string[]; brands: number; deals: number; branches: number };
@@ -314,11 +315,11 @@ export const getArticleCards = unstable_cache(
       const points = a.layout?.flatMap((b) => (b.t === "tldr" ? b.items : [])) ?? [];
       return { slug, kind, title, desc: fullDesc(desc, points, title), date, cover, ...(image && { image }), ...(prev && { prev }), ...(end && { end }) };
     }),
-  ["article-cards-v5"],
+  ["article-cards-v6"],
   { revalidate: 604800, tags: ["articles"] },
 );
 export const getArticle = (slug: string) =>
-  unstable_cache(async () => (await loadArticles()).find((a) => a.slug === slug) ?? null, ["article-v4", slug], { revalidate: 604800, tags: ["articles"] })();
+  unstable_cache(async () => (await loadArticles()).find((a) => a.slug === slug) ?? null, ["article-v5", slug], { revalidate: 604800, tags: ["articles"] })();
 
 /** 超市・超商官網的本檔資料（酒類已在 agent 濾掉），以及只拿來比價的平常價 */
 async function loadMarket(): Promise<{ books: MarketBook[]; more: MarketItem[]; hot?: string[] }> {

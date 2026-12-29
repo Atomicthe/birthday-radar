@@ -108,8 +108,18 @@ export function pastDeadline(text: string, date: string): boolean {
   });
 }
 
-/** 拿掉「某日前要做」但那天早就過了的句子（發文時就過了的） */
-const dropPast = (text: string, date: string) => (pastDeadline(text, date) ? (text.match(/[^。！？]+[。！？]?/g) ?? []).filter((s) => !pastDeadline(s, date)).join("") : text);
+/** 「活動已於 12/29 結束」：文章就是 12/29（或更早）發的，那天還能用，不能說已經結束 */
+export function endedTooSoon(text: string, date: string): boolean {
+  const D = String.raw`((?:\d{4}\s*[-/年]\s*)?\d{1,2}\s*[-/月]\s*\d{1,2}\s*日?)`;
+  return [...text.matchAll(new RegExp(String.raw`已經?[於在]?\s*${D}\s*(?:結束|截止|到期)|${D}\s*(?:就|都)?已經?(?:結束|截止|到期)`, "g"))].some((m) => {
+    const end = endOf(m[1] ?? m[2], date);
+    return Boolean(end && end >= date);
+  });
+}
+
+/** 拿掉「某日前要做」但那天早就過了、或「已經結束」但其實還沒的句子（以發文那天為準） */
+const wrongDay = (s: string, date: string) => pastDeadline(s, date) || endedTooSoon(s, date);
+const dropPast = (text: string, date: string) => (wrongDay(text, date) ? (text.match(/[^。！？]+[。！？]?/g) ?? []).filter((s) => !wrongDay(s, date)).join("") : text);
 function noPast(layout: Block[], date: string): Block[] {
   return layout.flatMap((b): Block[] => {
     if ("items" in b) {

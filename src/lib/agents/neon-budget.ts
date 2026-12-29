@@ -1,5 +1,6 @@
 import "server-only";
 import { awakeMs, readJson, writeJson } from "../store";
+import { ROUND_HOURS } from "./pace";
 
 /**
  * Neon 免費額度（每月 100 CU-hours）預算：估計每次執行用了多少，決定下一輪最多能跑多久。
@@ -29,12 +30,12 @@ export async function recordAwake() {
 }
 
 /**
- * 每小時可以讓資料庫醒幾分鐘 → 這一輪跑幾分鐘、隔多久存一次檔。
+ * 這一輪可以讓資料庫醒幾分鐘 → 跑幾分鐘、隔多久存一次檔。
  * 開頭讀一次、結尾存一次約醒 11 分鐘；剩下的每 5.5 分鐘換一次中途存檔（中斷時少做白工）。
  */
-export function shape(awakePerHour: number): { minutes: number; saveEvery: number } {
-  if (awakePerHour < 11) return { minutes: Math.max(4, Math.min(20, Math.floor(awakePerHour * 2 - 5))), saveEvery: 60 };
-  const extra = Math.min(6, Math.floor((awakePerHour - 11) / 5.5));
+export function shape(awake: number): { minutes: number; saveEvery: number } {
+  if (awake < 11) return { minutes: Math.max(4, Math.min(20, Math.floor(awake * 2 - 5))), saveEvery: 60 };
+  const extra = Math.min(6, Math.floor((awake - 11) / 5.5));
   const minutes = 30;
   return { minutes, saveEvery: Math.max(5, Math.ceil(minutes / (extra + 1))) };
 }
@@ -48,5 +49,5 @@ export async function plannedMinutes(): Promise<{ minutes: number; saveEvery: nu
   const hoursLeft = Math.max(1, (end - now.getTime()) / 3600_000);
   const perHour = Math.max(0, TARGET - SITE_RESERVE - used) / hoursLeft; // 每小時能用的 CU-hours
   // 安靜時段結束還要再醒一次（約 6 分鐘），先扣掉
-  return { ...shape((perHour / CU) * 60 - 6), used, perHour };
+  return { ...shape(((perHour * ROUND_HOURS) / CU) * 60 - 6), used, perHour };
 }

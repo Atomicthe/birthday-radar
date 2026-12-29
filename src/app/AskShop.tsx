@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { ASK_PER_PERSON, askKey, cleanShop, type AskReply } from "@/lib/asks";
 import { local } from "@/lib/local";
 
-/** 「幫我找這家」：搜尋不到的店，登記給每小時的機器人去查。次數由伺服器照 IP 算，這裡存的只是方便看進度 */
+/** 「幫我找這家」：搜尋不到的店，登記給機器人下一輪去查。次數由伺服器照 IP 算，這裡存的只是方便看進度 */
 const KEY = "br:asks";
 type Mine = AskReply;
 const load = (): Mine[] => {
@@ -24,7 +24,7 @@ const post = async (body: object) => {
 const DONE = new Set(["found", "none", "bad"]);
 
 const say = (r: AskReply) =>
-  r.status === "wait" ? "已經排進去，通常幾個小時內有結果，難找的要一兩天。晚點再搜尋一次就看得到。"
+  r.status === "wait" ? "已經排進去，通常半天內有結果，難找的要一兩天。晚點再搜尋一次就看得到。"
   : r.status === "found" ? "找到了，已經加進網站。"
   : r.status === "none" ? `查過了：${r.note || "查不到"}。`
   : r.status === "have" ? `網站已經有這家${r.note ? `，${r.note}` : ""}。`

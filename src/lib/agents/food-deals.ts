@@ -4,6 +4,7 @@ import { isDrinkBrand, isDrinkDeal, isMixedShop, sameDealText } from "../drink-r
 import { isAlcohol, marketOf } from "../market";
 import type { Deal, DealCat } from "../deals";
 import type { Offer } from "../offers";
+import { isVague, sweepDeals, type Ended } from "./deal-sense";
 import { addDays, daysSince, findBrand, guessUntil, isDay, keyOf, type DealItem, type DrinkBrand } from "./drinks";
 import type { GeminiSession, Question } from "./gemini";
 import { CARD, dateInText, normalize, numbersIn, numbersNear, soloNames } from "./guard";
@@ -19,7 +20,7 @@ import { untilQuestion } from "./review";
  */
 
 export type FoodBrand = DrinkBrand & { cat: DealCat; /** 最近一次有優惠的日期 */ at?: string };
-export type FoodDealState = { brands: Record<string, FoodBrand>; deals: Deal[] };
+export type FoodDealState = { brands: Record<string, FoodBrand>; deals: Deal[]; /** 最近 30 天結束的（見 deal-sense.ts） */ ended?: Ended[] };
 export const emptyFoodDeals = (): FoodDealState => ({ brands: {}, deals: [] });
 
 /* ───────── 標題 ───────── */
@@ -78,6 +79,7 @@ export function guardDeal(raw: DealItem, articleText: string, day: string, today
   if (!names.some((n) => flat.includes(n) || (n.length > 4 && flat.includes(n.slice(0, 4)))) && !STORE_ALIAS.some((r) => r.test(brand) && r.test(articleText))) return { why: `品牌「${brand}」原文找不到` };
   const all = `${e.text}；${e.conditions}`;
   if (e.text.trim().length < 4) return { why: `${brand}：沒有內容` };
+  if (isVague(e.text)) return { why: `${brand}：「${e.text}」是總結句，沒有具體優惠` };
   if (CARD.test(all)) return { why: `${brand}：信用卡優惠` };
   if (/壽星|生日/.test(all)) return { why: `${brand}：壽星優惠，不放一般優惠` };
   // 飲料、超商的「29 元」「組合價 99 元」本來就是活動價，只查餐廳
@@ -227,6 +229,7 @@ export function linkFood(state: FoodDealState, offers: Offer[], keys: Iterable<s
 /** 每輪整理：過期移除、連到壽星品牌、很久沒優惠的品牌清掉（連同分店） */
 export function tidyFoodDeals(state: FoodDealState, offers: Offer[], branches: Record<string, unknown>, today: string): number {
   const before = state.deals.length;
+  sweepDeals(state, today);
   state.deals = state.deals
     .filter((d) => (d.until ?? today) >= today)
     .sort((a, b) => b.at.localeCompare(a.at) || b.src.date.localeCompare(a.src.date))

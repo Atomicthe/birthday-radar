@@ -34,6 +34,7 @@ import { reviewOffers } from "./review";
 import { processAsks } from "./asks";
 import { emptyReports, processReports, type ReportsState, type TipDecision } from "./reports";
 import { recordAwake } from "./neon-budget";
+import { ROUND_HOURS } from "./pace";
 import type { Plan } from "./governor";
 import { pingIndexNow } from "./indexnow";
 import { isAbroad, sitesFromAi, sitesFromArticles, sitesFromWikiSearch, verifySite } from "./sites";
@@ -47,7 +48,7 @@ import { dayOf, newestDay, allowedByRobots, getText, htmlToText, linksOf, parseF
 
 /**
  * 總指揮（任務佇列）：依優先順序做事，直到時間或今天的 AI 額度用完。
- * - GitHub Actions 每小時跑一次（每次最多 12 分鐘，一天下來把免費額度用完）
+ * - GitHub Actions 一天大約跑 4 輪（見 .github/workflows/agent.yml）
  * - Vercel Cron 每天跑一次短的（備援，約 3.5 分鐘）
  * 順序：① 偵察新文章 ② 讀文章（並順著「相關文章」連結找更舊的）③ 重新分類
  *      ④ 找官網（維基數據）④-2 連鎖品牌清單 → 官網壽星頁（新品牌）⑤ 讀官網壽星頁＋門市頁 ⑥ 分店地址換座標
@@ -303,17 +304,18 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     let history = history0 ?? [];
     const today = taipeiDay();
     const changes: Change[] = [];
-    // 產出追蹤：次要步驟連續 6 次執行都沒有新東西，就改成每 4 輪才跑 1 次；一有產出就恢復每輪跑（時間留給有產出的步驟）
+    // 產出追蹤：次要步驟連續 6 次執行都沒有新東西，就隔幾輪才跑 1 次；一有產出就恢復每輪跑（時間留給有產出的步驟）
     const yields = ((meta as { stepYield?: Record<string, { zeros: number; skipped: number }> }).stepYield ??= {});
     const STEP_NAME: Record<string, string> = { backfill: "回補舊文章", aiSites: "AI 推測官網", chains: "連鎖品牌", room: "包廂" };
+    const SKIP = ROUND_HOURS > 2 ? 1 : 3; // 每小時一輪時隔 3 輪；一天只有幾輪時隔 1 輪
     const shouldRun = (id: string) => {
       const y = (yields[id] ??= { zeros: 0, skipped: 0 });
-      if (y.zeros < 6 || y.skipped >= 3) {
+      if (y.zeros < 6 || y.skipped >= SKIP) {
         y.skipped = 0;
         return true;
       }
       y.skipped++;
-      log.notes.push(`${STEP_NAME[id] ?? id}：最近 ${y.zeros} 次都沒有新東西，這輪先跳過（每 4 輪試 1 次）`);
+      log.notes.push(`${STEP_NAME[id] ?? id}：最近 ${y.zeros} 次都沒有新東西，這輪先跳過（每 ${SKIP + 1} 輪試 1 次）`);
       return false;
     };
     const report = (id: string, n: number) => {
@@ -424,6 +426,11 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     ai.gapFactor = plan.gapFactor ?? 1;
     ai.paceBoost = plan.paceBoost ?? 1;
     ai.keep = plan.keep ?? 0;
+    // 今天的文章還沒寫（11 點後才寫）：中間的步驟替它留最多 5 分鐘和 Flash 額度。一天只有幾輪，錯過就要等好幾個小時
+    const articleDue = new Date(started + 8 * 3600_000).getUTCHours() >= 11 && !articles.list.some((a) => a.date === today && (a.kind === "daily" || a.kind === "followup"));
+    const tail = articleDue ? Math.min(300_000, timeBudgetMs / 4) : 0;
+    const midLeft = () => timeLeft() - tail;
+    ai.holdFlash = articleDue;
     if (plan.reasons?.length) log.notes.push(`調度員：${plan.reasons.join("；")}`);
     // ①-00 額度：每天點名一次有哪些模型、新的先考試（一天最多 4 次呼叫）
     if (runner === "github" || process.env.SCOUT === "1") log.notes.push(...(await scoutModels(ai, today, timeLeft).catch((e: Error) => [`模型點名出錯：${e.message.slice(0, 60)}`])));
@@ -806,7 +813,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     };
     // 同時讀 4 篇（4 個 Flash Lite 模型分攤；同一個網站不會同時讀兩篇）
     // 後面還有判斷門檻、葷素、找官網等步驟：留三分之一的時間（最多 5 分鐘），沒讀完的下一輪再讀
-    const reserve = Math.max(60_000, Math.min(timeBudgetMs / 3, 300_000));
+    const reserve = Math.max(60_000, Math.min(timeBudgetMs / 3, 300_000)) + tail;
     const busyHosts = new Set<string>();
     await pool(READ_WORKERS, async () => {
       while (queue.length && timeLeft() > reserve && aiLeft() && !aiBroken()) {
@@ -1002,11 +1009,11 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     }
 
     // ④-1b 「幫我找這家」：使用者搜尋不到、請網站找的店（一輪最多 6 家，先登記的先查）
-    if (timeLeft() > 180_000) {
+    if (midLeft() > 180_000) {
       try {
         const asks = await listAsks(6, "wait");
         if (asks.length) {
-          const r = await processAsks(ai, asks, offers, chains, official, today, () => timeLeft() - 60_000, () => aiPaced() && !aiBroken());
+          const r = await processAsks(ai, asks, offers, chains, official, today, () => midLeft() - 60_000, () => aiPaced() && !aiBroken());
           aiFails += r.aiFailed;
           if (r.changes.length) {
             changes.push(...r.changes);
@@ -1024,20 +1031,20 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     }
 
     // ④-2 連鎖品牌清單 → 官網壽星頁：補沒有媒體寫過的品牌（清單每週更新；每輪最多讀 CHAIN_MAX 個官網）
-    if (timeLeft() > 150_000 && shouldRun("chains")) {
+    if (midLeft() > 150_000 && shouldRun("chains")) {
       try {
         const note = await refreshChainList(chains, offers, today);
         if (note) log.notes.push(note);
-        while (timeLeft() > 120_000 && aiPaced() && !aiBroken()) {
+        while (midLeft() > 120_000 && aiPaced() && !aiBroken()) {
           const r = await classifyChains(ai, chains);
           if (r.failed) aiFails++;
           if (!r.done || r.failed) break;
         }
-        if (timeLeft() > 150_000) {
-          const n = await findChainSites(ai, chains, today, timeLeft, aiPaced() && !aiBroken());
+        if (midLeft() > 150_000) {
+          const n = await findChainSites(ai, chains, today, midLeft, aiPaced() && !aiBroken());
           if (n) log.notes.push(`連鎖品牌：找到 ${n} 個官網`);
         }
-        const r = await checkChains(ai, offers, chains, official, today, timeLeft, plan.chainMax ?? CHAIN_MAX, () => aiPaced() && !aiBroken());
+        const r = await checkChains(ai, offers, chains, official, today, midLeft, plan.chainMax ?? CHAIN_MAX, () => aiPaced() && !aiBroken());
         aiFails += r.aiFailed;
         if (r.changes.length) {
           changes.push(...r.changes);
@@ -1064,7 +1071,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     // 同時讀 3 個品牌的官網（不同網站）
     await pool(VERIFY_WORKERS, async () => {
     while (dueQ.length) {
-      if (timeLeft() < 90_000 || !aiPaced() || aiBroken() || verified++ >= (plan.verifyMax ?? 20)) break;
+      if (midLeft() < 90_000 || !aiPaced() || aiBroken() || verified++ >= (plan.verifyMax ?? 20)) break;
       const o = dueQ.shift()!;
       try {
         const r = await crawlOfficial(ai, o, offers, official, branches, today, timeLeft);
@@ -1088,7 +1095,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     const roomRun = shouldRun("room");
     let roomTried = 0;
     for (const o of offers) {
-      if (!roomRun || timeLeft() < 90_000 || roomTried >= 5) break;
+      if (!roomRun || midLeft() < 90_000 || roomTried >= 5) break;
       if (!o.website || !isFood(o) || o.party?.room) continue;
       if (o.roomAt && Date.parse(today) - Date.parse(o.roomAt) < 180 * 86400_000) continue;
       roomTried++;
@@ -1141,7 +1148,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
       if (health.audit.fixedCoords) log.notes.push(`健檢：${health.audit.fixedCoords} 個分店座標在台灣外，已清掉等重新換算`);
       health.join = joinCoverage(offers, (o) => Boolean(reqOf(o)?.member), today);
       const weekOld = !health.linkAt || (Date.parse(today) - Date.parse(health.linkAt)) / 86400_000 >= 7;
-      if (weekOld && timeLeft() > 150_000) {
+      if (weekOld && midLeft() > 150_000) {
         const r = await checkLinks(offers, official, health, today, () => timeLeft() - 90_000);
         log.notes.push(`連結檢查：${r.checked} 個${r.actions.length ? `，處理 ${r.actions.length} 個壞連結` : ""}`);
         if (r.actions.length) dirty = true;
@@ -1160,8 +1167,15 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
           const pages = (await Promise.all(a.sources.map((s) => page(s.url)))).filter((p) => p !== null);
           return verifyArticle(ai, a, pages, ownFacts(a, { offers, menus }), today, a.sources.length - pages.length);
         };
-        const r = await writeArticles(ai, { drinks, offers, menus, state: articles, today, hour, timeLeft, audit: audit0, verify });
+        const write = () => writeArticles(ai, { drinks, offers, menus, state: articles, today, hour, timeLeft, audit: audit0, verify });
+        let r = await write();
         if (r.note) log.notes.push(r.note);
+        // 這個題目沒寫成：時間夠就換下一個題目再試一次，不用等下一輪
+        if (r.note && !r.wrote && !("edited" in r) && timeLeft() > 420_000 && aiLeft() && !aiBroken()) {
+          r = await write();
+          if (r.note) log.notes.push(r.note);
+        }
+        ai.holdFlash = false;
         if (r.wrote && !r.wrote.hold) newArticles.push(r.wrote.slug);
         if ("edited" in r && r.edited) newArticles.push(r.edited);
         // 活動照片：官網撤下的拿掉、還沒有照片的再找一次
@@ -1285,7 +1299,7 @@ async function refreshPages(log: RunLog, r: PageRefresh, onSaved?: (r: PageRefre
     if (r.articles?.length) revalidateTag("articles", "max");
     if (!r.lists) return;
     if (!(await mayRevalidate())) {
-      log.notes.push("列表頁 6 小時內更新過，這次不更新（省 ISR 額度）");
+      log.notes.push("列表頁 4 小時內更新過，這次不更新（省 ISR 額度）");
       return;
     }
     revalidateTag("offers", "max");

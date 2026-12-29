@@ -3,7 +3,7 @@ import type { Row, Traffic } from "@/lib/agents/traffic";
 import type { Offer } from "@/lib/offers";
 
 /**
- * 後台「流量與觀察」：Vercel Web Analytics（GitHub Actions 每小時抓一次存進資料庫）、
+ * 後台「流量與觀察」：Vercel Web Analytics（GitHub Actions 每輪抓一次存進資料庫）、
  * 內容成長、各項免費額度。圖表單色 var(--c-chart)（已過色彩檢查），每根長條滑過有數字。
  */
 
@@ -193,7 +193,7 @@ export default function TrafficPanel({
       <h2 className="text-lg font-bold">📈 流量與觀察</h2>
       {!traffic ? (
         <p className="rounded-2xl bg-oat-200/70 p-3 text-xs">
-          還沒有流量資料：GitHub repo 的 Secrets 加上 <b>VERCEL_TOKEN</b> 之後，agent 每小時會抓一次 Vercel Web Analytics 和額度用量。
+          還沒有流量資料：GitHub repo 的 Secrets 加上 <b>VERCEL_TOKEN</b> 之後，agent 每輪會抓一次 Vercel Web Analytics 和額度用量。
         </p>
       ) : (
         <>

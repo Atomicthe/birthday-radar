@@ -3,6 +3,7 @@ import { readJson, writeJson } from "../store";
 import { dailyCap, decisionCap, QUOTA_KEY, quotaDay, quotaHour, type Usage } from "./gemini";
 import { plannedMinutes } from "./neon-budget";
 import { allowance, capacity, fitBook, plus, short, usedOf, type QuotaBook } from "./quota";
+import { ROUND_HOURS } from "./pace";
 import type { QuietLog } from "./quiet";
 
 /**
@@ -96,9 +97,9 @@ export async function makePlan(): Promise<Plan> {
     paceBoost = 0.7;
     reasons.push(`已用 ${calls} 次，超前進度 → 次要工作放慢`);
   }
-  // 對照原文還有很多頁沒查：每小時留三分之一給安靜時段
+  // 對照原文還有很多頁沒查：每輪的份量留三分之一給安靜時段
   const left = quiet?.[0]?.left ?? 1;
-  const keep = left > 0 ? Math.round((cap / 24) * 0.35) : 0;
+  const keep = left > 0 ? Math.round((cap / 24) * ROUND_HOURS * 0.35) : 0;
   if (keep) reasons.push(`留 ${keep} 次給安靜時段對照原文${quiet?.[0] ? `（還有 ${left} 頁）` : ""}`);
 
   // ④ 新增優先：待讀太多就先消化、少翻頁、少驗證
@@ -123,7 +124,7 @@ export async function makePlan(): Promise<Plan> {
 
   verifyMax = Math.round(verifyMax * MORE[level]);
   chainMax = Math.round(chainMax * MORE[level]);
-  const menuMax = Math.round(10 * MORE[level]);
+  const menuMax = Math.round(10 * MORE[level] * Math.min(2.5, ROUND_HOURS)); // 每個品牌一天看一次：輪數少，一輪就多看幾個
   if (level) reasons.push(`加班程度 ${level} → 官網 ${verifyMax} 個、連鎖品牌 ${chainMax} 個、菜單 ${menuMax} 份`);
   const off = Object.entries(book.models).filter(([, q]) => q.state === "weak" || q.state === "nofree").map(([m]) => short(m));
   if (off.length) reasons.push(`不用的模型：${off.join("、")}`);
@@ -141,7 +142,7 @@ export async function makePlan(): Promise<Plan> {
     level,
     levelDay: day,
     keep,
-    budget: { cap, used: calls, hour: allowance(cap, hour, paceBoost), decisionCap: decisionCap(book), decisions: today?.decisions ?? 0 },
+    budget: { cap, used: calls, hour: allowance(cap, hour, paceBoost, ROUND_HOURS), decisionCap: decisionCap(book), decisions: today?.decisions ?? 0 },
     reasons,
   };
   await writeJson("governor", plan).catch(() => {});

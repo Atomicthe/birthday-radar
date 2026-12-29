@@ -4,7 +4,7 @@ import type { Offer } from "../offers";
 import { readJson, readMany, tryLock, unlock, writeMany } from "../store";
 import { sendMail } from "./alert";
 import { VERIFY_V, verifyArticle, type VerifyNote } from "./article-verify";
-import { applyFindings, auditPage, AUDIT_V, emptyAudit, planAudit, trimAudit, type AuditState, type Finding } from "./audit";
+import { applyFindings, auditPage, AUDIT_V, emptyAudit, planAudit, recheckGuessed, trimAudit, type AuditState, type Finding } from "./audit";
 import { emptyDrinks, type DrinkState } from "./drinks";
 import { emptyFoodDeals, type FoodDealState } from "./food-deals";
 import { GeminiSession } from "./gemini";
@@ -102,13 +102,14 @@ export async function quietWork({ timeBudgetMs, onSaved, get, maxPages = 400 }: 
 
   const checked: Checked[] = [];
   for (const a of toVerify(d.articles.list, today).slice(0, 6)) {
-    if (timeLeft() < WRITE_UP + 60_000 || ai.remaining() <= 0) break; // 文章一定要驗，不受每小時份量限制
+    if (timeLeft() < WRITE_UP + 60_000 || ai.remaining() <= 0) break; // 文章一定要驗，不受每輪份量限制
     const pages = (await Promise.all(a.sources.map((s) => page(s.url)))).filter((p) => p !== null);
     const r = await verifyArticle(ai, a, pages, ownFacts(a, d), today, a.sources.length - pages.length);
     checked.push({ slug: a.slug, at: a.at, ...r });
   }
 
   const audit = d.audit.v === AUDIT_V ? d.audit : emptyAudit();
+  recheckGuessed(audit, [...d.drinks.deals, ...d.food.deals]);
   const queue = planAudit({ ...d, audit }, today);
   log.left = queue.length;
   const found: Finding[] = [];
@@ -149,6 +150,7 @@ export async function quietWork({ timeBudgetMs, onSaved, get, maxPages = 400 }: 
     try {
       const n = await load();
       if (n.audit.v !== AUDIT_V) n.audit = emptyAudit();
+      recheckGuessed(n.audit, [...n.drinks.deals, ...n.food.deals]);
       const minOffers = Math.floor(n.offers.length * 0.9);
       const a = applyChecks(n.articles, checked);
       const r = applyFindings(n, found, today);

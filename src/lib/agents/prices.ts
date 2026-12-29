@@ -11,7 +11,7 @@ import { allowedByRobots, getText } from "./web";
  * - 只收官方自營的商品；商城賣家、整箱、Mia C'bon 寄賣、酒類、嬰兒奶粉不收
  * - 只抄品名、規格、價格、原價和商品編號，不抄圖片和介紹
  * - 存的只有用得到的：特價的、每種常買東西最便宜的幾個、跟全聯本檔同款的
- * 資料：kv "price:<分類>"，另外存，每小時的主流程不用讀
+ * 資料：kv "price:<分類>"，另外存，主流程不用讀
  */
 export const PLAZA_CATS: { id: string; path: [string, string]; c: GroupKey }[] = [
   { id: "dairy", path: ["生鮮冷凍", "奶蛋點心食品"], c: "chill" },
@@ -124,8 +124,8 @@ export async function checkPlaza(state: MarketState, today: string, timeLeft: ()
   const read: string[] = [];
   const failed: string[] = [];
   if (!due.length || timeLeft() < 240_000) return { read, failed, left: due.length };
-  // 第一次要讀完 23 類：一輪多讀幾類；之後一輪 2 類，大約半天輪完
-  const max = due.filter((c) => !cats[c.id]?.at).length > 5 ? 6 : 2;
+  // 第一次要讀完 23 類：一輪多讀幾類；之後一輪 3 類（一天約 4 輪，兩天輪完一遍，偶爾讀不到也來得及補）
+  const max = due.filter((c) => !cats[c.id]?.at).length > 5 ? 6 : 3;
   const stop = Math.min(timeLeft() - 180_000, max * 60_000);
   const t0 = timeLeft();
   const px = state.pxmart?.until && state.pxmart.until >= today ? (state.pxmart.items ?? []) : [];

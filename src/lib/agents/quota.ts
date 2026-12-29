@@ -173,5 +173,5 @@ export function orderFor(book: QuotaBook, day: Day, job: Job, today: string, hou
   return [...lite.filter(has), ...flash.filter(spare)];
 }
 
-/** 到這個小時為止可以用掉幾次：照時間平均，最後四小時全開 */
-export const allowance = (cap: number, hour: number, boost = 1) => (lastHours(hour) ? cap : Math.min(cap, Math.floor(((cap * (hour + 1)) / 24) * boost)));
+/** 到下一輪開始前可以用掉幾次（ahead＝大約隔幾小時才有下一輪）：照時間平均，最後四小時全開 */
+export const allowance = (cap: number, hour: number, boost = 1, ahead = 1) => (lastHours(hour) ? cap : Math.min(cap, Math.floor(((cap * Math.min(24, hour + ahead)) / 24) * boost)));

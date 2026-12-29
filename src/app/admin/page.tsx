@@ -84,7 +84,7 @@ export default async function AdminPage() {
   return (
     <div className="min-w-0 space-y-5 break-words text-sm [overflow-wrap:anywhere]">
       <h1 className="text-xl font-bold">後台狀態</h1>
-      <p className="text-xs text-mute">資料庫：{storeKind() === "postgres" ? "Neon Postgres" : "本機檔案 .data/"}・自動流程：GitHub Actions（觸發後每小時一輪，最多連跑 5.5 小時）</p>
+      <p className="text-xs text-mute">資料庫：{storeKind() === "postgres" ? "Neon Postgres" : "本機檔案 .data/"}・自動流程：GitHub Actions（一天大約 4 輪，每輪約 1 小時）</p>
       {error && <p className="rounded-xl bg-red-100 p-3 text-red-800">⚠️ 資料庫讀取失敗：{error}</p>}
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">

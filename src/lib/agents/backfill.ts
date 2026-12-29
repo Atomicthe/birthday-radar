@@ -14,7 +14,7 @@ import { absorb, moveRefs, type SlugRefs } from "./quality";
  * 走平常的合併規則：比現有資料舊的只加來源，不會蓋掉後來更新的內容。
  */
 export type PackSource = { source: Source; /** 官網壽星頁的內容指紋：頁面沒變，之後就不用再花 AI 讀 */ hash?: string; offers: (Partial<Extracted> & Pick<Extracted, "brand" | "slug" | "category" | "perks">)[] };
-/** 換新的資料包時改這個（每小時的流程看到沒併過的版本才會併） */
+/** 換新的資料包時改這個（流程看到沒併過的版本才會併） */
 export const PACK_V = "2026-12-24";
 export type OfferPack = { /** 被掛在別家當別名、其實是獨立品牌的 */ own?: string[]; /** 掛錯的別名：[網址代稱, 別名]（飯店的住房優惠和館內餐廳的優惠是兩回事） */ unalias?: [string, string][]; /** 官網配錯的（同名的外國網站）：[網址代稱, 正確的網址]；還不確定正確網址的寫 ""，交給找官網 agent */ sites?: [string, string][]; /** 確認是同一家的重複品牌：[要拿掉的, 留下的]（網址代稱） */ dups?: [string, string][]; sources: PackSource[] };
 

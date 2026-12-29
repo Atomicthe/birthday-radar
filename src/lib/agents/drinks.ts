@@ -8,6 +8,7 @@ import type { Branch, Category, Offer } from "../offers";
 import { CATEGORIES, STYLES } from "../offers";
 import type { ChainState } from "./chains";
 import type { GeminiSession } from "./gemini";
+import { sweepDeals, type Ended } from "./deal-sense";
 import type { Job } from "./quota";
 import { normalize } from "./guard";
 import { OSM_BATCH, OSM_V, osmPlaces, syncBranches } from "./osm";
@@ -49,6 +50,8 @@ export type BrandNews = {
 export type DrinkState = {
   brands: Record<string, DrinkBrand>;
   deals: DrinkDeal[];
+  /** 最近 30 天結束的（見 deal-sense.ts） */
+  ended?: Ended[];
   news?: BrandNews[];
   listAt?: string;
   judged?: Record<string, boolean>; // 連鎖品牌名 → 是不是手搖飲品牌（AI 判斷過）
@@ -312,6 +315,7 @@ export function mergeNews(state: DrinkState, items: NewsItem[] = [], src: BrandN
 /** 過期的優惠移除；最多留 400 則 */
 export function expireDeals(state: DrinkState, today: string): number {
   const before = state.deals.length;
+  sweepDeals(state, today);
   state.deals = state.deals
     .filter((d) => (d.until ?? addDays(d.src.date, 10)) >= today)
     .sort((a, b) => b.at.localeCompare(a.at))

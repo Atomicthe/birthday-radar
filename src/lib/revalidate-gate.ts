@@ -3,11 +3,11 @@ import { readJson, writeJson } from "./store";
 
 /**
  * Vercel 免費方案的 ISR 寫入額度（每月 20 萬次，整個團隊共用，用完所有網站都會暫停）。
- * 每次 revalidateTag("offers") 都會讓全站約 300 頁在有人看時重新產生，所以限制最多每 6 小時一次。
+ * 每次 revalidateTag("offers") 都會讓全站約 300 頁在有人看時重新產生，所以限制最多每 4 小時一次（agent 一天約 4 輪，每輪結束更新一次）。
  * 時間沒到就記著「還欠一次」：之後的輪次就算沒有新變動，時間到了也會補上，新資料不會卡到隔天。
  */
 const KEY = "revalidated-at";
-const MIN_GAP_MS = Number(process.env.REVALIDATE_MIN_HOURS || 6) * 3600_000;
+const MIN_GAP_MS = Number(process.env.REVALIDATE_MIN_HOURS || 4) * 3600_000;
 
 export type Gate = { at: string; /** 時間沒到時略過的更新，從什麼時候開始欠的 */ owed?: string };
 

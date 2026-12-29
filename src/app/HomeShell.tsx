@@ -69,7 +69,7 @@ export default async function HomeShell({ birthday, faq, children }: { birthday:
           {birthday ? "壽星優惠" : "餐廳優惠"}，<span className="bg-gradient-to-r from-accent to-[color-mix(in_srgb,var(--c-accent)_60%,#d4a017)] bg-clip-text text-transparent">{birthday ? "先看門檻" : "先看期限"}</span>再出發
         </h1>
         <p className="max-w-2xl text-sm leading-relaxed text-mute sm:text-base">
-          每天巡十幾輪 {REACH.media.length} 個新聞與美食網站，再對照品牌官網，把散在各處的優惠整理成一頁。低消多少、幾人同行、要不要先加會員，一眼看清楚。
+          每天巡好幾輪 {REACH.media.length} 個新聞與美食網站，再對照品牌官網，把散在各處的優惠整理成一頁。低消多少、幾人同行、要不要先加會員，一眼看清楚。
         </p>
         {reach.length === 4 && (
           <dl aria-label="收錄範圍" className="grid max-w-2xl grid-cols-4 divide-x divide-oat-300/70 rounded-3xl border border-oat-300/70 bg-card py-3 text-center">

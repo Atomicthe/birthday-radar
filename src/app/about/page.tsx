@@ -53,7 +53,7 @@ export default async function AboutPage() {
 
       <Box title="🔎 資料怎麼來的">
         <ul className="space-y-3">
-          <Item icon="📰" title="每天巡十幾輪新聞和美食網站">讀各家公開的 RSS 和新聞網站地圖，找出壽星優惠、餐飲優惠的文章，由 AI 整理成品牌、優惠、條件。</Item>
+          <Item icon="📰" title="每天巡好幾輪新聞和美食網站">讀各家公開的 RSS 和新聞網站地圖，找出壽星優惠、餐飲優惠的文章，由 AI 整理成品牌、優惠、條件。</Item>
           <Item icon="🧮" title="再用規則檢查一次">品牌名稱和每一個數字都要在原文找得到，對不上就不收。同一個品牌的來源會合併在一起。</Item>
           <Item icon="🏢" title="到品牌官網核對">讀壽星、會員頁和門市頁。分店的大概位置由地址推算（© OpenStreetMap 貢獻者）。</Item>
           <Item icon="🛒" title="超市價格直接讀官網">全聯換檔就重讀，萬家福線上購物大約每 3 天讀一次，單位價格由程式換算，不經過 AI。每天記一次價錢，才說得出現在是不是比較便宜。<Link href="/market" className="whitespace-nowrap text-accent underline underline-offset-2">看超市比價</Link></Item>
@@ -62,7 +62,7 @@ export default async function AboutPage() {
       </Box>
 
       <Box id="sources" title={`🌐 查了哪些網站（${REACH.media.length + REACH.official.length} 個）`}>
-        <p><b>新聞與美食媒體 {REACH.media.length} 個</b><span className="text-mute">，每天看十幾次有沒有新文章：{REACH.media.join("、")}。</span></p>
+        <p><b>新聞與美食媒體 {REACH.media.length} 個</b><span className="text-mute">，每天看好幾次有沒有新文章：{REACH.media.join("、")}。</span></p>
         {REACH.official.length > 0 && (
           <details className="expand group rounded-2xl bg-oat-200/60">
             <summary className="flex cursor-pointer items-center justify-between gap-2 px-4 py-3">

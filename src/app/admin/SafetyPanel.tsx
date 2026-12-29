@@ -92,7 +92,7 @@ export default async function SafetyPanel({ offers }: { offers: Offer[] }) {
         ) : (
           <p className="text-xs text-mute">目前沒有。</p>
         )}
-        <p className="mt-2 text-[11px] text-mute">通過後，下一輪 agent（每小時）會放到品牌頁並更新頁面。</p>
+        <p className="mt-2 text-[11px] text-mute">通過後，下一輪 agent（幾個小時內）會放到品牌頁並更新頁面。</p>
       </section>
 
       <section className={box}>

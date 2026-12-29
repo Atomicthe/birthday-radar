@@ -4,6 +4,7 @@ import type { Deal } from "../deals";
 import type { Offer, Source } from "../offers";
 import { sameDealText } from "../drink-rules";
 import { extractDeals, guessUntil, keyOf, mergeDeals, type DealItem, type DrinkState } from "./drinks";
+import { isOneDay } from "./deal-sense";
 import { checkClaims, type Claim, type Proof } from "./evidence";
 import { extractOffers, type Extracted } from "./extract";
 import { checkDeals, linkFood, mergeFoodDeals, splitDeals, type FoodDealState } from "./food-deals";
@@ -25,7 +26,7 @@ import type { SeenEntry } from "./run";
  */
 export const AUDIT_V = 1;
 /** 查過的記號：deals＝優惠 id、offers＝「slug|網址」、second＝網址；值是查過的日期。flags＝要站長看的 */
-export type AuditState = { v: number; deals: Record<string, string>; offers: Record<string, string>; second: Record<string, string>; flags: Record<string, { at: string; n: number; text: string }>; done?: { at: string; text: string }[] };
+export type AuditState = { v: number; deals: Record<string, string>; offers: Record<string, string>; second: Record<string, string>; flags: Record<string, { at: string; n: number; text: string }>; /** 重查可疑期限做過了（recheckGuessed） */ redo?: number; done?: { at: string; text: string }[] };
 export const emptyAudit = (): AuditState => ({ v: AUDIT_V, deals: {}, offers: {}, second: {}, flags: {} });
 
 export type Work = { url: string; day?: string; site: string; why: "guess" | "deal" | "offer" | "second"; deals: Deal[]; offers: Offer[]; /** 壽星懶人包要二次細讀 */ second: boolean; /** 一般優惠的報導要二次細讀 */ readAgain: boolean };
@@ -206,6 +207,17 @@ function addMissed(d: Data, f: Finding, today: string, r: Applied, say: (t: stri
   say(`二次細讀補到優惠：${added.slice(0, 4).map((x) => `${x.brand}「${x.text.slice(0, 20)}」`).join("、")}${added.length > 4 ? `等 ${added.length} 則` : ""}`);
 }
 
+/** 期限剛好是「報導日＋10 天」、又沒標「沒寫期限」：多半是舊版系統自己掛的 */
+const selfMade = (d: Deal) => !d.guess && !d.sum && d.until === guessUntil(d.src.date, d.from ?? "");
+/** 可疑期限以前查過也再查一次（只做一輪）。讀進來、存回去之前都要做，記號才會一致 */
+export function recheckGuessed(a: AuditState, deals: Deal[]): number {
+  if ((a.redo ?? 0) >= 1) return 0;
+  a.redo = 1;
+  const list = deals.filter((d) => selfMade(d) && a.deals[d.id]);
+  for (const d of list) delete a.deals[d.id];
+  return list.length;
+}
+
 /** 一般優惠：undefined＝拿掉；原物件＝不用改 */
 export function fixDeal(d: Deal, p: Proof, today: string): Deal | undefined {
   if (!p.found) {
@@ -222,8 +234,11 @@ export function fixDeal(d: Deal, p: Proof, today: string): Deal | undefined {
     void _g;
     return { ...rest, ...limits, until: p.until };
   }
-  // 我們寫了期限、原文其實沒寫：改成「沒寫期限」，照推算的日子下架
-  if (p.end === "none" && !d.guess && d.until && !p.dated) {
+  // 只有一天的活動，報導那天已經過了
+  if (p.end === "none" && isOneDay(d, p.quote) && d.src.date < today) return undefined;
+  // 我們寫了期限、原文其實沒寫：改成「沒寫期限」，照推算的日子下架。
+  // 那天原文找得到時先不動（AI 可能漏看），除非那天根本就是系統自己加 10 天算的：剛好碰到別家的日期而已
+  if (p.end === "none" && !d.guess && d.until && (!p.dated || selfMade(d))) {
     const until = guessUntil(d.src.date, d.from ?? "");
     return until < today ? undefined : { ...d, ...limits, until, guess: true };
   }

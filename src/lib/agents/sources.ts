@@ -29,7 +29,8 @@ export const SOURCES: FeedSource[] = [
   { id: "ettoday-travel", name: "ETtoday 旅遊雲", url: "https://www.ettoday.net/rssfeed/travel.xml" },
   { id: "ettoday-life", name: "ETtoday 生活", url: "https://feeds.feedburner.com/ettoday/lifestyle" },
   { id: "cna", name: "中央社", url: "https://www.cna.com.tw/googlenewssitemap_fromremote_cfp.xml" },
-  { id: "ltn-life", name: "自由時報生活", url: "https://news.ltn.com.tw/rss/life.xml" },
+  // 2026-12-29：生活 RSS 只有最近 3 小時，兩輪之間會漏；改讀 robots.txt 上寫的網站地圖（最近 1,000 篇、約 30 小時）
+  { id: "ltn-life", name: "自由時報", url: "https://news.ltn.com.tw/sitemap.xml" },
   // 2026-12-23：原本的生活 RSS 變成空的，改用 robots.txt 公開的新聞 sitemap
   { id: "udn-life", name: "聯合新聞網", url: "https://udn.com/sitemap/gnews/2", index: 2 },
   { id: "mirrormedia", name: "鏡週刊", url: "https://www.mirrormedia.mg/rss/rss.xml" },

@@ -1,7 +1,7 @@
 // 文章有沒有內容：2026-12-25 上線了一篇每個小標底下都是空話的文章，之後不能再發生
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { brandsIn, factCount, fillThin, hasFix, hollow, pastDeadline, readable, rebuild, sectionsOf, textOf, thinHeads, withFixes } from "../src/lib/article-check";
+import { brandsIn, endedTooSoon, factCount, fillThin, hasFix, hollow, pastDeadline, readable, rebuild, sectionsOf, textOf, thinHeads, withFixes } from "../src/lib/article-check";
 import { advanceBy, fixBlock, sourcesIn, type Article, type Block } from "../src/lib/agents/writer";
 import pack from "../src/data/articles.json";
 
@@ -73,6 +73,10 @@ test("發文時就過了的截止日，不能寫成還來得及；跨年的不�
   assert.equal(pastDeadline("12/31 前入會", "2026-12-24"), false);
   assert.equal(pastDeadline("1/5 前可以換", "2026-12-24"), false);
   assert.equal(pastDeadline("12/24 前", "2026-12-24"), false, "當天還來得及");
+  assert.equal(endedTooSoon("滿千送 15 星活動已於 12/29 結束，別跑錯囉。", "2026-12-29"), true, "當天還能用，不能說結束了");
+  assert.equal(endedTooSoon("12/31 已經截止", "2026-12-29"), true);
+  assert.equal(endedTooSoon("99 元優惠已於 12/28 結束", "2026-12-29"), false);
+  assert.equal(endedTooSoon("優惠到 12/31 結束", "2026-12-29"), false, "沒說已經結束");
   assert.deepEqual(advanceBy({ kind: "prevMonthDay", day: 20 }, "2027-01", "2026-12-24"), { by: "2026-12-20", past: true });
   assert.deepEqual(advanceBy({ kind: "beforeMonth" }, "2027-01", "2026-12-24"), { by: "2026-12-31" });
   assert.deepEqual(advanceBy({ kind: "daysBefore" }, "2027-01", "2026-12-24"), {});

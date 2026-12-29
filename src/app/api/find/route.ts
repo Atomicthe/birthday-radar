@@ -5,7 +5,7 @@ import { addAsk, asksOf, type Ask } from "@/lib/store";
 import { limiter, sameOrigin, taipeiDay, whoOf } from "@/lib/who";
 
 /**
- * 「幫我找這家」：搜尋不到的店，請每小時的 agent 去找官網、讀壽星優惠。
+ * 「幫我找這家」：搜尋不到的店，請下一輪的 agent 去找官網、讀壽星優惠。
  * - 這裡只登記，不叫 AI（AI 額度由 agent 排隊用）
  * - 每人每天 3 家：照 IP 算、記在資料庫，開無痕或換瀏覽器不會多出次數（不存 IP，見 who.ts）
  * - 不佔次數：網站本來就有的、已經有人請網站找過的、明顯不是店名的

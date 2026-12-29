@@ -134,7 +134,7 @@ const deps = (n: number, over: object = {}) => ({
   write: (async () => {}) as never,
   ...over,
 });
-test("一輪讀幾類：第一次 6 類、之後 2 類；3 天內不重讀；突然少一半先留舊的", async () => {
+test("一輪讀幾類：第一次 6 類、之後 3 類；3 天內不重讀；突然少一半先留舊的", async () => {
   const time = () => 9e9;
   const s: MarketState = {};
   assert.equal((await checkPlaza(s, T, time, deps(20))).read.length, 6);
@@ -143,7 +143,7 @@ test("一輪讀幾類：第一次 6 類、之後 2 類；3 天內不重讀；突
   assert.deepEqual(await checkPlaza(s, "2026-12-26", time, deps(20)), { read: [], failed: [], left: 0 });
   const r = await checkPlaza(s, "2026-12-27", time, deps(6));
   assert.equal(r.read.length, 0);
-  assert.equal(r.failed.length, 2);
+  assert.equal(r.failed.length, 3);
   assert.equal(s.plaza!.cats![PLAZA_CATS[0].id].at, T);
   // 時間不夠、網站不准讀：都不讀
   assert.equal((await checkPlaza({}, T, () => 60_000, deps(20))).read.length, 0);

@@ -141,6 +141,17 @@ describe("整篇驗證", () => {
     const a = { date: "2026-12-28", sections: [], layout: [{ t: "h", text: "只有 3 家" }, { t: "list", items: ["每家店只有 50 杯，換完為止", "出門前先看看營業時間喔", "優惠到 1/5，每人限購 2 組"] }] } as unknown as Parameters<typeof factLines>[0];
     assert.deepEqual(factLines(a), ["每家店只有 50 杯，換完為止"]);
   });
+  it("摘要說還有、其實結束了：正反都這樣說才重寫；只有一邊說就不動", async () => {
+    const a = art([{ t: "h", text: "☕ 熱拿鐵" }, { t: "deals", deals: [deal("熱拿鐵", "第二杯半價", "到 12/31")] }], { desc: "特大杯 99 元優惠持續中" });
+    const one: Item[] = [{ id: "1_0", found: "yes", quote: "熱拿鐵第二杯半價到12月31日", ends: "12月31日" }];
+    const head = { title: "熱拿鐵第二杯半價", desc: "到 12/31", headline: "第二杯半價", sub: "" };
+    const go = (y: number, n: number) => verifyArticle(fake(one, { y0: 0.9, n0: 0.1, y1: y, n1: n, n2: 0.1 }, head), a, [page(src)], "", "2026-12-28");
+    const bad = await go(0.05, 0.95);
+    assert.deepEqual([bad.check.state, bad.article.desc], ["fixed", "到 12/31"]);
+    assert.ok(bad.check.notes.some((x) => x.includes("已經結束")));
+    assert.equal((await go(0.05, 0.4)).article.desc, a.desc);
+    assert.equal((await go(0.6, 0.95)).article.desc, a.desc);
+  });
   it("標題有錯：重寫；重寫出現原文沒有的數字就先不發", async () => {
     const a = art(base().layout!, { title: "珍珠奶茶買一送一到 1/6" });
     const v = { f0: 0.95, "u0_2027-01-06": 0.02 };

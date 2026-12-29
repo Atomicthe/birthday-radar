@@ -13,10 +13,10 @@ import type { Article, Block, Deal } from "./writer";
  * 文章驗證員（第二道防線）：寫好的文章，每一張優惠卡、內文每一句寫到事實的話，都回新聞原文對一次。
  * 寫稿時的查核只比對「餵給 AI 的資料」；資料本身抄錯，它看不出來（2026-12-28 三篇文章的期限就這樣寫錯）。
  * - 原文沒寫結束日 → 日期拿掉；原文是別天 → 改成原文的；文章發出時已經結束、或原文根本沒寫 → 整張卡拿掉
- * - 標題、摘要寫到錯的日期 → 用查證過的內容重寫
+ * - 標題、摘要寫到錯的日期、或把已經結束的寫成還在進行 → 用查證過的內容重寫
  * - 拿掉太多、或剩下的撐不起一篇 → 先不發，寄信給站長
  */
-export const VERIFY_V = 1;
+export const VERIFY_V = 2; // 2：標題、摘要也查「還在不在進行」（2026-12-29）
 export type VerifyNote = { v: number; at: string; state: "pass" | "fixed" | "hold" | "nosource"; ok: number; notes: string[]; tries?: number };
 
 const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
@@ -214,6 +214,26 @@ async function badLines(ai: Pick<GeminiSession, "json" | "decide">, a: Article, 
   return new Set(low.filter((c) => bad.has(c.id)).map((c) => c.text));
 }
 
+/**
+ * 標題、摘要、封面沒寫日期，卻說某個優惠還有：文章發出那天真的還能用嗎？
+ * （2026-12-29：「特大杯99元優惠持續中」，原文寫 12/28 最後一天。）
+ * 正著問、反著問都說有問題才算；算了也只是用查證過的內容重寫，不會拿掉優惠。
+ */
+export async function staleHead(ai: Pick<GeminiSession, "decide">, a: Article, pages: Page[]): Promise<Set<string>> {
+  const news = pages.filter((p) => p.url);
+  const lines = [...new Set([a.title, a.desc, a.cover.headline, a.cover.sub])].filter((s) => s && /優惠|買.送|半價|免費|特價|折|元/.test(s) && !datesIn(s, a.date).length);
+  if (!lines.length || !news.length) return new Set();
+  const brands = a.brands.map((b) => ({ id: "", brand: b.name, text: "" }));
+  const each = Math.floor(36_000 / news.length);
+  const all = news.map((p) => `【${p.day} 的報導】\n${p.text.length <= each ? newsDays(p.text, p.day) : focus(newsDays(p.text, p.day), brands, each / 2).slice(0, each)}`).join("\n\n");
+  const day = `${Number(a.date.slice(5, 7))} 月 ${Number(a.date.slice(8))} 日`;
+  const ans = await ai.decide(all, Object.fromEntries(lines.flatMap((s, i) => [
+    [`y${i}`, { type: "noul" as const, instructions: `有一篇 ${day} 發出的文章寫：「${s}」。照上面的報導，這句話提到的每一個優惠，在 ${day} 當天都還能用嗎？` }],
+    [`n${i}`, { type: "noul" as const, instructions: `有一篇 ${day} 發出的文章寫：「${s}」。照上面的報導，這句話提到的優惠裡，有沒有哪一個在 ${day} 之前就已經結束了（最後一天早於 ${day}）？` }],
+  ])));
+  return new Set(lines.filter((_, i) => (ans?.[`y${i}`]?.noul ?? 1) <= 0.3 && (ans?.[`n${i}`]?.noul ?? 0) >= 0.7));
+}
+
 /** 判斷模型給低分的，請閱讀模型回原文找根據；兩邊都說沒有才算（有一邊找得到、或沒有結論，就留著） */
 async function unproven(ai: Pick<GeminiSession, "json" | "decide">, low: Claim[], pages: Page[]): Promise<Set<string>> {
   if (!low.length) return new Set();
@@ -284,9 +304,10 @@ export async function verifyArticle(ai: Pick<GeminiSession, "json" | "decide">, 
   const wrongNotes = missing ? new Set<string>() : await badNotes(ai, slots.filter((_, i) => verdicts[i].act !== "drop"), all);
   const lines = missing ? { dates: new Set<string>(), ask: [] } : dateLines(a, pages, known);
   const wrongText = missing ? new Set<string>() : await badLines(ai, a, all, lines.ask, factLines(a));
-  const r = applyVerdicts(a, verdicts, lines.dates, wrongText, wrongNotes);
+  const stale = missing ? new Set<string>() : await staleHead(ai, a, all);
+  const r = applyVerdicts(a, verdicts, lines.dates, new Set([...wrongText, ...stale]), wrongNotes);
   const ok = verdicts.filter((v) => v.act === "keep").length;
-  const notes = [...r.notes, ...slots.filter((s) => wrongNotes.has(s.claim.id)).map((s) => `「${s.deal.name}」的補充「${s.deal.note}」沒有根據`), ...[...lines.dates].map((d) => `原文找不到 ${md(d)}`), ...[...wrongText].map((s) => `${lines.ask.includes(s) ? "日期對不上" : "原文沒有根據，拿掉"}：「${s.slice(0, 40)}」`)];
+  const notes = [...r.notes, ...slots.filter((s) => wrongNotes.has(s.claim.id)).map((s) => `「${s.deal.name}」的補充「${s.deal.note}」沒有根據`), ...[...lines.dates].map((d) => `原文找不到 ${md(d)}`), ...[...stale].map((s) => `有優惠已經結束：「${s.slice(0, 40)}」`), ...[...wrongText].map((s) => `${lines.ask.includes(s) ? "日期對不上" : "原文沒有根據，拿掉"}：「${s.slice(0, 40)}」`)];
   if (!notes.length) return done("pass", ok, missing ? [`${missing} 頁原文打不開，內文的句子沒查`] : []);
   const left = slots.length - r.dropped;
   if (slots.length && (left < 1 || r.dropped * 2 > slots.length)) return done("hold", ok, [`${slots.length} 個優惠有 ${r.dropped} 個對不上`, ...notes]);

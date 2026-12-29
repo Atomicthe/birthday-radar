@@ -1,15 +1,15 @@
 # 每日 agent：讀新文章、回補舊文章、重新分類、讀官網壽星頁與門市頁、分店換座標
 # 目標是把 Gemini 免費額度用完（Flash Lite 約 1,000 次／天）。
-# 每小時跑一次：新文章約 1 小時內收錄，Gemini 免費額度分散到全天用完。
-# 每輪最多跑幾分鐘由 Neon 預算自動決定（目標每月用八成 = 80 CU-hours，4～45 分鐘）；沒事做會提早結束。
-# GitHub 排程常被略過（實測 3～6 小時才觸發一次），所以觸發後在同一個工作裡每小時跑一輪，一次跑 6 輪（約 5 個多小時）；
+# 一天大約跑 4 輪、合計約 4 小時：一輪最多 30 分鐘更新資料（實際幾分鐘由 Neon 預算決定），再最多 25 分鐘回原文對照。
+# GitHub 排程常被略過（實測一天觸發 5 次左右），所以觸發時間設得密，由「夠久了嗎」那一步控制：跑完至少休息 REST_HOURS 小時。
+# 想多跑一點：把 LOOP_HOURS 改成 1.9（一次連跑 2 輪，一天約 8 小時），ROUND_HOURS 改成 3。
 # 同一時間只會跑一個，下一次觸發會排隊等。（Vercel Cron 備援已拿掉，要手動跑可用 /api/refresh。）
-# ⚠️ repo 是私人時，每次最多跑 6 分鐘（私人 repo 每月只有 2,000 分鐘，小說家優先，這裡約用 200 分鐘）；改成公開後免費無限，會跑到額度用完。
+# ⚠️ repo 是私人時，每次最多跑 6 分鐘（私人 repo 每月只有 2,000 分鐘，小說家優先，這裡約用 200 分鐘）。
 name: daily-agent
 
 on:
   schedule:
-    - cron: "17 * * * *" # 每小時第 17、47 分（避開整點尖峰）。多給一個時間，被略過的機會比較小；同時只會跑一個
+    - cron: "17 * * * *" # 每小時第 17、47 分（避開整點尖峰）。設得密是因為多半會被略過；太早觸發的，下面會直接結束
     - cron: "47 * * * *"
   workflow_dispatch:
     inputs:
@@ -32,20 +32,35 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read # 查上一次什麼時候跑完
 
 jobs:
   agent:
     runs-on: ubuntu-latest
-    timeout-minutes: 358 # GitHub 上限 360。排程：每小時一輪、共 6 輪；每輪 4～30 分鐘（依 Neon 預算），剩下的空檔用免費額度對照原文
+    timeout-minutes: 130 # 正常一輪約 1 小時
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: 離上一次跑完夠久了嗎（手動執行不檢查）
+        id: due
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REST_HOURS: "3"
+        run: node scripts/due.mts
+      - uses: actions/setup-node@v4
+        if: steps.due.outputs.go != '0'
+        with:
+          node-version: 24
           cache: npm
       - run: npm ci --no-audit --no-fund
+        if: steps.due.outputs.go != '0'
       - name: 決定執行時間（私人 repo 只跑 6 分鐘）
         id: budget
+        if: steps.due.outputs.go != '0'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -53,13 +68,14 @@ jobs:
         run: |
           private=$(gh api "repos/$REPO" --jq .private)
           want="$WANT"
-          # 只接受數字，最多 320 分鐘
+          # 只接受數字，最多 60 分鐘
           case "$want" in auto) ;; ''|*[!0-9]*) want=auto;; esac
-          if [ "$want" != auto ] && [ "$want" -gt 320 ]; then want=320; fi
+          if [ "$want" != auto ] && [ "$want" -gt 60 ]; then want=60; fi
           if [ "$private" = "true" ]; then want=6; fi
           echo "minutes=$want" >> "$GITHUB_OUTPUT"
           echo "private=$private, 這次最多跑 $want 分鐘"
-      - name: 執行 agent
+      - name: 執行 agent # 名字要跟 scripts/due.mts 的 STEP 一樣
+        if: steps.due.outputs.go != '0'
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -81,8 +97,10 @@ jobs:
           RENDER_JS: "1"
           # 備份加密金鑰（沒設就用 CRON_SECRET）
           BACKUP_KEY: ${{ secrets.BACKUP_KEY }}
-          # 排程觸發：在同一個工作裡每小時跑一輪；最後一輪要留 50 分鐘，5.9 小時剛好 6 輪。手動只跑一輪
-          LOOP_HOURS: ${{ github.event_name == 'schedule' && '5.9' || '0' }}
+          # 觸發一次跑一輪；ROUND_HOURS＝兩輪大約隔幾小時，額度和資料庫的份量照這個算
+          LOOP_HOURS: "0"
+          ROUND_HOURS: "5"
+          QUIET_MINUTES: "25"
         run: node --conditions=react-server --import tsx scripts/agent.mts
       # 加密備份檔（一天一個）：GitHub → Actions → 這次執行 → Artifacts 下載；保留 30 天。還原見 scripts/restore.mts
       - name: 上傳加密備份
