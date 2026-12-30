@@ -9,8 +9,10 @@ import { dedupeDeals } from "./deal-dedupe";
 import { isDrinkBrand, isDrinkDeal, sameDealText, searchKey } from "./drink-rules";
 import { hotKinds } from "./hot";
 import { bookDeals, isAlcohol, marketByKey, marketOf, type MarketBook, type MarketItem } from "./market";
+import { createHash } from "node:crypto";
 import { unstable_cache } from "next/cache";
 import { cache } from "react";
+import fixes from "@/data/articles.json";
 import { readable } from "./article-check";
 import { dealEnds, fixArticleDays, lastEnd } from "./article-dates";
 import { normalizeOffer, relatedTo, unifyGroups } from "./normalize";
@@ -306,6 +308,8 @@ async function loadArticles(): Promise<import("./agents/writer").Article[]> {
     throw e;
   }
 }
+/** 這層快取重新部署也不會清掉：articles.json（人工改寫、選好的照片）一有變動，版本號就跟著變，不用記得手動換 */
+const FIXES = createHash("sha1").update(JSON.stringify(fixes)).digest("hex").slice(0, 8);
 /** 列表用（不含內文） */
 export const getArticleCards = unstable_cache(
   async (): Promise<ArticleCard[]> => (await loadArticles()).map((a) => {
@@ -315,11 +319,11 @@ export const getArticleCards = unstable_cache(
       const points = a.layout?.flatMap((b) => (b.t === "tldr" ? b.items : [])) ?? [];
       return { slug, kind, title, desc: fullDesc(desc, points, title), date, cover, ...(image && { image }), ...(prev && { prev }), ...(end && { end }) };
     }),
-  ["article-cards-v6"],
+  ["article-cards-v6", FIXES],
   { revalidate: 604800, tags: ["articles"] },
 );
 export const getArticle = (slug: string) =>
-  unstable_cache(async () => (await loadArticles()).find((a) => a.slug === slug) ?? null, ["article-v5", slug], { revalidate: 604800, tags: ["articles"] })();
+  unstable_cache(async () => (await loadArticles()).find((a) => a.slug === slug) ?? null, ["article-v5", FIXES, slug], { revalidate: 604800, tags: ["articles"] })();
 
 /** 超市・超商官網的本檔資料（酒類已在 agent 濾掉），以及只拿來比價的平常價 */
 async function loadMarket(): Promise<{ books: MarketBook[]; more: MarketItem[]; hot?: string[] }> {
