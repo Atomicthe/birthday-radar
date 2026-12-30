@@ -1,7 +1,7 @@
 import { Fragment } from "react";
 import type { Article, ArticleImage, Block } from "@/lib/agents/writer";
 import { endOf, isUntil, md, rawParts } from "@/lib/article-dates";
-import { bodyPhotos } from "@/lib/article-photo";
+import { bodyPhotos, type Deal } from "@/lib/article-photo";
 import { splitEmoji } from "@/lib/share";
 import { UntilTag } from "./Ended";
 import Photo, { EmojiTile } from "./Photo";
@@ -53,7 +53,38 @@ function Items({ items, fallback = "✅" }: { items: string[]; fallback?: string
   );
 }
 
-function BlockView({ b, id, date }: { b: Block; id: string; date: string }) {
+/** 優惠卡。有活動照片的佔一整排：手機圖在上，寬一點的螢幕圖在左 */
+function DealCard({ d, date, photo, wide, head, tone }: { d: Deal; date: string; photo?: ArticleImage; /** 落單的那張：佔滿一整排，旁邊不留空格 */ wide: boolean; head: string; tone: [string, string] }) {
+  const text = (
+    <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+      <p className="text-xs text-mute">{d.name}</p>
+      <p className="text-lg font-extrabold leading-snug text-accent">{md(d.offer)}</p>
+      {(d.until || d.tags.length > 0) && (
+        <div className="flex flex-wrap gap-1.5">
+          {d.until && <UntilTag text={/^\d/.test(d.until) && !/[～起後]|開賣|開始|上市/.test(d.until) ? `到 ${md(d.until)}` : md(d.until)} end={endOf(d.until, date)} />}
+          {d.tags.map((t) => (
+            <Tag key={t}>{t}</Tag>
+          ))}
+        </div>
+      )}
+      {d.note && <p className="text-xs leading-relaxed text-mute">{md(d.note)}</p>}
+    </div>
+  );
+  const box = "rounded-2xl border border-oat-300/70 bg-card p-3.5 shadow-[0_1px_2px_rgb(0_0_0/0.04)]";
+  if (!photo) return <div className={`flex ${wide ? "sm:col-span-2" : ""} ${box}`}>{text}</div>;
+  return (
+    <div className={`flex flex-col gap-3 sm:col-span-2 sm:flex-row sm:items-center sm:gap-4 ${box}`}>
+      <div className="sm:w-[46%] sm:shrink-0">
+        <Photo img={photo} box={1.64} caption="short" className="rounded-xl">
+          <EmojiTile emoji={splitEmoji(d.name).icon ?? headIcon(head)} tone={tone} />
+        </Photo>
+      </div>
+      {text}
+    </div>
+  );
+}
+
+function BlockView({ b, id, date, cards, head, tone }: { b: Block; id: string; date: string; cards: Map<Deal, ArticleImage>; head: string; tone: [string, string] }) {
   switch (b.t) {
     case "tldr":
       return (
@@ -76,26 +107,17 @@ function BlockView({ b, id, date }: { b: Block; id: string; date: string }) {
       return <H text={b.text} id={id} />;
     case "p":
       return <p className="leading-relaxed">{md(b.text)}</p>;
-    case "deals":
+    case "deals": {
+      const plain = b.deals.filter((d) => !cards.has(d));
+      const last = plain.length % 2 ? plain.at(-1) : undefined;
       return (
-        <div className="grid gap-2.5 sm:grid-cols-2">
+        <div className="grid grid-flow-dense gap-2.5 sm:grid-cols-2">
           {b.deals.map((d) => (
-            <div key={d.name + d.offer} className="flex flex-col gap-1.5 rounded-2xl border border-oat-300/70 bg-card p-3.5 shadow-[0_1px_2px_rgb(0_0_0/0.04)]">
-              <p className="text-xs text-mute">{d.name}</p>
-              <p className="text-lg font-extrabold leading-snug text-accent">{md(d.offer)}</p>
-              {(d.until || d.tags.length > 0) && (
-                <div className="flex flex-wrap gap-1.5">
-                  {d.until && <UntilTag text={/^\d/.test(d.until) && !/[～起後]|開賣|開始|上市/.test(d.until) ? `到 ${md(d.until)}` : md(d.until)} end={endOf(d.until, date)} />}
-                  {d.tags.map((t) => (
-                    <Tag key={t}>{t}</Tag>
-                  ))}
-                </div>
-              )}
-              {d.note && <p className="text-xs leading-relaxed text-mute">{md(d.note)}</p>}
-            </div>
+            <DealCard key={d.name + d.offer} d={d} date={date} photo={cards.get(d)} wide={d === last} head={head} tone={tone} />
           ))}
         </div>
       );
+    }
     case "steps":
       return (
         <ol className="space-y-2">
@@ -159,7 +181,7 @@ function SectionPhotos({ list, head, tone }: { list?: ArticleImage[]; head: stri
 }
 
 export default function ArticleBody({ a, tone }: { a: Pick<Article, "date" | "sections" | "layout" | "image" | "photos">; tone: [string, string] }) {
-  const photos = bodyPhotos(a);
+  const { cards, sections: photos } = bodyPhotos(a);
   if (a.layout?.length) {
     const heads = a.layout.flatMap((b) => (b.t === "h" ? [b.text] : []));
     let h = 0;
@@ -168,7 +190,7 @@ export default function ArticleBody({ a, tone }: { a: Pick<Article, "date" | "se
       <div className="space-y-3.5">
         {a.layout.map((b, n) => {
           const id = b.t === "h" ? `s${h++}` : "";
-          const view = <BlockView key={n} b={b} id={id} date={a.date} />;
+          const view = <BlockView key={n} b={b} id={id} date={a.date} cards={cards} head={heads[h - 1] ?? ""} tone={tone} />;
           // 重點之後放目錄（3 段以上才放）
           if (n === 0 && b.t === "tldr" && heads.length >= 3)
             return (

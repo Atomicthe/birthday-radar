@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { imageInfo } from "../src/lib/image-size";
 import { bodyPhotos, clues, shared } from "../src/lib/article-photo";
-import { matchShots, pageImages, pagesFor, photoItems, photoRound, urlDay, type Seen } from "../src/lib/agents/article-photos";
+import { confirmPairs, judgePhoto, matchShots, mergePhotos, pageImages, pagesFor, photoItems, photoRound, urlDay, wantsMore, type Seen, type Verdict } from "../src/lib/agents/article-photos";
 import { tidyUntil, endOf } from "../src/lib/article-dates";
 import type { Article, ArticleImage, Block } from "../src/lib/agents/writer";
 import pack from "../src/data/articles.json";
@@ -98,11 +98,90 @@ test("配對：AI 讀對字但編號填錯時，用圖上的字補救；像兩�
   assert.deepEqual(one("草莓巴西莓千層 雪人棉花糖可可"), [], "一張圖講兩樣東西就不猜");
 });
 
-test("照片放在講那個優惠的段落；封面那張不重複、對不到的不硬塞", () => {
-  const layout: Block[] = [{ t: "tldr", items: ["x"] }, { t: "h", text: "☕ 咖啡" }, { t: "deals", deals: [deal("大杯冠軍美式")] }, { t: "h", text: "🍓 新品和草莓季" }, { t: "deals", deals: [deal("草莓千層")] }];
+test("照片放進講那個優惠的卡片；沒有卡片的放在段落；封面那張不重複、對不到的不硬塞", () => {
+  const cola = deal("大杯冠軍美式"), cake = deal("草莓千層");
+  const layout: Block[] = [{ t: "tldr", items: ["x"] }, { t: "h", text: "☕ 咖啡" }, { t: "deals", deals: [cola] }, { t: "h", text: "🍓 新品和草莓季" }, { t: "deals", deals: [cake] }, { t: "list", items: ["🍓 莓果可頌：買新品多送 3 顆星"] }];
   const lead = img({ url: "https://a.test/lead.jpg", about: "大杯冠軍美式" });
-  const m = bodyPhotos({ image: lead, photos: [lead, img({ url: "b", about: "新品和草莓季" }), img({ url: "c", about: "大杯冠軍美式" }), img({ url: "d", about: "完全無關的東西" })], layout, sections: [] });
-  assert.deepEqual([...m].map(([k, v]) => [k, v.map((x) => x.url)]), [[1, ["b"]], [0, ["c"]]]);
+  const m = bodyPhotos({ image: lead, photos: [lead, img({ url: "b", about: "新品和草莓季" }), img({ url: "c", about: "大杯冠軍美式" }), img({ url: "d", about: "完全無關的東西" }), img({ url: "e", about: "買新品多送 3 顆星" })], layout, sections: [] });
+  assert.deepEqual([...m.cards].map(([d, p]) => [d.name, p.url]), [["大杯冠軍美式", "c"]]);
+  assert.deepEqual([...m.sections].map(([k, v]) => [k, v.map((x) => x.url)]), [[1, ["b", "e"]]]);
+});
+
+test("一張優惠卡最多一張照片：第二張改放在那一段", () => {
+  const layout: Block[] = [{ t: "h", text: "🍫 新品" }, { t: "deals", deals: [deal("GODIVA 開心果風味黑巧克力飲")] }];
+  const m = bodyPhotos({ photos: [img({ url: "a", about: "GODIVA 開心果風味黑巧克力飲" }), img({ url: "b", about: "GODIVA 開心果風味黑巧克力飲" })], layout, sections: [] });
+  assert.deepEqual([...m.cards.values()].map((p) => p.url), ["a"]);
+  assert.deepEqual(m.sections.get(0)?.map((p) => p.url), ["b"]);
+});
+
+test("餐點照：很多家的文章才用、只配還沒有圖的那一家、圖上有價錢或折扣的不算", () => {
+  const names = ["牛角日本燒肉", "原燒"];
+  const items = photoItems({ title: "1月壽星必看", layout: [{ t: "h", text: "燒肉" }, { t: "deals", deals: [deal("牛角日本燒肉", "8 折"), deal("原燒", "套餐 85 折")] }], sections: [] });
+  const go = (s: Seen[], brands = names) => matchShots([shot("", "牛角日本燒肉"), shot("", "牛角日本燒肉"), shot("", "原燒")], items, s, "2026-12-24", brands);
+  assert.deepEqual(go([seen(1, 0, "", { dish: true }), seen(2, 0, "", { dish: true }), seen(3, 0, "", { dish: true })]), [{ shot: 0, item: 0, dish: true }, { shot: 2, item: 1, dish: true }], "一家一張");
+  assert.deepEqual(go([seen(1, 0, "任您吃 699 元起", { dish: true })]), []);
+  assert.deepEqual(go([seen(1, 0, "", { dish: true, ban: true })]), []);
+  assert.deepEqual(go([seen(1, 0, "")]), [], "不是餐點照也對不到活動");
+  assert.deepEqual(go([seen(1, 0, "", { dish: true })], ["牛角日本燒肉"]), [], "只講一家的文章不用");
+});
+
+const say = (fit: number[], more: Partial<Verdict> = {}): Verdict => ({ fit, dish: 0, ban: 0, over: 0, ...more });
+test("是非判斷：說不對的拿掉、過期和廣告不用、漏掉的補上；沒有結果就維持原樣", () => {
+  const items = photoItems({ title: "星巴克優惠", layout: [{ t: "h", text: "飲品" }, { t: "deals", deals: [deal("草莓星冰樂"), deal("紫耀那堤"), deal("巧克力餅乾")] }], sections: [] });
+  const shots = [shot(), shot(), shot()];
+  const none = [seen(1, 0, ""), seen(2, 0, ""), seen(3, 0, "")];
+  const go = (pairs: Parameters<typeof confirmPairs>[0], v: (Verdict | null)[], s = none) => confirmPairs(pairs, v, shots, items, s, "2026-12-28", ["星巴克"]);
+  const first = [{ shot: 0, item: 0 }];
+  assert.deepEqual(go(first, [say([0.9, 0, 0, 0]), null, null]), first);
+  assert.deepEqual(go(first, [say([0.1, 0, 0, 0]), null, null]), [], "說不是就拿掉");
+  assert.deepEqual(go(first, [say([0.1, 0.9, 0, 0]), null, null]), [{ shot: 0, item: 1 }], "其實是在講另一項：換過去");
+  assert.deepEqual(go(first, [say([0.9, 0, 0, 0], { over: 0.9 }), null, null]), [], "圖上寫的期限已經過了");
+  assert.deepEqual(go(first, [say([0.9, 0, 0, 0], { ban: 0.9 }), null, null]), []);
+  assert.deepEqual(go(first, [null, null, null]), first, "額度用完或連不上：前面兩關查過的照用");
+  assert.deepEqual(go([], [say([0, 0, 0, 0]), say([0.5, 0, 0, 0]), say([0, 0, 0.8, 0])]), [{ shot: 2, item: 2 }], "補上要更有把握");
+  assert.deepEqual(go([], [say([0, 0.9, 0, 0]), null, null], [seen(1, 0, "", { until: "12/20" })]), [], "看圖的模型讀到已經結束，也不補");
+  assert.deepEqual(go([], [say([0, 0, 0, 0.99]), null, null]), [], "整篇主題只認同一個月的壽星禮");
+});
+
+test("是非判斷：很多家的文章不會把甲的圖配給乙；活動圖先配，餐點照最後才補", () => {
+  const names = ["牛角日本燒肉", "原燒"];
+  const items = photoItems({ title: "1月壽星必看", layout: [{ t: "h", text: "燒肉" }, { t: "deals", deals: [deal("牛角日本燒肉", "8 折"), deal("原燒", "套餐 85 折")] }], sections: [] });
+  const shots = [shot("", "牛角日本燒肉"), shot("", "原燒"), shot("", "原燒"), shot("1月份壽星專屬生日禮", "原燒")];
+  const s = shots.map((_, i) => seen(i + 1, 0, ""));
+  const go = (pairs: Parameters<typeof confirmPairs>[0], v: (Verdict | null)[]) => confirmPairs(pairs, v, shots, items, s, "2026-12-24", names);
+  assert.deepEqual(go([], [say([0, 0.99, 0]), null, null, null]), [], "牛角的圖不能配原燒");
+  assert.deepEqual(go([{ shot: 1, item: 1, dish: true }], [null, say([0, 0.1, 0], { dish: 0.9 }), say([0, 0.7, 0]), null]), [{ shot: 2, item: 1 }], "有活動圖就不用餐點照");
+  assert.deepEqual(go([], [say([0.1, 0, 0], { dish: 0.95 }), say([0, 0.1, 0], { dish: 0.7 }), null, say([0, 0, 0.99])]), [{ shot: 0, item: 0, dish: true }, { shot: 3, item: 2 }]);
+  assert.deepEqual(go([{ shot: 1, item: 1, dish: true }], [null, say([0, 0, 0], { dish: 0.2 }), null, null]), [], "不是餐點照就拿掉");
+});
+
+test("是非判斷：圖和每一項的題目一起送；少答一題就當作沒有結果", async () => {
+  const item = photoItems({ title: "1月壽星必看", layout: [{ t: "h", text: "燒肉" }, { t: "deals", deals: [deal("原燒", "套餐 85 折")] }], sections: [] });
+  let asked: Record<string, { instructions: string }> = {};
+  const ai = (drop?: string) => ({
+    decide: async (_: string, q: Record<string, { instructions: string }>, image?: { data: string }) => {
+      asked = q;
+      assert.equal(image?.data, Buffer.from("x").toString("base64"));
+      return Object.fromEntries(Object.keys(q).filter((k) => k !== drop).map((k) => [k, { type: "noul", noul: k === "i1" ? 0.9 : 0.1, confidence: 1 }]));
+    },
+  }) as never;
+  const s = { brand: "原燒", ctx: "", buf: Buffer.from("x"), info: { type: "image/png" as const } };
+  assert.deepEqual(await judgePhoto(ai(), s, item, "2026-12-24"), { fit: [0.1, 0.9], dish: 0.1, ban: 0.1, over: 0.1 });
+  assert.match(asked.i1.instructions, /1 月壽星/);
+  assert.match(asked.over.instructions, /2026 年 12 月 24 日/);
+  assert.equal(await judgePhoto(ai("i0"), s, item, "2026-12-24"), null);
+});
+
+test("補圖：原本的照片和封面不動，同一張、同一項不重複；夠了就不再找", () => {
+  const a = art({ image: img({ url: "1", about: "甲" }), photos: [img({ url: "2", about: "乙" })] });
+  const m = mergePhotos(a, { image: img({ url: "3", about: "丙" }), photos: [img({ url: "2", about: "丁" }), img({ url: "4", about: "甲" }), img({ url: "5", about: "戊" })] });
+  assert.equal(m.image?.url, "1");
+  assert.deepEqual(m.photos.map((p) => p.url), ["2", "3", "5"]);
+  assert.deepEqual(mergePhotos(art(), { photos: [] }), { photos: [] });
+  const layout: Block[] = [{ t: "h", text: "x" }, { t: "deals", deals: ["甲乙", "丙丁", "戊己"].map((n) => deal(n)) }];
+  assert.ok(wantsMore({ title: "t", layout, sections: [], image: img() }));
+  assert.ok(!wantsMore({ title: "t", layout, sections: [], image: img(), photos: [img(), img()] }));
+  assert.ok(!wantsMore({ title: "t", layout: [], sections: [] }), "沒有可以配圖的項目就不找");
 });
 
 test("每輪檢查：官網撤下的拿掉、封面沒了由內文遞補、連不上先不動", async () => {
@@ -126,6 +205,23 @@ test("舊程式挑的照片沒有核對過：拿掉重找；人工選的不動",
   assert.deepEqual(r.changed, ["old"]);
   assert.equal(list[0].image, undefined);
   assert.equal(list[1].image?.url, "mine");
+});
+
+test("已經登出去的照片：是非判斷說不對的拿掉，沒看成的先留著，人工選的不問", async () => {
+  const ctx = { drinks: { deals: [], brands: {} } as never, offers: [], timeLeft: () => 100_000 };
+  const had = { tries: 1, at: "2026-12-26", checked: "2026-12-26" };
+  const list = [
+    art({ slug: "a", image: img({ url: "bad", about: "x" }), photos: [img({ url: "good", about: "x" }), img({ url: "later", about: "x" })], photo: had }),
+    art({ slug: "sure", image: img({ url: "bad", about: "x", sure: "2026-12-26" }), photo: had }),
+    art({ slug: "hand", image: img({ url: "bad", about: "x" }), photo: { ...had, checked: "2026-12-10" } }),
+  ];
+  const r = await photoRound({} as never, { list }, "2026-12-28", ctx, (s) => s === "hand", async () => true, async (_, __, p) => (p.url === "bad" ? false : p.url === "later" ? null : true));
+  assert.deepEqual(r.changed, ["a"]);
+  assert.equal(list[0].image?.url, "good");
+  assert.deepEqual(list[0].photos?.map((p) => p.url), ["later"]);
+  assert.match(r.notes.join(""), /1 張跟內容對不上/);
+  assert.equal(list[1].image?.url, "bad", "確認過的一週看一次就好");
+  assert.equal(list[2].image?.url, "bad");
 });
 
 test("期限文字：被截掉的、兩個日期的", () => {

@@ -30,7 +30,7 @@ export type Block =
   | { t: "deals"; deals: Deal[] };
 export type ArticleKind = "daily" | "followup" | "weekly" | "monthly" | "prep";
 /** 官網活動照片：引用網址，不轉存。about＝在講文章的哪一項（決定放在哪一段）、by＝出處寫的名字、w/h＝先留好位置，載入時畫面不跳 */
-export type ArticleImage = { url: string; page: string; site: string; alt: string; about?: string; by?: string; w?: number; h?: number };
+export type ArticleImage = { url: string; page: string; site: string; alt: string; about?: string; by?: string; w?: number; h?: number; /** 品牌的餐點照，不是這個活動的宣傳圖（圖說要寫「示意」） */ dish?: true; /** 是非判斷確認過的日期 */ sure?: string; /** 圖檔的指紋：官網把同一個網址換成別張圖時看得出來 */ hash?: string };
 export type Article = {
   slug: string;
   kind: ArticleKind;

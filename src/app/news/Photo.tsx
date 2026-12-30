@@ -21,8 +21,8 @@ type Props = {
   eager?: boolean;
   /** 小縮圖：填滿裁切，不補背景 */
   crop?: boolean;
-  /** 下面放圖說和官網連結 */
-  caption?: boolean;
+  /** 下面放圖說和官網連結；short：旁邊已經有說明（優惠卡），只寫出處 */
+  caption?: boolean | "short";
   className?: string;
   children: ReactNode;
 };
@@ -70,7 +70,7 @@ export default function Photo({ img, box, eager = false, crop = false, caption =
     <figure className="space-y-1.5">
       {view}
       <figcaption className="px-1 text-[11px] leading-relaxed text-mute">
-        {state === "bad" ? "🔗 活動頁：" : `📷 ${img.alt}｜圖片來源：`}
+        {state === "bad" ? "🔗 活動頁：" : `📷 ${caption === "short" ? (img.dish ? "餐點示意圖｜" : "") : `${img.alt}${img.dish ? "（示意圖）" : ""}｜`}圖片來源：`}
         <a href={img.page} target="_blank" rel="noopener noreferrer" className="underline">
           {photoSite(img)}官網
         </a>

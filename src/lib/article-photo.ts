@@ -2,7 +2,7 @@ import type { Article, ArticleImage, Block } from "./agents/writer";
 
 /**
  * 文章照片的規則（純函式，畫面和 agent 共用）：
- * - 哪張照片放在哪一段：照片記著它在講文章裡的哪一項（about），就放到那一項所在的段落
+ * - 哪張照片放在哪裡：照片記著它在講文章裡的哪一項（about）。那一項有優惠卡就放進那張卡，沒有就放到那一項所在的段落
  * - 照片和某一項優惠有沒有關係：看兩邊有沒有共同的商品名、活動名、價錢
  */
 
@@ -38,7 +38,7 @@ export function shared(a: string, b: string, skip = ""): number {
 
 const flat = (s: string) => s.replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
 const textOf = (b: Block) => ("items" in b ? b.items.join(" ") : "deals" in b ? b.deals.map((d) => `${d.name} ${d.offer}`).join(" ") : b.text);
-const MAX_PER_SECTION = 2;
+const MAX_PER_SECTION = 4;
 
 /** 每張照片要放在哪一段（回傳段落編號 → 照片）；找不到對應的段落就不放，不硬塞 */
 export function photosBySection(sections: string[], photos: ArticleImage[]): Map<number, ArticleImage[]> {
@@ -64,11 +64,29 @@ export function layoutSections(layout: Block[]): string[] {
   }
   return out;
 }
-/** 內文裡的照片（封面那張不重複放） */
-export function bodyPhotos(a: Pick<Article, "image" | "photos" | "layout" | "sections">): Map<number, ArticleImage[]> {
-  const rest = (a.photos ?? []).filter((p) => p.url !== a.image?.url);
-  const sections = a.layout?.length ? layoutSections(a.layout) : a.sections.map((s) => [s.h, ...s.p, ...s.items].join(" "));
-  return photosBySection(sections, rest);
+export type Deal = Extract<Block, { t: "deals" }>["deals"][number];
+/** 每張優惠卡配哪張照片：名稱一樣的優先，再來是共同線索最多的；一張卡最多一張，其他的留給段落 */
+export function photosByDeal(deals: Deal[], photos: ArticleImage[]): Map<Deal, ArticleImage> {
+  const out = new Map<Deal, ArticleImage>();
+  const rest: ArticleImage[] = [];
+  for (const p of photos) {
+    const same = p.about && deals.find((d) => !out.has(d) && flat(d.name) === flat(p.about!));
+    if (same) out.set(same, p);
+    else rest.push(p);
+  }
+  for (const p of rest) {
+    const best = deals.map((d) => ({ d, n: out.has(d) ? 0 : shared(p.about || p.alt, `${d.name} ${d.offer}`) })).sort((a, b) => b.n - a.n)[0];
+    if (best && best.n >= 2) out.set(best.d, p);
+  }
+  return out;
+}
+/** 內文裡的照片（封面那張不重複放）：cards＝放進優惠卡的，sections＝放在段落裡的 */
+export function bodyPhotos(a: Pick<Article, "image" | "photos" | "layout" | "sections">): { cards: Map<Deal, ArticleImage>; sections: Map<number, ArticleImage[]> } {
+  const all = (a.photos ?? []).filter((p) => p.url !== a.image?.url);
+  if (!a.layout?.length) return { cards: new Map(), sections: photosBySection(a.sections.map((s) => [s.h, ...s.p, ...s.items].join(" ")), all) };
+  const cards = photosByDeal(a.layout.flatMap((b) => (b.t === "deals" ? b.deals : [])), all);
+  const used = new Set(cards.values());
+  return { cards, sections: photosBySection(layoutSections(a.layout), all.filter((p) => !used.has(p))) };
 }
 
 /** 顯示用的網站名稱 */

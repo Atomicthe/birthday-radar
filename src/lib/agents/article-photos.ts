@@ -19,7 +19,11 @@ import type { Article, ArticleImage, ArticleState } from "./writer";
  * - 找法：品牌的活動頁 → 標題跟文章優惠對得上的那幾則 → 裡面的主圖；再加上首頁輪播圖。
  * - 核對：AI（Lite，一篇一次）看圖說它在宣傳文章裡的哪一項、圖上寫什麼；
  *   程式再查一次——圖上的字或活動標題要跟那一項有共同的商品名或價錢，活動已經結束的、菸酒廣告不用。
- * - 找不到就不放，頁面自動用 emoji 封面。
+ * - 是非判斷（Decision 2，額度另計）：每張圖再單獨看一次「是不是在講這一項」。說不是的拿掉；很有把握、但前面漏掉的補上。
+ *   2026-12-30 用人工核對過的 31 張、501 個配錯的組合考過：配錯卻超過 0.4 的 9 個，逐一看都是同一個活動的不同寫法或同一波活動。
+ *   弱點：圖上沒寫店名的集團共用海報、餐點照分數很低，所以餐點照只問「是不是餐點照」，壽星海報問「是不是這個月的壽星禮」。
+ * - 很多家的文章（每週整理、壽星準備）活動圖常常不夠：官網上只有餐點、沒有促銷字的照片也可以配那一家的優惠，圖說寫「餐點示意圖」。
+ * - 找不到就不放，頁面自動用 emoji 封面。圖太少的文章，之後幾天會再補找。
  */
 
 /** 活動圖放在哪一頁（首頁看不到、或首頁是舊圖的）。js：要跑程式才看得到 */
@@ -152,8 +156,9 @@ export function photoItems(a: Pick<Article, "title" | "layout" | "sections">): P
 
 /* ───────── 下載、看圖、配對 ───────── */
 
+const fingerprint = (buf: Buffer) => createHash("sha1").update(buf).digest("hex").slice(0, 12);
 type Shot = { url: string; page: string; brand: string; ctx: string; buf: Buffer; info: ImageInfo; hash: string };
-const MAX_SHOTS = 18;
+const MAX_SHOTS = 24;
 /** 一次送給 AI 看的圖加起來最多這麼大（Gemini 一次請求上限 20 MB，base64 會變大三分之一） */
 const MAX_BYTES = 13_000_000;
 
@@ -187,7 +192,7 @@ export async function fetchPhoto(url: string): Promise<{ buf: Buffer; info: Imag
 const birthMonth = (s: string) => s.match(/(\d{1,2})\s*月份?[^\d]{0,6}(?:壽星|生日)/)?.[1];
 const LIST_PAGE = /最新消息|最新活動|活動訊息|優惠活動|好康|當期優惠|檔期優惠|限時|新聞|news|event|promo|campaign/i;
 /** 一個品牌最多拿幾張候選圖 */
-async function shotsOf(brand: string, pages: Page[], want: string, today: string, max: number, stop: () => boolean): Promise<Shot[]> {
+export async function shotsOf(brand: string, pages: Page[], want: string, today: string, max: number, stop: () => boolean): Promise<Shot[]> {
   const cands: (PageImage & { page: string; from: string; score: number })[] = [];
   const host = (u: string) => new URL(u).hostname.split(".").slice(-3).join(".");
   let followed = 0;
@@ -210,8 +215,8 @@ async function shotsOf(brand: string, pages: Page[], want: string, today: string
     const links = linksOf(got.html, got.url).filter((l) => l.text && host(l.href) === host(got.url) && l.href !== got.url);
     const hits = links.map((l) => ({ ...l, n: near(l.text) })).filter((l) => l.n >= 2).sort((a, b) => b.n - a.n);
     const seen = new Set<string>();
-    for (const l of hits.filter((x) => !seen.has(x.href) && seen.add(x.href)).slice(0, 7)) {
-      if (followed++ >= 10) break;
+    for (const l of hits.filter((x) => !seen.has(x.href) && seen.add(x.href)).slice(0, 8)) {
+      if (followed++ >= 14) break;
       await visit({ url: l.href }, 3 + Math.min(4, l.n), 0, l.href);
     }
     // 首頁上沒有對得上的標題：再看一頁「最新消息／優惠活動」
@@ -236,7 +241,7 @@ async function shotsOf(brand: string, pages: Page[], want: string, today: string
     tried.add(c.url);
     const got = await fetchPhoto(c.url).catch(() => null);
     if (!got) continue;
-    const hash = createHash("sha1").update(got.buf).digest("hex").slice(0, 12);
+    const hash = fingerprint(got.buf);
     if (!out.some((s) => s.hash === hash)) out.push({ ...got, hash, url: c.url, page: c.page, brand, ctx: c.ctx });
   }
   return out;
@@ -255,24 +260,26 @@ const SCHEMA = {
           text: { type: "STRING", description: "圖上最大的活動名稱、商品名稱和價錢，照抄，40 字內；沒有字就空字串" },
           until: { type: "STRING", description: "圖上寫的活動結束日，照抄（例如「12/28」「2027/1/5」；圖上沒寫年份就不要自己加）；沒寫就空字串" },
           ban: { type: "BOOLEAN", description: "菸酒廣告、徵才、公告、純商標、門市外觀" },
+          dish: { type: "BOOLEAN", description: "單純的餐點照：看得到食物或飲料，圖上沒有活動名稱、價錢、折扣" },
         },
-        required: ["n", "item", "text", "until", "ban"],
+        required: ["n", "item", "text", "until", "ban", "dish"],
       },
     },
   },
   required: ["images"],
 };
-export type Seen = { n: number; item: number; text: string; until: string; ban: boolean };
+export type Seen = { n: number; item: number; text: string; until: string; ban: boolean; dish?: boolean };
 const PROMPT = (shots: Pick<Shot, "brand" | "ctx">[], items: PhotoItem[]) => `這 ${shots.length} 張圖來自品牌官網，依序是：
 ${shots.map((s, i) => `${i + 1}. ${s.brand}${s.ctx ? `（圖旁邊的字：${s.ctx.slice(0, 60)}）` : ""}`).join("\n")}
 
 一篇文章介紹了這些優惠：
 ${items.map((x, i) => `${i + 1}. ${x.text}`).join("\n")}
 
-每一張圖都回答：它在宣傳文章裡的哪一項？要圖上的商品、活動名稱或文字明確是同一個活動才算；只是同品牌的其他商品、其他檔期、一般形象圖，item 都填 0。最後一項是整篇文章的主題，圖在講同一個主題（例如同一個月的壽星禮）但對不到前面任何一項時才填它。`;
+每一張圖都回答：它在宣傳文章裡的哪一項？要圖上的商品、活動名稱或文字明確是同一個活動才算；只是同品牌的其他商品、其他檔期、一般形象圖，item 都填 0。最後一項是整篇文章的主題，圖在講同一個主題（例如同一個月的壽星禮）但對不到前面任何一項時才填它。
+對不到任何一項、但畫面主要是食物或飲料的照片（只印了店名或祝賀語也算），dish 填 true；海報、折價券、有價錢或折扣字樣的填 false。`;
 
 /** 核對 AI 的配對：圖上的字或活動標題要跟那一項至少有兩個共同線索（只有一個字詞碰巧一樣不算）；結束了的、菸酒類、別家的、別的月份的不用 */
-export function matchShots(shots: Pick<Shot, "brand" | "ctx" | "hash">[], items: PhotoItem[], seen: Seen[], date: string, brands: string[]): { shot: number; item: number }[] {
+export function matchShots(shots: Pick<Shot, "brand" | "ctx" | "hash">[], items: PhotoItem[], seen: Seen[], date: string, brands: string[]): { shot: number; item: number; dish?: true }[] {
   const many = brands.length > 1;
   const used = new Set<number>();
   const out: { shot: number; item: number; n: number }[] = [];
@@ -306,32 +313,123 @@ export function matchShots(shots: Pick<Shot, "brand" | "ctx" | "hash">[], items:
     else if (theme >= 0 && month && birthMonth(items[theme].text) === month) out.push({ shot: s.n - 1, item: theme, n: 1 });
   }
   // 一項只配一張（最對得上的），一張也只用一次
-  return out
+  const picked: { shot: number; item: number; dish?: true }[] = out
     .sort((a, b) => b.n - a.n || a.shot - b.shot)
     .filter((x) => !used.has(1000 + x.item) && !used.has(x.shot) && used.add(1000 + x.item) && used.add(x.shot))
-    .sort((a, b) => a.item - b.item)
     .map(({ shot, item }) => ({ shot, item }));
+  // 很多家的文章：還沒有圖的那一家，用它官網的餐點照（一家一張；圖上有價錢、折扣的不算餐點照）
+  if (many)
+    for (const s of seen) {
+      const shot = shots[s.n - 1];
+      if (!shot || !s.dish || s.ban || used.has(s.n - 1) || /\d|折|元|送|免費|優惠/.test(s.text)) continue;
+      const mine = items.flatMap((x, i) => (!x.theme && mentions(x.text, shot.brand) ? [i] : []));
+      if (!mine.length || mine.some((i) => used.has(1000 + i))) continue;
+      used.add(1000 + mine[0]).add(s.n - 1);
+      picked.push({ shot: s.n - 1, item: mine[0], dish: true });
+    }
+  return picked.sort((a, b) => a.item - b.item);
+}
+
+/* ───────── 是非判斷：每張圖單獨再看一次 ───────── */
+
+/** 每一題都是「是」的機率；fit 跟 items 同順序 */
+export type Verdict = { fit: number[]; dish: number; ban: number; over: number };
+/** 確認配對：低於這個就拿掉 */
+export const KEEP = 0.4;
+/** 前面沒配到、只憑是非判斷就補上：要很有把握 */
+const ADD = 0.6;
+/** 已經登出去的照片：明顯不對才拿掉（同一張圖每次的分數會差一點） */
+const DROP = 0.2;
+
+export async function judgePhoto(ai: Pick<GeminiSession, "decide">, shot: { brand: string; ctx: string; buf: Buffer; info: Pick<ImageInfo, "type"> }, items: Pick<PhotoItem, "text" | "theme">[], date: string): Promise<Verdict | null> {
+  const [y, m, d] = date.split("-").map(Number);
+  const what = (x: Pick<PhotoItem, "text" | "theme">) => {
+    const t = x.text.split("｜")[0];
+    const month = birthMonth(x.text);
+    if (x.theme) return month ? `這張圖是不是在宣傳 ${month} 月壽星的生日優惠或生日禮？` : `這張圖是不是在宣傳這篇文章的主題：「${t}」？`;
+    return `這張圖是不是在宣傳或呈現「${t}」這個優惠或商品？`;
+  };
+  const criteria = { true_description: "圖上的文字或畫面看得出就是這個活動、這個商品，或這個優惠裡的東西。", false_description: "圖講的是別的活動、別的商品、別的月份或別的品牌，或看不出跟它有關。" };
+  const a = await ai.decide(
+    `這是「${shot.brand}」官網上的圖。${shot.ctx ? `官網寫在圖旁邊的字：${shot.ctx.slice(0, 120)}` : ""}`,
+    {
+      ...Object.fromEntries(items.map((x, i) => [`i${i}`, { type: "noul" as const, instructions: what(x), criteria }])),
+      dish: { type: "noul", instructions: "這張圖是不是單純的餐點或飲料照片，圖上沒有促銷文字、價錢或折扣？" },
+      ban: { type: "noul", instructions: "這張圖是不是酒類或菸品廣告、徵才、店休公告、純商標，或沒有任何食物、飲料、商品與活動內容的圖？" },
+      over: { type: "noul", instructions: `圖上有沒有寫活動期間，而且最後一天早於 ${y} 年 ${m} 月 ${d} 日（那天之前就結束了）？只寫開始日、沒寫日期，都算沒有。` },
+    },
+    { mimeType: shot.info.type, data: shot.buf.toString("base64") },
+  );
+  if (!a || items.some((_, i) => a[`i${i}`]?.noul === undefined)) return null;
+  return { fit: items.map((_, i) => a[`i${i}`]!.noul!), dish: a.dish?.noul ?? 0, ban: a.ban?.noul ?? 0, over: a.over?.noul ?? 0 };
+}
+
+type Pair = { shot: number; item: number; dish?: true };
+/** 拿是非判斷的結果核對配對：說不對的拿掉、很有把握的補上。沒有結果（額度用完、連不上）的那張維持原樣 */
+export function confirmPairs(pairs: Pair[], verdicts: (Verdict | null | undefined)[], shots: Pick<Shot, "brand" | "ctx">[], items: PhotoItem[], seen: Seen[], date: string, brands: string[]): Pair[] {
+  const many = brands.length > 1;
+  const bad = (v: Verdict) => v.ban >= 0.6 || v.over >= 0.6;
+  const ok = (p: Pair) => {
+    const v = verdicts[p.shot];
+    return !v || (!bad(v) && (p.dish ? v.dish >= 0.5 : v.fit[p.item] >= KEEP));
+  };
+  const kept: Pair[] = [];
+  const free = (p: Pair) => !kept.some((x) => x.shot === p.shot || x.item === p.item);
+  /** 這張圖能不能配第 i 項：別家的、別的月份的不行；整篇主題只認同一個月的壽星禮 */
+  const mine = (i: number, shot: Pick<Shot, "brand" | "ctx">, text: string) => {
+    const [a, b] = [birthMonth(items[i].text), birthMonth(`${text} ${shot.ctx}`)];
+    if (items[i].theme) return Boolean(a) && a === b;
+    return !(a && b && a !== b) && (!many || mentions(items[i].text, shot.brand));
+  };
+  const look = (s: number) => seen.find((x) => x.n === s + 1);
+  // ① 活動圖：確認過的 → 很有把握、前面漏掉的
+  kept.push(...pairs.filter((p) => !p.dish && ok(p)));
+  const more = verdicts.flatMap((v, s) => {
+    const l = look(s);
+    const end = l?.until && endOf(l.until, date);
+    if (!v || bad(v) || l?.ban || (end && end < date)) return [];
+    return v.fit.flatMap((n, item) => (n >= ADD && mine(item, shots[s], l?.text ?? "") ? [{ shot: s, item, n }] : []));
+  });
+  for (const { shot, item } of more.sort((a, b) => b.n - a.n)) if (free({ shot, item })) kept.push({ shot, item });
+  // ② 很多家的文章：還沒有圖的那一家，才用它的餐點照（一家一張，最像那一項的先）
+  if (many) {
+    const own = (s: number) => items.flatMap((x, i) => (!x.theme && mine(i, shots[s], "") ? [i] : []));
+    const dishes = shots.flatMap((_, s) => {
+      const v = verdicts[s];
+      const was = pairs.find((p) => p.dish && p.shot === s);
+      if (was ? !ok(was) : !v || bad(v) || look(s)?.ban || v.dish < 0.8 || /\d|折|元|送|免費|優惠/.test(look(s)?.text ?? "")) return [];
+      const best = was?.item ?? own(s).sort((a, b) => v!.fit[b] - v!.fit[a])[0];
+      return best === undefined ? [] : [{ shot: s, item: best, n: v ? v.fit[best] + v.dish / 10 : 0 }];
+    });
+    for (const { shot, item } of dishes.sort((a, b) => b.n - a.n)) if (free({ shot, item }) && !own(shot).some((i) => kept.some((x) => x.item === i))) kept.push({ shot, item, dish: true });
+  }
+  return kept.sort((a, b) => a.item - b.item);
 }
 
 type Ctx = { drinks: DrinkState; offers: Offer[]; timeLeft?: () => number };
-const MAX_BODY = 4;
+const MAX_BODY = 8;
+
+const photosOf = (a: Pick<Article, "image" | "photos">) => [a.image, ...(a.photos ?? [])].filter((p): p is ArticleImage => Boolean(p));
+/** 已經有照片的那幾項不用再找 */
+const covered = (x: PhotoItem, have: ArticleImage[]) => have.some((p) => p.about === x.label);
 
 export async function findPhotos(ai: GeminiSession, a: Article, ctx: Ctx): Promise<{ image?: ArticleImage; photos: ArticleImage[]; note: string }> {
-  const items = photoItems(a);
-  if (!items.length || !a.brands.length) return { photos: [], note: "文章沒有可以配圖的項目" };
+  const have = photosOf(a);
+  const items = photoItems(a).filter((x) => !covered(x, have));
+  if (!items.some((x) => !x.theme) || !a.brands.length) return { photos: [], note: "文章沒有可以配圖的項目" };
   const stop = () => (ctx.timeLeft?.() ?? Infinity) < 70_000;
-  // 標題寫到的品牌先找，再來是講得最具體的（「5 層 BBQ 犇牛堡回歸」比「買一送一」容易對到圖）；很多家的文章每家最多 3 張
+  // 標題寫到的品牌先找，再來是講得最具體的（「5 層 BBQ 犇牛堡回歸」比「買一送一」容易對到圖）；很多家的文章每家最多 4 張
   const detail = (name: string) => Math.max(0, ...items.filter((x) => mentions(x.text, name)).map((x) => Math.min(6, shared(x.text.split("｜")[0], x.text, name))));
   // 每週文章的新品寫成「漢堡王：5 層 BBQ 犇牛堡回歸」，不一定在「文中品牌」裡
   const extraBrands = items.flatMap((x) => x.label.match(/^([^：:]{2,14})[：:]/)?.[1] ?? []).filter((n) => PAGES.some(([re]) => re.test(n)) && !a.brands.some((b) => mentions(n, b.name)));
   const brands: Article["brands"] = [...a.brands, ...[...new Set(extraBrands)].map((name) => ({ name }))];
   const weight = new Map(brands.map((b) => [b.name, (mentions(a.title, b.name) ? 10 : 0) + (PAGES.some(([re]) => re.test(b.name)) ? 3 : 0) + detail(b.name)]));
   const order = [...brands].sort((x, y) => weight.get(y.name)! - weight.get(x.name)!);
-  const each = order.length > 1 ? 3 : MAX_SHOTS;
+  const each = order.length > 1 ? 4 : MAX_SHOTS;
   const shots: Shot[] = [];
   let tried = 0;
   for (const b of order) {
-    if (shots.length >= MAX_SHOTS || tried >= 9 || stop()) break;
+    if (shots.length >= MAX_SHOTS || tried >= 12 || stop()) break;
     const offer = b.slug ? ctx.offers.find((o) => o.slug === b.slug) : undefined;
     const pages = pagesFor(b.name, [b.key ? ctx.drinks.brands[b.key]?.site : undefined, offer?.website, marketOf(b.name)?.site]);
     if (!pages.length) continue;
@@ -339,22 +437,34 @@ export async function findPhotos(ai: GeminiSession, a: Article, ctx: Ctx): Promi
     const mine = order.length > 1 ? items.filter((x) => mentions(x.text, b.name)) : items;
     const want = [a.title, ...(mine.length ? mine : items).map((x) => x.text)].join(" ");
     const got = await shotsOf(b.name, pages, want, a.date, Math.min(each, MAX_SHOTS - shots.length), stop).catch(() => []);
-    for (const s of got) if (!shots.some((x) => x.hash === s.hash) && shots.reduce((n, x) => n + x.buf.length, s.buf.length) <= MAX_BYTES) shots.push(s);
+    for (const s of got) if (!have.some((p) => p.url === s.url) && !shots.some((x) => x.hash === s.hash) && shots.reduce((n, x) => n + x.buf.length, s.buf.length) <= MAX_BYTES) shots.push(s);
   }
   if (!shots.length) return { photos: [], note: `${tried} 個官網都沒有可用的圖` };
-  const r = await ai.json<{ images: Seen[] }>(PROMPT(shots, items), SCHEMA, { images: shots.map((s) => ({ mimeType: s.info.type, data: s.buf.toString("base64") })), job: "look", timeoutMs: 60_000 });
+  const r = await ai.json<{ images: Seen[] }>(PROMPT(shots, items), SCHEMA, { images: shots.map((s) => ({ mimeType: s.info.type, data: s.buf.toString("base64") })), job: "look", timeoutMs: 90_000 });
   if (!r.data) return { photos: [], note: `看圖沒有回應（${r.error ?? ""}）` };
-  const pairs = matchShots(shots, items, r.data.images ?? [], a.date, brands.map((b) => b.name));
-  const list = pairs.map(({ shot, item }): ArticleImage => {
+  const seen = r.data.images ?? [];
+  const names = brands.map((b) => b.name);
+  const first = matchShots(shots, items, seen, a.date, names);
+  // 配到的先問，時間或額度不夠時至少這些有問到
+  const verdicts: (Verdict | null)[] = shots.map(() => null);
+  for (const i of [...new Set([...first.map((p) => p.shot), ...shots.keys()])]) {
+    if (stop()) break;
+    if (seen.find((x) => x.n === i + 1)?.ban) continue;
+    verdicts[i] = await judgePhoto(ai, shots[i], items, a.date);
+  }
+  const pairs = confirmPairs(first, verdicts, shots, items, seen, a.date, names);
+  const cut = first.filter((p) => !pairs.some((x) => x.shot === p.shot && x.item === p.item)).length;
+  const extra = pairs.length - (first.length - cut);
+  const list = pairs.map(({ shot, item, dish }): ArticleImage => {
     const s = shots[shot];
     const site = new URL(s.page).hostname.replace(/^www\./, "");
     const { label, theme } = items[item];
     const by = byOf(s.brand, site);
-    return { url: s.url, page: s.page, site, ...(by && { by }), alt: (theme ? r.data!.images.find((x) => x.n === shot + 1)?.text || s.ctx || label : mentions(label, s.brand) ? label : `${s.brand.split(/[／/]/)[0]}：${label}`).slice(0, 60), about: label, w: s.info.w, h: s.info.h };
+    return { url: s.url, page: s.page, site, ...(by && { by }), alt: (dish ? `${s.brand.split(/[／/]/)[0]}的餐點` : theme ? r.data!.images.find((x) => x.n === shot + 1)?.text || s.ctx || label : mentions(label, s.brand) ? label : `${s.brand.split(/[／/]/)[0]}：${label}`).slice(0, 60), about: label, w: s.info.w, h: s.info.h, ...(dish && { dish }), ...(verdicts[shot] && { sure: a.date }), hash: s.hash };
   });
   // 封面：標題講的那一項優先
-  const lead = list.map((p, i) => ({ p, n: shared(p.alt, a.title) + (mentions(a.title, shots[pairs[i].shot].brand) ? 1 : 0) + (items[pairs[i].item].theme ? 5 : 0) })).sort((x, y) => y.n - x.n)[0]?.p;
-  return { image: lead, photos: list.filter((p) => p !== lead).slice(0, MAX_BODY), note: list.length ? `配了 ${list.length} 張活動照片` : `看了 ${shots.length} 張官網圖，沒有對得上的` };
+  const lead = list.map((p, i) => ({ p, n: shared(p.alt, a.title) + (mentions(a.title, shots[pairs[i].shot].brand) ? 1 : 0) + (items[pairs[i].item].theme ? 5 : 0) - (p.dish ? 3 : 0) })).sort((x, y) => y.n - x.n)[0]?.p;
+  return { image: lead, photos: list.filter((p) => p !== lead).slice(0, MAX_BODY), note: `${list.length ? `配了 ${list.length} 張活動照片` : `看了 ${shots.length} 張官網圖，沒有對得上的`}${cut || extra ? `（是非判斷拿掉 ${cut} 張、補上 ${extra} 張）` : ""}` };
 }
 /** 出處寫的名字：「星巴克官網」；品牌名太長或查得到媒體名稱就用網域 */
 const byOf = (brand: string, site: string) => {
@@ -372,10 +482,19 @@ const apply = (a: Article, r: { image?: ArticleImage; photos: ArticleImage[] }) 
   if (r.photos.length) a.photos = r.photos;
   else delete a.photos;
 };
-/** 新文章寫好就找圖；找不到記一次，之後幾天再試（活動頁常常晚一兩天才上） */
+/** 原本的照片留著（封面不換），新找到的接在後面；同一張圖、同一項優惠不重複 */
+export function mergePhotos(a: Pick<Article, "image" | "photos">, r: { image?: ArticleImage; photos: ArticleImage[] }): { image?: ArticleImage; photos: ArticleImage[] } {
+  const all = photosOf(a);
+  if (!all.length) return r;
+  for (const p of photosOf(r)) if (!all.some((x) => x.url === p.url || (p.about && x.about === p.about))) all.push(p);
+  return { image: all[0], photos: all.slice(1, 1 + MAX_BODY) };
+}
+/** 照片夠不夠：優惠多的文章至少 5 張，優惠少的有幾項就幾張 */
+export const wantsMore = (a: Pick<Article, "title" | "layout" | "sections" | "image" | "photos">) => photosOf(a).length < Math.min(5, photoItems(a).filter((x) => !x.theme).length);
+/** 新文章寫好就找圖；不夠的之後幾天再補（活動頁常常晚一兩天才上） */
 export async function addPhotos(ai: GeminiSession, a: Article, today: string, ctx: Ctx): Promise<string> {
   const r = await findPhotos(ai, a, ctx);
-  apply(a, r);
+  apply(a, mergePhotos(a, r));
   a.photo = { tries: (a.photo?.tries ?? 0) + 1, at: today, checked: today };
   return r.note;
 }
@@ -395,10 +514,28 @@ export async function photoAlive(url: string): Promise<boolean | null> {
 }
 
 /**
- * 每輪：① 一週檢查一次舊照片，官網撤下的拿掉（封面沒了就由內文的遞補）② 替還沒有照片的新文章再找一次（一輪 1 篇）。
+ * 已經登出去的照片再看一次：沒經過是非判斷的、或官網把同一個網址換成別張圖的才問。
+ * 回傳 false＝不是在講這件事，拿掉；true＝可以留；null＝這次沒看成，下次再說。
+ */
+export async function recheckPhoto(ai: Pick<GeminiSession, "decide">, a: Article, p: ArticleImage, today: string): Promise<boolean | null> {
+  const got = await fetchPhoto(p.url).catch(() => null);
+  if (!got) return null;
+  const hash = fingerprint(got.buf);
+  if (p.sure && p.hash === hash) return true;
+  const item = photoItems(a).find((x) => x.label === p.about) ?? { text: p.about ?? p.alt };
+  const v = await judgePhoto(ai, { brand: p.by ?? p.site, ctx: "", ...got }, [item], a.date);
+  if (!v) return null;
+  if (v.ban >= 0.8 || (p.dish ? v.dish : v.fit[0]) < DROP) return false;
+  p.sure = today;
+  p.hash = hash;
+  return true;
+}
+
+/**
+ * 每輪：① 一週檢查一次舊照片，官網撤下的、換成別張圖的拿掉（封面沒了就由內文的遞補）② 替還沒有照片、或照片太少的新文章再找一次（一輪 1 篇，完全沒有的先）。
  * packed：照片由人工選好、寫在 src/data/articles.json 的，不用找。回傳有變動的文章（頁面要更新）。
  */
-export async function photoRound(ai: GeminiSession, state: ArticleState, today: string, ctx: Ctx, packed: (slug: string) => boolean, alive = photoAlive): Promise<{ changed: string[]; notes: string[] }> {
+export async function photoRound(ai: GeminiSession, state: ArticleState, today: string, ctx: Ctx, packed: (slug: string) => boolean, alive = photoAlive, again = recheckPhoto): Promise<{ changed: string[]; notes: string[] }> {
   const changed: string[] = [];
   const notes: string[] = [];
   // 舊程式挑的（沒記是哪一項活動）：沒核對過，拿掉重找。12/28 星巴克新品那篇配到上一檔的聯名照
@@ -409,24 +546,37 @@ export async function photoRound(ai: GeminiSession, state: ArticleState, today: 
     changed.push(a.slug);
     notes.push(`照片：「${a.title.slice(0, 14)}…」的舊照片沒有核對過，拿掉重找`);
   }
-  const due = state.list.filter((a) => (a.image || a.photos?.length) && days(today, a.date) <= 120 && days(today, a.photo?.checked ?? "2000-01-01") >= 7).slice(0, 5);
+  // 一週一次；還沒經過是非判斷的新文章，隔天就看
+  const wait = (a: Article) => (!packed(a.slug) && days(today, a.date) <= RECENT && photosOf(a).some((p) => !p.sure) ? 1 : 7);
+  const due = state.list.filter((a) => photosOf(a).length && days(today, a.date) <= 120 && days(today, a.photo?.checked ?? "2000-01-01") >= wait(a)).slice(0, 5);
   for (const a of due) {
     if ((ctx.timeLeft?.() ?? Infinity) < 90_000) break;
-    const all = [a.image, ...(a.photos ?? [])].filter((p): p is ArticleImage => Boolean(p));
+    const all = photosOf(a);
     const ok = await Promise.all(all.map((p) => alive(p.url)));
+    let wrong = 0;
+    if (!packed(a.slug))
+      for (const [i, p] of all.entries()) {
+        if (ok[i] !== true || (ctx.timeLeft?.() ?? Infinity) < 90_000) continue;
+        if ((await again(ai, a, p, today)) === false) {
+          ok[i] = false;
+          wrong++;
+        }
+      }
     a.photo = { tries: a.photo?.tries ?? 0, at: a.photo?.at ?? a.date, checked: today };
     if (!ok.includes(false)) continue;
     const kept = all.filter((_, i) => ok[i] !== false);
     apply(a, { image: kept[0], photos: kept.slice(1) });
     if (!kept.length) a.photo.tries = 0;
     changed.push(a.slug);
-    notes.push(`照片：「${a.title.slice(0, 14)}…」有 ${all.length - kept.length} 張官網已撤下，拿掉`);
+    notes.push(`照片：「${a.title.slice(0, 14)}…」拿掉 ${[all.length - kept.length - wrong && `${all.length - kept.length - wrong} 張官網已撤下的`, wrong && `${wrong} 張跟內容對不上的`].filter(Boolean).join("、")}`);
   }
-  const next = state.list.find((a) => !a.image && !packed(a.slug) && days(today, a.date) <= RECENT && (a.photo?.tries ?? 0) < TRIES && a.photo?.at !== today);
+  const open = state.list.filter((a) => !packed(a.slug) && days(today, a.date) <= RECENT && (a.photo?.tries ?? 0) < TRIES && a.photo?.at !== today);
+  const next = open.find((a) => !a.image) ?? open.find(wantsMore);
   if (next && (ctx.timeLeft?.() ?? Infinity) > 150_000) {
+    const before = photosOf(next).length;
     const note = await addPhotos(ai, next, today, ctx);
-    notes.push(`照片：「${next.title.slice(0, 14)}…」${note}`);
-    if (next.image && !changed.includes(next.slug)) changed.push(next.slug);
+    notes.push(`照片：「${next.title.slice(0, 14)}…」${before ? "補圖：" : ""}${note}`);
+    if (photosOf(next).length > before && !changed.includes(next.slug)) changed.push(next.slug);
   }
   return { changed, notes };
 }

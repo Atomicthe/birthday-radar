@@ -12,6 +12,8 @@ import { allowance, capacity, fitBook, JOB_LABEL, learn, leftOf, note, noteSucce
  */
 /** 判斷專用模型（只回答是／否、選擇題的機率）：免費每天 10,000 次、每分鐘 200 次，跟上面的額度分開 */
 const DECISION = "gemini-decision-2";
+/** 一張圖大約的 token（medium 解析度，排隊用；實際用量以回傳的為準） */
+const IMAGE_TOKENS = 1_200;
 /** 留 5% 不用到頂 */
 export const decisionCap = (book?: QuotaBook) => Number(process.env.DECISION_DAILY_CAP) || Math.floor((book?.decision.rpd ?? 10_000) * 0.95);
 
@@ -162,17 +164,17 @@ export class GeminiSession {
     return mine;
   }
   /**
-   * Gemini Decision 2：一次問好幾個是非題／選擇題，回傳機率。
+   * Gemini Decision 2：一次問好幾個是非題／選擇題，回傳機率。可以附一張圖一起問。
    * 失敗回傳 null（呼叫的地方要有「沒有判斷結果」時的做法）。
    */
-  async decide(input: string, questions: Record<string, Question>): Promise<Record<string, Answer> | null> {
+  async decide(input: string, questions: Record<string, Question>, image?: { mimeType: string; data: string }): Promise<Record<string, Answer> | null> {
     const key = process.env.GEMINI_API_KEY;
     if (!key || !this.decisionsLeft() || !input.trim()) return null;
     const tpm = Math.floor(this.book.decision.tpm * 0.9);
     const asked = JSON.stringify(questions).length;
     const text = input.slice(0, Math.max(2_000, tpm - asked)); // 中文一個字大約 0.8 個 token，用 1 估比較保險
     for (let attempt = 0; attempt < 4; attempt++) {
-      const mine = await this.tokens(Math.min(tpm, text.length + asked), tpm);
+      const mine = await this.tokens(Math.min(tpm, text.length + asked + (image ? IMAGE_TOKENS : 0)), tpm);
       if (!mine || this.left() < 20_000) return null;
       const wait = this.lastDecision + 350 - Date.now();
       if (wait > 0) await sleep(wait);
@@ -181,7 +183,7 @@ export class GeminiSession {
         const res = await fetch("https://generativelanguage.googleapis.com/v1beta/decisions", {
           method: "POST",
           headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-          body: JSON.stringify({ model: DECISION, input: text, questions }),
+          body: JSON.stringify({ model: DECISION, input: image ? [{ type: "text", text }, { type: "image", data: image.data, mime_type: image.mimeType, resolution: "medium" }] : text, questions }),
           signal: AbortSignal.timeout(Math.max(5_000, Math.min(60_000, this.left() - 10_000))),
           cache: "no-store",
         });

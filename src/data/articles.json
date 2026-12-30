@@ -132,7 +132,49 @@
     "site": "www.walkerland.com.tw"
    }
   ],
-  "updated": "2026-12-29T08:40:00.000Z"
+  "updated": "2026-12-29T08:40:00.000Z",
+  "image": {
+   "url": "https://www.starbucks.com.tw/common/objects/images/homeBanner/2026122419591159_50.jpg",
+   "page": "https://www.starbucks.com.tw/home/index.jspx",
+   "site": "starbucks.com.tw",
+   "by": "星巴克",
+   "alt": "星巴克紫耀那堤、紫耀抹茶那堤",
+   "about": "紫耀那堤、紫耀抹茶那堤",
+   "w": 1326,
+   "h": 605
+  },
+  "photos": [
+   {
+    "url": "https://www.starbucks.com.tw/common/objects/images/homeBanner/2026122816052846_3.jpg",
+    "page": "https://www.starbucks.com.tw/home/index.jspx",
+    "site": "starbucks.com.tw",
+    "by": "星巴克",
+    "alt": "松露厚牛雙起司可頌（左）",
+    "about": "松露厚牛雙起司可頌",
+    "w": 1800,
+    "h": 820
+   },
+   {
+    "url": "https://www.starbucks.com.tw/common/objects/images/storeevent/2026122216332097_24.jpg",
+    "page": "https://www.starbucks.com.tw/stores/allevent/show.jspx?n=5495",
+    "site": "starbucks.com.tw",
+    "by": "星巴克",
+    "alt": "達摩招財貓星運禮，會員多贈 10 星",
+    "about": "達摩招財貓星運禮",
+    "w": 1080,
+    "h": 660
+   },
+   {
+    "url": "https://www.starbucks.com.tw/common/objects/images/storeevent/2026122216315361_47.jpg",
+    "page": "https://www.starbucks.com.tw/stores/allevent/show.jspx?n=5494",
+    "site": "starbucks.com.tw",
+    "by": "星巴克",
+    "alt": "買新品飲料多贈 3 顆星，12/30 到 1/3",
+    "about": "原價買大杯以上新品多送 3 顆星",
+    "w": 1080,
+    "h": 660
+   }
+  ]
  },
  "2026-12-28-followup-abda5d": {
   "title": "星巴克跨年新品 12/29 會員先喝，買一送一、99 元優惠只到 12/28",
@@ -380,6 +422,16 @@
     "by": "星巴克",
     "alt": "115 點換大杯蛋白雲朵美式",
     "about": "OPENPOINT 兌換",
+    "w": 1080,
+    "h": 660
+   },
+   {
+    "url": "https://www.starbucks.com.tw/common/objects/images/storeevent/2026121010291063_44.jpg",
+    "page": "https://www.starbucks.com.tw/stores/allevent/show.jspx?n=5552",
+    "site": "starbucks.com.tw",
+    "by": "星巴克",
+    "alt": "星巴克免費 LINE 貼圖，送爆米花或星格脆",
+    "about": "LINE 貼圖抽獎",
     "w": 1080,
     "h": 660
    }
@@ -710,6 +762,26 @@
     "about": "新品和草莓季",
     "w": 980,
     "h": 817
+   },
+   {
+    "url": "https://www.citycafe.com.tw/event/24reservecafe/images/banner/banner_261209-2.png",
+    "page": "https://www.citycafe.com.tw/event/24reservecafe/index.html",
+    "site": "citycafe.com.tw",
+    "by": "CITY CAFE",
+    "alt": "不可思議咖啡館全品項飲品第 2 杯 7 折",
+    "about": "不可思議咖啡館全品項飲品",
+    "w": 750,
+    "h": 390
+   },
+   {
+    "url": "https://www.citycafe.com.tw/images/notice/cafe_261223.jpg",
+    "page": "https://www.citycafe.com.tw/notice-cafe5.aspx",
+    "site": "citycafe.com.tw",
+    "by": "CITY CAFE",
+    "alt": "CITY CAFE × GODIVA 開心果風味黑巧克力，加贈 30 點",
+    "about": "GODIVA 開心果風味黑巧克力飲",
+    "w": 576,
+    "h": 715
    }
   ]
  },
@@ -729,7 +801,52 @@
    "about": "王品牛排",
    "w": 960,
    "h": 600
-  }
+  },
+  "photos": [
+   {
+    "url": "https://www.twrododo.com/images/layout04/common/index/about_pic.png",
+    "page": "https://www.twrododo.com/",
+    "site": "twrododo.com",
+    "by": "肉多多",
+    "alt": "肉多多的肉蛋糕",
+    "about": "肉多多火鍋",
+    "w": 619,
+    "h": 486
+   },
+   {
+    "url": "https://www.yakiyan.com/photo_room/1782894837336.png",
+    "page": "https://www.yakiyan.com/",
+    "site": "yakiyan.com",
+    "by": "原燒",
+    "alt": "原燒的餐點",
+    "about": "原燒",
+    "w": 940,
+    "h": 627,
+    "dish": true
+   },
+   {
+    "url": "https://www.wangsteak.com.tw/photo_room/07-10.jpg",
+    "page": "https://www.wangsteak.com.tw/",
+    "site": "wangsteak.com.tw",
+    "by": "王品牛排",
+    "alt": "王品牛排的餐點",
+    "about": "王品牛排",
+    "w": 1920,
+    "h": 1080,
+    "dish": true
+   },
+   {
+    "url": "https://www.eatogether.com.tw/storage/website/news/20261203123523_List.jpeg",
+    "page": "https://www.eatogether.com.tw/zh-TW/news",
+    "site": "eatogether.com.tw",
+    "by": "饗食天堂",
+    "alt": "饗食天堂的冬季菜色",
+    "about": "饗食天堂/果然匯",
+    "w": 2500,
+    "h": 1667,
+    "dish": true
+   }
+  ]
  },
  "2026-12-28-weekly-2147be": {
   "title": "本週優惠：CoCo 買一送一、漢堡王犇牛堡回歸與壽星好康",
@@ -925,7 +1042,39 @@
    "about": "漢堡王：5層BBQ犇牛堡回歸",
    "w": 1800,
    "h": 760
-  }
+  },
+  "photos": [
+   {
+    "url": "https://d3gjxtgqyywct8.cloudfront.net/o2o/image/ea5e492d-451e-429e-bea8-08601ddecac5.png",
+    "page": "https://www.cafein.com.tw/Article/Detail/112631",
+    "site": "cafein.com.tw",
+    "by": "CAFE!N",
+    "alt": "CAFE!N ×《尋找威利》聯名",
+    "about": "威利聯名飲品與周邊",
+    "w": 640,
+    "h": 360
+   },
+   {
+    "url": "https://www.kungfutea.com.tw/upload/news_list_pic/twL_news_26L14_XLTubfSEAm.jpg",
+    "page": "https://www.kungfutea.com.tw/news-detail/342__1/",
+    "site": "kungfutea.com.tw",
+    "by": "功夫茶",
+    "alt": "功夫茶草莓季，12/16 上市",
+    "about": "草莓季新品 65 元起",
+    "w": 730,
+    "h": 730
+   },
+   {
+    "url": "https://storage.googleapis.com/wwwpkcard/website/assets/img/hb_banner_202611.jpg",
+    "page": "https://www.pkcard.com.tw/gift.php",
+    "site": "pkcard.com.tw",
+    "by": "肯德基",
+    "alt": "必勝客、肯德基雙饗卡的生日禮金",
+    "about": "生日禮金及歡聚餐優惠",
+    "w": 1280,
+    "h": 720
+   }
+  ]
  },
  "2026-12-27-daily-656645": {
   "image": {
@@ -948,6 +1097,17 @@
     "about": "聖誕跨年享樂餐與小套餐",
     "w": 644,
     "h": 380
+   },
+   {
+    "url": "https://image.pizzahut.com.tw/dynamic/products_list/8d006b903dc577839601a47b08fb19b7.jpg",
+    "page": "https://www.pizzahut.com.tw/",
+    "site": "pizzahut.com.tw",
+    "by": "必勝客",
+    "alt": "必勝客官網菜單上的起司鍋比薩",
+    "about": "四重濃起司鍋火山餐",
+    "w": 320,
+    "h": 240,
+    "dish": true
    }
   ]
  },
