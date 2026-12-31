@@ -13,6 +13,10 @@ import { createHash } from "node:crypto";
 import { unstable_cache } from "next/cache";
 import { cache } from "react";
 import fixes from "@/data/articles.json";
+import FEST_PHOTOS from "@/data/festival-photos.json";
+import HOLIDAYS from "@/data/holidays.json";
+import { mergeFestPhotos, type FestPhotos } from "./festival-photos";
+import type { Holidays } from "./festivals";
 import { readable } from "./article-check";
 import { dealEnds, fixArticleDays, lastEnd } from "./article-dates";
 import { normalizeOffer, relatedTo, unifyGroups } from "./normalize";
@@ -97,7 +101,7 @@ export function getBrand(slug: string) {
       const { by, list } = relatedTo(o, offers);
       return { o, branches: branches[slug] ?? [], related: sortOffers(list).slice(0, 4), relatedBy: by, history: hist?.[slug] ?? [], deals: general.deals.filter((d) => d.key === slug) };
     },
-    ["brand-v7", slug],
+    ["brand-v8", slug],
     { revalidate: 7 * 86400, tags: [brandTag(slug)] },
   )();
 }
@@ -188,7 +192,7 @@ async function loadDeals(offersNow = loadOffers()): Promise<DealData> {
     throw e;
   }
 }
-export const getDeals = unstable_cache(() => loadDeals(), ["deals-v11"], { revalidate: 86400, tags: [OFFERS_TAG] });
+export const getDeals = unstable_cache(() => loadDeals(), ["deals-v12"], { revalidate: 86400, tags: [OFFERS_TAG] });
 
 /** 一般優惠的分店（只送目前有優惠的品牌）：[品牌 key, 分店名, 縣市, 行政區, 緯度, 經度] */
 async function loadDealRows(): Promise<[string, string, string, string, number, number][]> {
@@ -295,6 +299,33 @@ async function loadMenuMeta(): Promise<Record<string, MenuMeta>> {
   }
 }
 export const getMenuMeta = unstable_cache(loadMenuMeta, ["menu-meta-v2"], { revalidate: 86400, tags: [OFFERS_TAG] });
+
+/** 官方放假日：程式裡帶一份，agent 抓到新年度的會存進資料庫（agents/holidays.ts）。一年才變一次，7 天看一次就夠 */
+export const getHolidays = cache(
+  unstable_cache(
+    async (): Promise<Holidays> => {
+      // 讀不到資料庫就用程式裡帶的，不影響頁面
+      const db = await readJson<import("./agents/holidays").HolidayState>("holidays").catch(() => null);
+      return { ...HOLIDAYS, ...db?.years };
+    },
+    ["holidays-v1"],
+    { revalidate: 604800 },
+  ),
+);
+
+/** 節慶專區的照片：人工核對過的在程式裡，agent 之後找到的在資料庫（agents/festival-photos.ts）；跟優惠一起更新 */
+const foundPhotos = unstable_cache(
+  async () => {
+    const db = await readJson<import("./agents/festival-photos").FestPhotoState>("festival-photos").catch(() => null);
+    return { books: db?.books ?? {}, gone: db?.gone ?? [] };
+  },
+  ["festival-photos-v1"],
+  { revalidate: 86400, tags: [OFFERS_TAG] },
+);
+export const getFestivalPhotos = cache(async (): Promise<FestPhotos> => {
+  const { books, gone } = await foundPhotos();
+  return mergeFestPhotos(FEST_PHOTOS as FestPhotos, books, gone);
+});
 
 /* ───────── 文章（寫文章 agent；tag "articles"：新文章發出時才更新） ───────── */
 export type ArticleCard = Pick<import("./agents/writer").Article, "slug" | "kind" | "title" | "desc" | "date" | "cover" | "image" | "prev"> & { /** 全部優惠都結束的那一天 */ end?: string };

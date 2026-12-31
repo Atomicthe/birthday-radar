@@ -43,7 +43,13 @@ const PAGES: [RegExp, Page[]][] = [
   [/可不可/, [{ url: "https://kebuke.com/" }]],
   [/功夫茶/, [{ url: "https://www.kungfutea.com.tw/" }]],
   [/cafe ?!? ?n(?![a-z])/i, [{ url: "https://www.cafein.com.tw/" }]],
-  [/茶湯會|tp ?tea/i, [{ url: "https://www.tptea.com.tw/" }]],
+  [/茶湯會|tp-? ?tea/i, [{ url: "https://tw.tp-tea.com/news/", js: true }, { url: "https://tw.tp-tea.com/", js: true }]],
+  [/tea ?top|第一味/i, [{ url: "https://www.teatop.com.tw/" }]],
+  [/mr\.? ?wish/i, [{ url: "https://www.mr-wish.com/" }]],
+  [/大茗/, [{ url: "https://www.damingtea.com.tw/" }]],
+  [/fridays/i, [{ url: "https://www.tgifridays.com.tw/news" }]],
+  [/三商巧福|三商餐飲/, [{ url: "https://www.3375.com.tw/Info/News" }]],
+  [/cafe ?del ?sol/i, [{ url: "https://cafedelsol.com.tw/" }]],
   [/王品|原燒|西堤|陶板屋|夏慕尼|藝奇|^聚|石二鍋|品田|青花驕|和牛涮|肉次方|尬鍋|享鴨|莆田|丰禾|就饗|阪前|12mini/, [{ url: "https://www.wowfms.com/news.php" }]],
 ];
 /** 這個品牌的官網頁面（先活動頁，再用我們查過的官網首頁） */
@@ -156,7 +162,7 @@ export function photoItems(a: Pick<Article, "title" | "layout" | "sections">): P
 
 /* ───────── 下載、看圖、配對 ───────── */
 
-const fingerprint = (buf: Buffer) => createHash("sha1").update(buf).digest("hex").slice(0, 12);
+export const fingerprint = (buf: Buffer) => createHash("sha1").update(buf).digest("hex").slice(0, 12);
 type Shot = { url: string; page: string; brand: string; ctx: string; buf: Buffer; info: ImageInfo; hash: string };
 const MAX_SHOTS = 24;
 /** 一次送給 AI 看的圖加起來最多這麼大（Gemini 一次請求上限 20 MB，base64 會變大三分之一） */
@@ -277,6 +283,12 @@ ${items.map((x, i) => `${i + 1}. ${x.text}`).join("\n")}
 
 每一張圖都回答：它在宣傳文章裡的哪一項？要圖上的商品、活動名稱或文字明確是同一個活動才算；只是同品牌的其他商品、其他檔期、一般形象圖，item 都填 0。最後一項是整篇文章的主題，圖在講同一個主題（例如同一個月的壽星禮）但對不到前面任何一項時才填它。
 對不到任何一項、但畫面主要是食物或飲料的照片（只印了店名或祝賀語也算），dish 填 true；海報、折價券、有價錢或折扣字樣的填 false。`;
+
+const askLook = (ai: GeminiSession, shots: Shot[], items: PhotoItem[]) => ai.json<{ images: Seen[] }>(PROMPT(shots, items), SCHEMA, { images: shots.map((s) => ({ mimeType: s.info.type, data: s.buf.toString("base64") })), job: "look", timeoutMs: 90_000 });
+/** 看圖：每張圖上寫什麼、對到哪一項（節慶專區用） */
+export const lookAt = async (ai: GeminiSession, shots: Shot[], items: PhotoItem[]): Promise<Seen[] | null> => (await askLook(ai, shots, items)).data?.images ?? null;
+/** 圖上寫的結束日 → YYYY-MM-DD；沒寫或看不懂就沒有 */
+export const endOfPhoto = (until: string | undefined, today: string): string | undefined => (until && endOf(until, today)) || undefined;
 
 /** 核對 AI 的配對：圖上的字或活動標題要跟那一項至少有兩個共同線索（只有一個字詞碰巧一樣不算）；結束了的、菸酒類、別家的、別的月份的不用 */
 export function matchShots(shots: Pick<Shot, "brand" | "ctx" | "hash">[], items: PhotoItem[], seen: Seen[], date: string, brands: string[]): { shot: number; item: number; dish?: true }[] {
@@ -440,7 +452,7 @@ export async function findPhotos(ai: GeminiSession, a: Article, ctx: Ctx): Promi
     for (const s of got) if (!have.some((p) => p.url === s.url) && !shots.some((x) => x.hash === s.hash) && shots.reduce((n, x) => n + x.buf.length, s.buf.length) <= MAX_BYTES) shots.push(s);
   }
   if (!shots.length) return { photos: [], note: `${tried} 個官網都沒有可用的圖` };
-  const r = await ai.json<{ images: Seen[] }>(PROMPT(shots, items), SCHEMA, { images: shots.map((s) => ({ mimeType: s.info.type, data: s.buf.toString("base64") })), job: "look", timeoutMs: 90_000 });
+  const r = await askLook(ai, shots, items);
   if (!r.data) return { photos: [], note: `看圖沒有回應（${r.error ?? ""}）` };
   const seen = r.data.images ?? [];
   const names = brands.map((b) => b.name);
@@ -467,7 +479,7 @@ export async function findPhotos(ai: GeminiSession, a: Article, ctx: Ctx): Promi
   return { image: lead, photos: list.filter((p) => p !== lead).slice(0, MAX_BODY), note: `${list.length ? `配了 ${list.length} 張活動照片` : `看了 ${shots.length} 張官網圖，沒有對得上的`}${cut || extra ? `（是非判斷拿掉 ${cut} 張、補上 ${extra} 張）` : ""}` };
 }
 /** 出處寫的名字：「星巴克官網」；品牌名太長或查得到媒體名稱就用網域 */
-const byOf = (brand: string, site: string) => {
+export const byOf = (brand: string, site: string) => {
   const b = brand.split(/[／/（(]/)[0].trim();
   return /wowfms/.test(site) ? "王品瘋美食" : siteLabel(site) !== site ? siteLabel(site) : b.length <= 12 ? b : undefined;
 };

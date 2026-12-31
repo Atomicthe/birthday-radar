@@ -11,6 +11,8 @@ import { isWrong } from "./deal-sense";
 import { dedupeDeals } from "../deal-dedupe";
 import { fixDates } from "../deal-dates";
 import { isAbroad } from "../drink-rules";
+import { between, dayName, festivals, isOpen, rowsOf, tooLate, zoneOf, type Festival, type Group, type Holidays } from "../festivals";
+import type { FoodDealState } from "./food-deals";
 import { isLive, lastDay } from "../deals";
 import type { GeminiSession } from "./gemini";
 import { menuItems, type MenuState } from "./menus";
@@ -22,6 +24,7 @@ import type { AuditState } from "./audit";
  * 寫文章 agent（像部落客，但只寫我們手上有來源的事）：
  * - 每天挑「今天最值得寫」的 1 篇：品牌新品、新優惠、跟進之前寫過的（延長、提早結束、又出新口味）。
  * - 固定專題：每週一「本週必喝必吃優惠」、每月 1～3 日「本月壽星必吃優惠」、每月 24 日後「下個月壽星：月底前要先做的事」。
+ * - 節慶特輯（festivals.ts 的日曆）：大節日專區開張時一篇「先準備什麼」，連假前幾天一篇「這幾天怎麼吃」。
  * - 題目分數都用規則算（不花 AI）；寫稿用 Flash（品質比 Lite 好）。
  * - 查核不花 AI：文章裡的每個數字（價錢、日期）都要出現在提供的資料裡，對不上的段落刪掉；刪太多就不發。
  * - 照片：品牌官網上對應的活動圖（article-photos.ts）；找不到就用程式畫的 emoji 封面。
@@ -33,7 +36,7 @@ export type Block =
   | { t: "tldr" | "list" | "steps"; items: string[] }
   | { t: "h" | "p" | "tip" | "warn"; text: string }
   | { t: "deals"; deals: Deal[] };
-export type ArticleKind = "daily" | "followup" | "weekly" | "monthly" | "prep";
+export type ArticleKind = "daily" | "followup" | "weekly" | "monthly" | "prep" | "festival";
 /** 官網活動照片：引用網址，不轉存。about＝在講文章的哪一項（決定放在哪一段）、by＝出處寫的名字、w/h＝先留好位置，載入時畫面不跳 */
 export type ArticleImage = { url: string; page: string; site: string; alt: string; about?: string; by?: string; w?: number; h?: number; /** 品牌的餐點照，不是這個活動的宣傳圖（圖說要寫「示意」） */ dish?: true; /** 是非判斷確認過的日期 */ sure?: string; /** 圖檔的指紋：官網把同一個網址換成別張圖時看得出來 */ hash?: string };
 export type Article = {
@@ -126,7 +129,56 @@ const srcOf = (s: { title: string; url: string; site: string }) => ({ title: s.t
 /** 新品文字裡的關鍵字（找菜單品項用）：2～4 個字的中文詞 */
 const keywordsOf = (s: string) => [...new Set((s.match(/[\p{Script=Han}]{2,6}/gu) ?? []).filter((w) => !/新品|限定|聯名|推出|上市|開賣|回歸|系列|期間|優惠|品牌/.test(w)))].slice(0, 6);
 
-export function candidates({ drinks, offers, menus, state, today, hour }: { drinks: DrinkState; offers: Offer[]; menus: MenuState; state: ArticleState; today: string; hour: number }): Topic[] {
+/** 節慶特輯現在該寫哪一篇：early＝專區剛開（提前 3 週以上的大節才有），eve＝前 5 天到倒數第二天 */
+export function festivalPhase(f: Festival, today: string): "early" | "eve" | undefined {
+  if (!isOpen(f, today)) return undefined;
+  const left = between(today, f.from);
+  if (left <= 5) return today < f.to || f.from === f.to ? "eve" : undefined;
+  return between(f.open, f.from) >= 21 && left > 10 ? "early" : undefined;
+}
+/** 官網清單上的活動名稱（「活動：2027 福袋發財卡」）：沒有內容，寫進文章只會變成空話 */
+const TITLE_ONLY = /^(?:活動|預購|本檔主題)：/;
+/** 一篇裡每一類最多幾則：快到了以「去哪吃」為主，剛開張以「先買什麼」為主 */
+const FEST_MAX: Record<"early" | "eve", Record<Group, number>> = { eve: { eat: 9, drink: 3, store: 4, market: 1, gift: 2 }, early: { eat: 4, drink: 1, store: 1, market: 2, gift: 10 } };
+/** 節慶特輯的題目：用專區同一套規則挑優惠，每家最多 2 則 */
+function festivalTopics(ctx: { deals: DrinkDeal[]; brands: Map<string, { name: string; slug?: string; cat: string }>; written: Map<string, Article>; today: string; holidays: Holidays }): Topic[] {
+  const { today, holidays, written } = ctx;
+  return festivals(holidays, today).flatMap((f): Topic[] => {
+    const phase = festivalPhase(f, today);
+    const key = `festival:${f.id}:${f.day.slice(0, 4)}:${phase}`;
+    if (!phase || written.has(key)) return [];
+    const brands = [...ctx.brands].map(([k, b]) => ({ key: k, name: b.name, cat: b.cat as never, ...(b.slug && { slug: b.slug }) }));
+    const z = zoneOf(f, { deals: ctx.deals, brands }, today, holidays);
+    // 快到了：只寫那幾天真的能用、還來得及訂的。剛開張：寫明是這個節慶的（年菜預購、早鳥）
+    const deals = z.deals.filter((d) => !d.guess && !TITLE_ONLY.test(d.text) && (phase === "eve" ? d.on.some((x) => x >= today) && !tooLate(d, undefined, today) : d.named));
+    const pick = rowsOf({ ...z, deals }, today).flatMap((g) => g.rows.flatMap((r) => r.deals.slice(0, 2)).slice(0, FEST_MAX[phase][g.g]));
+    if (pick.length < 6) return [];
+    // 連假過到一半才寫：從今天算起，過了的那幾天不提
+    const start = f.from < today ? today : f.from;
+    const show = (d: string) => `${md(d)}${dayName(d, holidays) && `（${dayName(d, holidays)}）`}`;
+    return [
+      {
+        key,
+        kind: "festival",
+        score: 95,
+        angle:
+          phase === "eve"
+            ? `${f.name}特輯：${start === f.to ? md(f.to) : `${md(start)}～${md(f.to)}`}哪一天有什麼優惠。照日期或照「聚餐／外帶／超商」整理，要先訂位、限量的先講。標題要有「${f.name.replace(/・.*/, "")}」。`
+            : `${f.name}提前準備：現在就能預購、早鳥、先搶的優惠，依截止日排，先講最快結束的。標題要有「${f.name.replace(/・.*/, "")}」。`,
+        facts: {
+          節慶: f.name,
+          日期: start === f.to ? show(f.to) : `${show(start)} 到 ${show(f.to)}`,
+          ...(f.off && { 放假: `${f.off.from} 到 ${f.off.to}，共 ${f.off.days} 天` }),
+          優惠: pick.map((d) => ({ ...dealFact(d), ...(d.on.length && d.on.length < z.days.length && { 這個節慶能用的日子: d.on.filter((x) => x >= today).map(show).join("、") }), ...(d.ahead && { 要提前幾天訂: d.ahead }) })),
+        },
+        brands: pick.map((d) => ({ name: z.brands[d.key]?.name ?? d.brand, ...(ctx.brands.get(d.key)?.cat === "drinks" && { key: d.key }), ...(z.brands[d.key]?.slug && { slug: z.brands[d.key].slug }) })),
+        sources: pick.map((d) => ({ ...srcOf(d.src), about: `${d.brand}${d.text}` })),
+      },
+    ];
+  });
+}
+
+export function candidates({ drinks, offers, menus, state, today, hour, food, holidays }: { drinks: DrinkState; offers: Offer[]; menus: MenuState; state: ArticleState; today: string; hour: number; food?: FoodDealState; holidays?: Holidays }): Topic[] {
   const out: Topic[] = [];
   // 跟網站顯示的一樣：先用規則校正（標籤、只限某幾月的活動過期），再挑還有效的
   const live = unifyGroups(offers.map((o) => normalizeOffer(o, today))).filter((o) => !o.expired);
@@ -195,6 +247,13 @@ export function candidates({ drinks, offers, menus, state, today, hour }: { drin
         brands: prep.map((o) => ({ name: o.brand, slug: o.slug })),
         sources: prep.flatMap((o) => o.sources.slice(0, 1).map((s) => ({ ...srcOf({ title: s.title, url: s.url, site: s.site ?? new URL(s.url).hostname }), about: o.brand }))),
       });
+  }
+
+  // 節慶特輯
+  if (holidays && hour >= 7) {
+    const meals = (food?.deals ?? []).map(fixDates).filter((d) => isLive(d, today) && !isWrong(d, food?.ended, today));
+    const brands = new Map([...Object.entries(drinks.brands).map(([k, b]) => [k, { name: b.name, slug: b.slug, cat: "drinks" }] as const), ...Object.entries(food?.brands ?? {}).map(([k, b]) => [k, { name: b.name, slug: b.slug, cat: b.cat }] as const)]);
+    out.push(...festivalTopics({ deals: dedupeDeals([...meals, ...usable]), brands, written, today, holidays }));
   }
 
   // 每日：品牌新品（3 天內）——幾家媒體報同一品牌、品牌越大，分數越高
@@ -275,7 +334,7 @@ const SCHEMA = {
     title: { type: "STRING", description: "文章標題，32 字以內，含品牌名和重點（例如價錢、買一送一、月份）" },
     desc: { type: "STRING", description: "摘要，80 字以內" },
     emoji: { type: "STRING", description: "代表這篇的一個 emoji" },
-    kicker: { type: "STRING", description: "封面小標，8 字以內：每日新品寫「新品速報」、優惠寫「優惠快報」、跟進寫「後續追蹤」、每週寫「本週必喝必吃」、每月寫「本月壽星」" },
+    kicker: { type: "STRING", description: "封面小標，8 字以內：每日新品寫「新品速報」、優惠寫「優惠快報」、跟進寫「後續追蹤」、每週寫「本週必喝必吃」、每月寫「本月壽星」、節慶寫「節慶特輯」" },
     headline: { type: "STRING", description: "封面大字，14 字以內" },
     sub: { type: "STRING", description: "封面副標，24 字以內" },
     sections: {
@@ -524,11 +583,11 @@ export function ownFacts(a: Article, d: { offers: Offer[]; menus: MenuState }): 
  * 一輪最多寫 1 篇：固定專題（週一、月初、月底）優先，其次每天 1 篇（台灣時間 11 點後）。
  * 同一題目當天失敗就不再試（明天再說），避免一直花 AI。
  */
-export async function writeArticles(ai: GeminiSession, given: { drinks: DrinkState; offers: Offer[]; menus: MenuState; state: ArticleState; today: string; hour: number; timeLeft?: () => number; /** 對照巡查員查過的優惠；有查過的才拿來寫 */ audit?: AuditState | null; verify?: Verify }) {
+export async function writeArticles(ai: GeminiSession, given: { drinks: DrinkState; offers: Offer[]; menus: MenuState; state: ArticleState; today: string; hour: number; food?: FoodDealState; holidays?: Holidays; timeLeft?: () => number; /** 對照巡查員查過的優惠；有查過的才拿來寫 */ audit?: AuditState | null; verify?: Verify }) {
   const { state, today, hour, audit } = given;
   // 還沒對過原文的優惠先不寫（每輪結束後就會查，下一輪就能用）；巡查員停擺超過兩天就照舊
   const fresh = Boolean(audit?.done?.[0] && audit.done[0].at.slice(0, 10) >= addDays(today, -2));
-  const ctx = fresh ? { ...given, drinks: { ...given.drinks, deals: given.drinks.deals.filter((d) => audit!.deals[d.id]) } } : given;
+  const ctx = fresh ? { ...given, drinks: { ...given.drinks, deals: given.drinks.deals.filter((d) => audit!.deals[d.id]) }, ...(given.food && { food: { ...given.food, deals: given.food.deals.filter((d) => audit!.deals[d.id]) } }) } : given;
   state.tries ??= {};
   for (const [k, d] of Object.entries(state.tries)) if (d < addDays(today, -7)) delete state.tries[k];
   const todays = state.list.filter((a) => a.date === today);

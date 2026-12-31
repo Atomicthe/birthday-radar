@@ -6,9 +6,11 @@ import { hotItem } from "@/lib/hot";
 import { itemEmoji } from "@/lib/item-emoji";
 import { findItems, GROUPS, historyNote, ITEM_KIND, ITEM_SORT, itemLive, offPercent, orderItems, periodText, priceText, sortItems, type GroupKey, type ItemKind, type ItemSort, type MarketBook, type MarketItem } from "@/lib/market";
 import { loadMarket } from "@/lib/market-client";
+import { subOf } from "@/lib/shelf";
 import { chip } from "../FilterParts";
 import SearchBox from "../SearchBox";
 import { CompareSlot, ItemButtons } from "./ItemButtons";
+import SubShelf from "./SubShelf";
 
 export type ItemPick = { k: ItemKind; m: boolean };
 const FIRST = 12;
@@ -67,6 +69,8 @@ export default function MarketItems({ bookKey, name, q: q0, day, pick: from }: {
   const [failed, setFailed] = useState(false);
   const [q, setQ] = useState(q0);
   const [g, setG] = useState<GroupKey | "">("");
+  /** 大分類裡的小分類（冷凍 → 水餃） */
+  const [sub, setSub] = useState("");
   const [k, setK] = useState<ItemKind | "">(from?.k ?? "");
   const [card, setCard] = useState<"" | "no" | "yes">(from ? (from.m ? "yes" : "no") : "");
   const [by, setBy] = useState<ItemSort>("");
@@ -92,7 +96,7 @@ export default function MarketItems({ bookKey, name, q: q0, day, pick: from }: {
   /** 這一檔完全沒有的分類不列；只是被條件篩掉的留著（數字變 0），格子才不會跳來跳去 */
   const groups = useMemo(() => (Object.keys(GROUPS) as GroupKey[]).filter((x) => live.some((i) => i.c === x)), [live]);
   const count = useMemo(() => pool.reduce((m, i) => m.set(i.c, (m.get(i.c) ?? 0) + 1), new Map<GroupKey, number>()), [pool]);
-  const list = useMemo(() => orderItems(g ? pool.filter((i) => i.c === g) : pool, by), [pool, g, by]);
+  const list = useMemo(() => orderItems(g ? pool.filter((i) => i.c === g && (!sub || subOf(i) === sub)) : pool, by), [pool, g, sub, by]);
   const pick = (f: () => void) => {
     f();
     setN(FIRST);
@@ -108,13 +112,15 @@ export default function MarketItems({ bookKey, name, q: q0, day, pick: from }: {
       <SearchBox value={q} onChange={(x) => pick(() => setQ(x))} label={`在${name}找商品`} placeholder="找商品，例如：衛生紙、鮮奶" />
       <div role="group" aria-label="商品分類" className="grid grid-cols-5 gap-1.5">
         {groups.map((x) => (
-          <button key={x} type="button" aria-pressed={g === x} onClick={() => pick(() => setG(g === x ? "" : x))} className={`flex flex-col items-center rounded-xl border px-0.5 py-1.5 text-[11px] leading-tight transition ${g === x ? "border-accent bg-accent-50 font-semibold text-accent" : "border-transparent bg-card"} ${count.get(x) ? "" : "text-mute"}`}>
+          <button key={x} type="button" aria-pressed={g === x} onClick={() => pick(() => { setG(g === x ? "" : x); setSub(""); })} className={`flex flex-col items-center rounded-xl border px-0.5 py-1.5 text-[11px] leading-tight transition ${g === x ? "border-accent bg-accent-50 font-semibold text-accent" : "border-transparent bg-card"} ${count.get(x) ? "" : "text-mute"}`}>
             <span aria-hidden className={`text-lg leading-6 ${count.get(x) ? "" : "opacity-40 grayscale"}`}>{GROUPS[x].emoji}</span>
-            {GROUPS[x].label}
+            {/* 窄手機放不下四個字：兩個字一組換行（生鮮／蔬果），不會拆成「生鮮蔬／果」 */}
+            <span className="text-center">{GROUPS[x].label.match(/../g)!.map((w) => <span key={w} className="inline-block">{w}</span>)}</span>
             <span className={`text-[10px] font-normal ${g === x ? "" : "text-mute"}`}>{count.get(x) ?? 0}</span>
           </button>
         ))}
       </div>
+      {g && <SubShelf all={live} pool={pool} g={g} sub={sub} onPick={(x) => pick(() => setSub(x))} />}
       <div className="flex flex-wrap gap-1.5">
         {(["bogo", "second", "off"] as ItemKind[]).filter((x) => live.some((i) => i.k === x)).map((x) => (
           <button key={x} type="button" aria-pressed={k === x} onClick={() => pick(() => setK(k === x ? "" : x))} className={chip(k === x)}>
@@ -159,7 +165,7 @@ export default function MarketItems({ bookKey, name, q: q0, day, pick: from }: {
       ) : (
         <p role="status" className="py-2 text-center text-xs text-mute">
           本檔沒有符合的商品。
-          <button type="button" onClick={() => pick(() => { setQ(""); setG(""); setK(""); setCard(""); setSoon(false); })} className="ml-1 text-accent underline">看全部</button>
+          <button type="button" onClick={() => pick(() => { setQ(""); setG(""); setSub(""); setK(""); setCard(""); setSoon(false); })} className="ml-1 text-accent underline">看全部</button>
         </p>
       )}
       <p className="text-[11px] leading-relaxed text-mute">

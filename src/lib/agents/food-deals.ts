@@ -35,7 +35,11 @@ const NOT_FOOD_DEAL = /信用卡|刷卡|股[市價票]|營收|投資|房[價市]
 /** 標題像不像餐廳優惠文章（2026-12-23 用 23 個來源、1.1 萬個標題試過：一天約 15 篇，幾乎都是真的優惠） */
 /** 超市、量販的「尾牙家電祭」也是大家會用到的檔期 */
 const MARKET_APPLIANCE = /(?:全聯|萬家福|家樂福|樂家康|愛買|好市多|costco).{0,20}家電/i;
-export const isFoodDealTitle = (t: string) => FOOD_DEAL.test(t) && !NOT_FOOD_DEAL.test(MARKET_APPLIANCE.test(t) ? t.replace(/家電/g, "") : t);
+/** 節慶吃什麼（年菜預購、母親節套餐、過年營業時間）：標題常常沒寫折數，但文章裡就是節慶專區要的 */
+const FEAST =
+  /(?:年菜|圍爐|除夕|春節|過年|母親節|父親節|情人節|七夕|中秋|端午|聖誕|耶誕|跨年|冬至|元宵|尾牙).{0,24}(?:套餐|餐廳|大餐|預購|早鳥|禮盒|福袋|吃什麼|營業時間|有營業|不打烊)|(?:年菜|月餅|粽子|福袋).{0,24}(?:預購|預訂|開賣|開搶|早鳥|懶人包|一次看|抽\s?\d+\s?萬|\d\s?折|\d\s?元)|圍爐.{0,24}(?:預訂|\d\s?元)/;
+const NOT_FEAST = /食譜|作法|做法|怎麼做|怎麼煮|熱量|卡路里|營養師|醫師|減重|禁忌|習俗|拜拜|祭祖|票房|特別節目|紅白|交通|管制|車票|疏運|天氣|寒流|衣|鞋|包包|彩妝|保養|刮刮樂|彩券|捷運|高鐵|台鐵|煙火|皮克敏/;
+export const isFoodDealTitle = (t: string) => (FOOD_DEAL.test(t) || (FEAST.test(t) && !NOT_FEAST.test(t))) && !NOT_FOOD_DEAL.test(MARKET_APPLIANCE.test(t) ? t.replace(/家電/g, "") : t);
 /** 一般優惠文章裡也常順便寫壽星優惠（「生日吃到飽免費、姓名對中送牛排」）：兩種都整理 */
 export const hasBirthdayToo = (title: string, text: string) => /壽星|生日/.test(title) || (text.match(/壽星/g)?.length ?? 0) >= 2;
 

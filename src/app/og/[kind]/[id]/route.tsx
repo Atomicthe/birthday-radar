@@ -2,7 +2,8 @@ import { ImageResponse } from "next/og";
 import { coverLines, widthOf } from "@/lib/cover";
 import { getArticle, getBrand, getOffers } from "@/lib/data";
 import { CATEGORIES, type Category } from "@/lib/offers";
-import { brandOg, categoryOg, monthOg, newsOg, ogHash, ogPath, type OgKind, type OgSpec } from "@/lib/og-url";
+import { brandOg, categoryOg, festivalOg, monthOg, newsOg, ogHash, ogPath, type OgKind, type OgSpec } from "@/lib/og-url";
+import { DEFS } from "@/lib/festivals";
 import { SITE_NAME } from "@/lib/site";
 import { TONE } from "../../../news/Cover";
 
@@ -14,6 +15,10 @@ async function specOf(kind: string, id: string): Promise<OgSpec | null> {
   }
   if (kind === "category" && Object.hasOwn(CATEGORIES, id)) return categoryOg(id as Category, (await getOffers()).filter((o) => !o.expired && o.category === id).length);
   if (kind === "month" && /^(?:[1-9]|1[0-2])$/.test(id)) return monthOg(Number(id));
+  if (kind === "festival") {
+    const f = DEFS.find((x) => x.id === id);
+    return f ? festivalOg(f) : null;
+  }
   if (kind === "news" && /^[a-z0-9-]{1,80}$/.test(id)) {
     const a = await getArticle(id);
     return a ? newsOg(a, TONE[a.kind] ?? TONE.daily) : null;

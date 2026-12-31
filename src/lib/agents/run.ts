@@ -2,6 +2,9 @@ import { checkCakes, type CakeState } from "./cakes";
 import { checkMarkets, marketBranches, type MarketState } from "./market";
 import { checkPlaza, priceTrouble } from "./prices";
 import { logPrices } from "./price-log";
+import BUILTIN_HOLIDAYS from "../../data/holidays.json";
+import { fetchCalendar, HOLIDAY_KEY, missingYear, type HolidayState } from "./holidays";
+import { openWords, type Holidays } from "../festivals";
 import { checkMenus, type MenuState } from "./menus";
 import { emptyArticles, ownFacts, writeArticles, type ArticleState, type Verify } from "./writer";
 import { verifyArticle } from "./article-verify";
@@ -9,6 +12,9 @@ import type { AuditState } from "./audit";
 import { pageBook } from "./pages";
 import { scoutModels } from "./scout";
 import { photoRound } from "./article-photos";
+import { emptyFestPhotos, FEST_PHOTO_KEY, festivalData, festivalPhotoRound, type FestPhotoState } from "./festival-photos";
+import FEST_PHOTOS from "../../data/festival-photos.json";
+import type { FestPhotos } from "../festival-photos";
 import { hasPhoto } from "../article-check";
 import { checkDeals, emptyFoodDeals, hasBirthdayToo, isFoodDealTitle, linkFood, mergeFoodDeals, splitDeals, tidyFoodDeals, type FoodDealState } from "./food-deals";
 import { applyStyles, canonDrinks, DEAL_KEYWORDS, mergeNews, NEWS_KEYWORDS, drinkBranches, emptyDrinks, expireDeals, extractDeals, findBrand, judgeDrinkChains, mergeDeals, refreshDrinkBrands, stylesTodo, type DrinkState } from "./drinks";
@@ -248,7 +254,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
   try {
     if (!locked) throw new Error("資料庫連不上，今天不執行");
     // 一次查詢讀完所有資料；存檔時跟這份比，沒變的不寫（省 Neon 寫入）
-    const written = await readMany([...Object.values(K).filter((k) => k !== K.runs && k !== K.signals), "tip-decisions", "audit"]);
+    const written = await readMany([...Object.values(K).filter((k) => k !== K.runs && k !== K.signals), "tip-decisions", "audit", HOLIDAY_KEY, FEST_PHOTO_KEY]);
     const load = <T>(key: string): T | null => {
       const text = written.get(key);
       if (text === undefined) return null;
@@ -287,6 +293,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     const perkHist: PerkHistory = perkHist0 ?? {};
     const reports: ReportsState = { ...emptyReports(), ...(reports0 ?? {}) };
     const articles = { ...emptyArticles(), ...(articles0 ?? {}) };
+    const festPhotos: FestPhotoState = { ...emptyFestPhotos(), ...(load<FestPhotoState>(FEST_PHOTO_KEY) ?? {}) };
     const newArticles: string[] = [];
     const drinks = { ...emptyDrinks(), ...(drinks0 ?? {}) };
     const drinkBr = drinkBr0 ?? {};
@@ -358,6 +365,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         [K.perkHistory, perkHist],
         [K.reports, reports],
         [K.health, health],
+        [FEST_PHOTO_KEY, festPhotos],
       ];
       const diff = now.map(([key, v]) => ({ key, text: JSON.stringify(v) })).filter((r) => written.get(r.key) !== r.text);
       await writeMany(diff);
@@ -659,8 +667,19 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
     const again = queueRewrites(offers, queue, today);
     if (again) log.notes.push(`內容來自舊文章的品牌：排了 ${again} 篇正確的文章重讀`);
 
+    // 放假日：程式帶一份，缺新年度時每月檢查一次（不花 AI）；抓不到就用現有的
+    const calendar0 = load<HolidayState>(HOLIDAY_KEY);
+    const holidays: Holidays = { ...BUILTIN_HOLIDAYS, ...calendar0?.years };
+    const lack = missingYear(BUILTIN_HOLIDAYS, calendar0, today);
+    if (lack) {
+      const got = await fetchCalendar(lack).catch(() => undefined);
+      if (got) holidays[lack] = got;
+      await writeJson(HOLIDAY_KEY, { years: { ...calendar0?.years, ...(got && { [lack]: got }) }, at: today } satisfies HolidayState).catch(() => {});
+      if (got) log.notes.push(`節慶日曆：收到 ${lack} 年的放假日`);
+    }
+
     // ② 讀文章（新的先讀）
-    queue.sort(readFirst(today));
+    queue.sort(readFirst(today, openWords(holidays, today)));
     const retryLater: QueueItem[] = []; // AI 暫時失敗的文章，這輪結束放回清單
     const readOne = async (item: QueueItem) => {
       let result = "";
@@ -1167,7 +1186,7 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
           const pages = (await Promise.all(a.sources.map((s) => page(s.url)))).filter((p) => p !== null);
           return verifyArticle(ai, a, pages, ownFacts(a, { offers, menus }), today, a.sources.length - pages.length);
         };
-        const write = () => writeArticles(ai, { drinks, offers, menus, state: articles, today, hour, timeLeft, audit: audit0, verify });
+        const write = () => writeArticles(ai, { drinks, offers, menus, food, holidays, state: articles, today, hour, timeLeft, audit: audit0, verify });
         let r = await write();
         if (r.note) log.notes.push(r.note);
         // 這個題目沒寫成：時間夠就換下一個題目再試一次，不用等下一輪
@@ -1184,6 +1203,17 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
         newArticles.push(...p.changed.filter((x) => !newArticles.includes(x)));
       } catch (e) {
         log.errors.push(`寫文章：${(e as Error).message.slice(0, 80)}`);
+      }
+    }
+
+    // ⑥-2 節慶專區配圖：有專區開著才做；一輪最多找 2 個品牌的官網
+    if (timeLeft() > 200_000 && aiLeft() && !aiBroken()) {
+      try {
+        const r = await festivalPhotoRound(ai, festPhotos, today, { ...festivalData({ drinks, food, market, offers }, today), holidays, packed: FEST_PHOTOS as FestPhotos, timeLeft });
+        if (r.changed) dirty = true;
+        log.notes.push(...r.notes);
+      } catch (e) {
+        log.errors.push(`節慶照片：${(e as Error).message.slice(0, 80)}`);
       }
     }
 
@@ -1273,10 +1303,10 @@ export async function runDaily({ force = false, timeBudgetMs = Number(process.en
   return log;
 }
 
-/** 讀的順序：最近 30 天的壽星文章最先（流量最大），再來是一般優惠和舊文章，都是新的先讀 */
-export const readFirst = (today: string) => {
+/** 讀的順序：最近 30 天的壽星文章最先（流量最大），再來是節慶專區開著時的節慶優惠（年菜、跨年），然後是一般優惠和舊文章，都是新的先讀 */
+export const readFirst = (today: string, festive?: RegExp) => {
   const day = (q: QueueItem) => q.date ?? q.addedAt;
-  const late = (q: QueueItem) => (q.kind === "deal" || Date.parse(today) - Date.parse(day(q)) > 30 * 86400_000 ? 1 : 0);
+  const late = (q: QueueItem) => (q.kind === "deal" ? (festive?.test(q.title) ? 1 : 2) : Date.parse(today) - Date.parse(day(q)) > 30 * 86400_000 ? 2 : 0);
   return (a: QueueItem, b: QueueItem) => late(a) - late(b) || day(b).localeCompare(day(a));
 };
 

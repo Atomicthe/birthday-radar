@@ -1,3 +1,4 @@
+import { DEFS } from "@/lib/festivals";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -58,6 +59,8 @@ export default async function ArticlePage({ params }: { params: Promise<{ slug: 
   const a = await getArticle(slug);
   if (!a) notFound();
   const cards = await getArticleCards();
+  // 節慶特輯：連到那個節慶的專區
+  const zone = a.kind === "festival" ? DEFS.find((f) => f.id === a.topic.split(":")[1]) : undefined;
   const from = articleSources(a.sources, a.brands.map((b) => b.name));
   const prev = a.prev ? cards.find((x) => x.slug === a.prev) : undefined;
   const later = cards.filter((x) => x.prev === a.slug);
@@ -116,8 +119,15 @@ export default async function ArticlePage({ params }: { params: Promise<{ slug: 
         </p>
       )}
       <ArticleBody a={a} tone={TONE[a.kind] ?? TONE.daily} />
+      {zone && (
+        <Link href={`/festival/${zone.id}`} className="flex items-center gap-3 rounded-3xl px-4 py-3 font-semibold text-white" style={{ backgroundImage: `linear-gradient(120deg, ${zone.tone[0]}, ${zone.tone[1]})` }}>
+          <span aria-hidden className="text-2xl">{zone.emoji}</span>
+          <span className="min-w-0 flex-1">照日期看全部{zone.name}優惠</span>
+          <span aria-hidden>→</span>
+        </Link>
+      )}
       <div className="flex flex-col items-center gap-2 rounded-3xl bg-accent-50 p-4 text-center text-sm">
-        <p className="font-semibold">🎉 覺得有用？傳給要過生日的朋友</p>
+        <p className="font-semibold">🎉 覺得有用？傳給{zone ? "要一起過節" : "要過生日"}的朋友</p>
         <ShareCard spec={articleCardSpec(a, TONE[a.kind] ?? TONE.daily)} label="📤 分享給朋友" className="rounded-full bg-accent px-4 py-2 font-semibold text-on-accent" />
       </div>
       {a.brands.length > 0 && (

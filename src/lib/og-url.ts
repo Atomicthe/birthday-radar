@@ -24,10 +24,11 @@ export function categoryOg(c: Category, count: number): OgSpec {
 export function monthOg(m: number): OgSpec {
   return { tone: ["#8a5a9e", "#c4603a"], emoji: "🎂", kicker: "📅 壽星月攻略", title: `${m} 月壽星優惠`, sub: `${m === 1 ? 12 : m - 1} 月就要先加入哪些會員，一次列給你`, whole: true };
 }
+export const festivalOg = (f: { name: string; emoji: string; tone: [string, string]; blurb: string }): OgSpec => ({ tone: f.tone, emoji: f.emoji, kicker: "🎊 節慶專區", title: `${f.name}優惠`, sub: f.blurb, whole: true });
 export const newsOg = (a: Card, tone: [string, string]): OgSpec => ({ tone, emoji: a.cover.emoji, kicker: a.cover.kicker, title: coverText(a.cover.headline, a.title), sub: a.cover.sub });
 
 export const ogHash = (s: OgSpec) => createHash("sha1").update(JSON.stringify(["v1", s])).digest("hex").slice(0, 8);
-export type OgKind = "brand" | "category" | "month" | "news";
+export type OgKind = "brand" | "category" | "month" | "news" | "festival";
 export const ogPath = (kind: OgKind, id: string, s: OgSpec) => `/og/${kind}/${encodeURIComponent(id)}?v=${ogHash(s)}`;
 /** 給 generateMetadata 用的 openGraph：標題、摘要沿用該頁的 */
 export const ogMeta = (kind: OgKind, id: string, s: OgSpec, meta: { title: string; description: string }) => ({

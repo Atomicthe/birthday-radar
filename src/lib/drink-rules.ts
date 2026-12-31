@@ -43,7 +43,7 @@ export const isAbroad = (title: string, brand: string) =>
   !/台灣|臺灣|全台|全臺|登台|來台/.test(title) && new RegExp(`(?:${ABROAD})\\s*${brand.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i").test(title);
 
 /** 不是品牌：通路、平台、統稱 */
-const NOT_BRAND = /^(?:各大)?(?:超商|四大超商|便利商店|超市|量販店?|手搖飲?|咖啡|飲料店)$|^line|foodpanda|熊貓|uber|電商|外送平台|momo|蝦皮/i;
+const NOT_BRAND = /業者$|郵輪|榮耀號|^(?:各大)?(?:超商|四大超商|便利商店|超市|量販店?|手搖飲?|咖啡|飲料店)$|^line|foodpanda|熊貓|uber|電商|外送平台|momo|蝦皮/i;
 export const isDrinkBrand = (name: string) => !NOT_BRAND.test(name.replace(/\s+/g, ""));
 /** 主要不是賣飲料的店：優惠要跟飲料有關才放進手搖頁 */
 const MIXED_SHOP = /7-?eleven|全家|萊爾富|ok ?mart|全聯|美廉社|家樂福|萬家福|樂家康|大潤發|楓康|lopia|唐吉[訶軻]德|donki|好市多|costco|愛買|超市|麥當勞|肯德基|摩斯|漢堡王|必勝客|達美樂|拿坡里|cold ?stone|mister ?donut|火鍋|鍋物|燒肉/i;

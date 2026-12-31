@@ -62,6 +62,13 @@ export function dealCardSpec(b: DealBrand, deals: Deal[]): CardSpec {
   return { tone: ["#2f6f73", "#d69a3a"], emoji: dealCat(b.cat).emoji, kicker: isShop(b.cat) ? `${dealCat(b.cat).label}優惠` : "餐廳優惠", title: b.name, lines, path: isShop(b.cat) ? "/market" : b.slug ? `/brand/${b.slug}` : "/deals" };
 }
 
+/** 節慶專區：每家挑一則最划算的 */
+export function festivalCardSpec(f: { id: string; name: string; emoji: string; tone: [string, string] }, total: number, top: { name: string; deals: { text: string; kind: Deal["kind"] }[] }[], on?: string): CardSpec {
+  const lines: CardSpec["lines"] = top.slice(0, 4).map((b) => ({ icon: DEAL_KIND[b.deals[0].kind].emoji, text: cutTo(`${b.name}：${b.deals[0].text}`, 40) }));
+  if (total > lines.length) lines.push({ icon: "➕", text: `還有 ${total - lines.length} 則，照日期整理好了` });
+  return { tone: f.tone, emoji: f.emoji, kicker: on ? `${on} 能用的優惠` : `${total} 則優惠`, title: `${f.name}優惠專區`, lines, path: `/festival/${f.id}`, cta: `看全部${f.name}優惠` };
+}
+
 /** 篩選後的清單：前幾家＋還有幾家，連結打開就是同一組條件 */
 export function listCardSpec(x: { labels: string[]; emoji?: string; birthday: boolean; /** 有設地點時不寫家數：朋友那邊的距離不一樣 */ total?: number; top: { icon: string; name: string; text: string }[]; path: string }): CardSpec {
   const what = x.birthday ? "壽星優惠" : "優惠";

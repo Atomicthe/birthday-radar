@@ -9,8 +9,8 @@ const norm = (s: string) =>
   s
     .normalize("NFKC")
     .toLowerCase()
-    .replace(/([買送第滿享打任選])([一二兩三四五六七八九])/g, (_, a: string, b: string) => a + DIGIT[b])
-    .replace(/([一二兩三四五六七八九])(?=[件杯折份個送])/g, (_, a: string) => DIGIT[a])
+    .replace(/([買送第滿享打任選開])([一二兩三四五六七八九])/g, (_, a: string, b: string) => a + DIGIT[b])
+    .replace(/([一二兩三四五六七八九])(?=[件杯折份個送款副])/g, (_, a: string) => DIGIT[a])
     .replace(/半價/g, "5折");
 const numbers = (s: string) => new Set(norm(s).match(/\d+(?:\.\d+)?/g) ?? []);
 /** 拿掉價錢、折數和到處都有的字，剩下的就是「什麼東西」 */

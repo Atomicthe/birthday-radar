@@ -8,6 +8,7 @@ export const TONE: Record<ArticleCard["kind"], [string, string]> = {
   weekly: ["#2f7d6d", "#7fb069"],
   monthly: ["#b8456b", "#e58a5e"],
   prep: ["#3a6ea5", "#6fb1c9"],
+  festival: ["#8a2f4f", "#c07a2c"],
 };
 
 export default function Cover({ a, small = false }: { a: Pick<ArticleCard, "kind" | "cover" | "slug" | "title">; small?: boolean }) {

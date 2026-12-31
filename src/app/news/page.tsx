@@ -15,7 +15,7 @@ export const metadata: Metadata = {
   alternates: { canonical: "/news" },
 };
 
-const LABEL = { daily: "新品・優惠", followup: "跟進", weekly: "本週必喝必吃", monthly: "本月壽星", prep: "壽星提醒" } as const;
+const LABEL = { daily: "新品・優惠", followup: "跟進", weekly: "本週必喝必吃", monthly: "本月壽星", prep: "壽星提醒", festival: "節慶特輯" } as const;
 
 export default async function NewsPage() {
   const list = await getArticleCards();

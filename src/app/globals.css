@@ -177,6 +177,12 @@ details.expand[open] > summary .chev {
   60% { transform: translateY(0) rotate(4deg); }
 }
 
+/* 節慶專區標題後面的圖案：慢慢飄 */
+@keyframes fest-float {
+  50% { transform: translateY(-10px) rotate(8deg); }
+}
+.fest-float { animation: fest-float 7s ease-in-out infinite; }
+
 /* 視差：用捲動驅動動畫（支援的瀏覽器才有；不支援就靜止） */
 @supports (animation-timeline: scroll()) {
   .px-layer {
@@ -204,7 +210,7 @@ details.expand[open] > summary .chev {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pin-pop, .ripple, .float-in, .sheet-up, .sheet-fade, .wiz-fab, .px-layer, .reveal, .tilt:hover .tilt-emoji { animation: none; }
+  .fest-float, .pin-pop, .ripple, .float-in, .sheet-up, .sheet-fade, .wiz-fab, .px-layer, .reveal, .tilt:hover .tilt-emoji { animation: none; }
   details.expand::details-content { transition: none; }
 }
 

@@ -23,13 +23,19 @@ type Props = {
   crop?: boolean;
   /** 下面放圖說和官網連結；short：旁邊已經有說明（優惠卡），只寫出處 */
   caption?: boolean | "short";
+  /** 載不到、換成 emoji 時通知：旁邊的「圖片來源」要跟著收掉 */
+  onBad?: () => void;
   className?: string;
   children: ReactNode;
 };
 
-export default function Photo({ img, box, eager = false, crop = false, caption = false, className = "", children }: Props) {
+export default function Photo({ img, box, eager = false, crop = false, caption = false, onBad, className = "", children }: Props) {
   const [state, setState] = useState<State>(img ? "wait" : "bad");
-  const check = (el: HTMLImageElement) => setState(el.naturalWidth >= MIN_W ? "ok" : "bad");
+  const bad = () => {
+    setState("bad");
+    onBad?.();
+  };
+  const check = (el: HTMLImageElement) => (el.naturalWidth >= MIN_W ? setState("ok") : bad());
   const ratio = img?.w && img.h ? img.w / img.h : 0;
   // 比例差不多就填滿；差很多（直式海報、長條橫幅）就完整顯示，兩邊用同一張模糊的補滿
   const fill = crop || (ratio > 0 && Math.abs(ratio / box - 1) < 0.12);
@@ -52,7 +58,7 @@ export default function Photo({ img, box, eager = false, crop = false, caption =
               if (el?.complete && state === "wait") check(el);
             }}
             onLoad={(e) => check(e.currentTarget)}
-            onError={() => setState("bad")}
+            onError={bad}
             src={img.url}
             alt={img.alt || "品牌官網活動圖"}
             loading={eager ? "eager" : "lazy"}

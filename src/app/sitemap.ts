@@ -1,5 +1,7 @@
 import type { MetadataRoute } from "next";
-import { getArticleCards, getBranches, getOffers } from "@/lib/data";
+import { taipeiToday } from "@/lib/article-dates";
+import { getArticleCards, getBranches, getDeals, getHolidays, getOffers } from "@/lib/data";
+import { zoneCards } from "@/lib/festivals";
 import { usedCategories, usedTags, type Offer } from "@/lib/offers";
 import { cityStats } from "@/lib/places";
 import { SITE_URL } from "@/lib/site";
@@ -10,7 +12,7 @@ export const revalidate = 86400;
 const touchedAt = (o: Offer) => [o.verifiedAt, o.lastSeen, o.createdAt].filter((d): d is string => Boolean(d)).sort().at(-1);
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const [OFFERS, BRANCHES, ARTICLES] = await Promise.all([getOffers(), getBranches(), getArticleCards()]);
+  const [OFFERS, BRANCHES, ARTICLES, general, holidays] = await Promise.all([getOffers(), getBranches(), getArticleCards(), getDeals(), getHolidays()]);
   const latest = OFFERS.map(touchedAt).filter((d): d is string => Boolean(d)).sort().at(-1);
   const latestOf = (list: Offer[]) => list.map(touchedAt).filter((d): d is string => Boolean(d)).sort().at(-1) ?? latest;
   const at = (d?: string) => (d ? new Date(d) : undefined);
@@ -21,6 +23,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     page("/", latest, 1),
     page("/deals", latest, 0.9),
     page("/market", latest, 0.8),
+    page("/festival", latest, 0.7),
+    ...zoneCards(general, taipeiToday(), holidays).map((c) => page(`/festival/${c.f.id}`, latest, 0.9)),
     page("/drinks", latest, 0.9),
     page("/news", ARTICLES[0]?.date ?? latest, 0.8),
     page("/party", latest, 0.7),

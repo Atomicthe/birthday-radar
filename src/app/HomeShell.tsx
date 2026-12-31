@@ -1,9 +1,11 @@
 import Link from "next/link";
-import { getArticleCards, getLastRun, getOffers, getReach } from "@/lib/data";
+import { getArticleCards, getDeals, getHolidays, getLastRun, getOffers, getReach } from "@/lib/data";
+import { zoneCards } from "@/lib/festivals";
 import { TAGS, usedTags } from "@/lib/offers";
 import { taipeiToday } from "@/lib/article-dates";
 import type { QA } from "@/lib/faq";
 import Faq from "./Faq";
+import FestivalBanner from "./FestivalBanner";
 import HomePriceAlert from "./HomePriceAlert";
 import { forTodos } from "@/lib/birthday";
 import HowTo from "./HowTo";
@@ -22,7 +24,8 @@ const fmtTime = (iso: string) =>
  * 「有壽星」（/）和「沒有壽星」（/deals）共用同一份：切換時只有中間的優惠內容會變。
  */
 export default async function HomeShell({ birthday, faq, children }: { birthday: boolean; faq: QA[]; children: React.ReactNode }) {
-  const [OFFERS, lastRun, ARTICLES, REACH] = await Promise.all([getOffers(), getLastRun(), getArticleCards(), getReach()]);
+  const [OFFERS, lastRun, ARTICLES, REACH, general, holidays] = await Promise.all([getOffers(), getLastRun(), getArticleCards(), getReach(), getDeals(), getHolidays()]);
+  const today = taipeiToday();
   const live = OFFERS.filter((o) => !o.expired);
   const thisWeek = live.filter((o) => o.createdAt && withinWeek(o.createdAt)).length;
   // 數字都從資料算，跟點進去看到的一致；0 的不顯示
@@ -47,7 +50,9 @@ export default async function HomeShell({ birthday, faq, children }: { birthday:
   return (
     <div className="space-y-8">
       {/* 有追蹤超市商品、而且真的降價才會出現 */}
-      <HomePriceAlert day={taipeiToday()} />
+      <HomePriceAlert day={today} />
+      {/* 節慶專區開著才出現（跨年、春節、連假…） */}
+      <FestivalBanner cards={zoneCards(general, today, holidays)} day={today} />
       <section className="relative space-y-3 pt-1">
         {/* 視差：捲動時食物以不同速度飄動（瀏覽器不支援就靜止；減少動態時關閉） */}
         <div aria-hidden className="pointer-events-none absolute inset-x-0 -top-6 -z-10 h-[240px] overflow-hidden">

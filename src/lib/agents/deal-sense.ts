@@ -39,7 +39,16 @@ export const endedAs = (d: Deal, list: Ended[]) =>
 const tenDays = (d: Deal) => Date.parse(d.until ?? "") - Date.parse(d.src.date) === 10 * DAY;
 
 /** 不該給客人看的：總結句、過了的一日活動、其實已經結束的。網站讀資料時也過一次，不用等下一輪 agent */
-export const isWrong = (d: Deal, ended: Ended[] | undefined, today: string) => !d.sum && Boolean(isVague(d.text) || ((d.guess || tenDays(d)) && isOneDay(d) && d.src.date < today) || endedAs(d, ended ?? []));
+export const isWrong = (d: Deal, ended: Ended[] | undefined, today: string) => !d.sum && Boolean(isVague(d.text) || isMixedUp(d) || ((d.guess || tenDays(d)) && isOneDay(d) && d.src.date < today) || endedAs(d, ended ?? []));
+
+/** 超商的優惠裡出現別家超商的名字：AI 把兩家的活動黏在一起了（2026-12-31：「全家100萬現金改成7-11福袋抽300萬投資金」） */
+const RIVAL: [RegExp, RegExp][] = [
+  [/^7-?eleven$/i, /全家便利|萊爾富|ok\s?mart|ok超商/i],
+  [/^全家/, /7-?11|7-?eleven|小七|統一超|萊爾富|ok\s?mart|ok超商/i],
+  [/^萊爾富/, /7-?11|7-?eleven|小七|統一超|全家便利|ok\s?mart|ok超商/i],
+  [/^ok/i, /7-?11|7-?eleven|小七|統一超|全家便利|萊爾富/i],
+];
+export const isMixedUp = (d: Pick<Deal, "brand" | "text">) => RIVAL.some(([own, other]) => own.test(d.brand.trim()) && other.test(d.text));
 
 type State = { deals: Deal[]; ended?: Ended[] };
 /** 每輪整理時做：記下剛結束的，拿掉總結句、過了的一日活動、其實已經結束的。回傳拿掉幾則 */

@@ -6,10 +6,12 @@ import { itemEmoji } from "@/lib/item-emoji";
 import { findItems, GROUPS, itemUrl, offPercent, priceText, type GroupKey } from "@/lib/market";
 import type { PriceBook } from "@/lib/market-client";
 import { foldSame, priceLive, type Priced } from "@/lib/my-items";
+import { subOf } from "@/lib/shelf";
 import { chip } from "../FilterParts";
 import SearchBox from "../SearchBox";
 import { Failed, Fresh, Hot, Loading, md, Name, Note, Rank, Shop, usePrices, yuan } from "./Compare";
 import { ItemButtons } from "./ItemButtons";
+import SubShelf from "./SubShelf";
 
 /** 價差排行：跟原價比（線上標的原價）、跟別家比（兩家都有的同款） */
 type By = "off" | "yuan";
@@ -89,13 +91,18 @@ export default function PriceRank({ day, start = "was" }: { day: string; /** 一
   const [by, setBy] = useState<By>("off");
   const [side, setSide] = useState<Side>("");
   const [g, setG] = useState<GroupKey | "">("");
+  const [sub, setSub] = useState("");
   const [q, setQ] = useState("");
   const [n, setN] = useState(FIRST);
   const all = useMemo(() => (!data ? [] : mode === "was" ? fromList(data, day) : fromOther(data, day)), [data, day, mode]);
-  const mine = useMemo(() => {
+  const found = useMemo(() => {
     const hit = q.trim() ? new Set(findItems(all.map((x) => x.i), q, day)) : null;
-    return all.filter((x) => (!g || x.i.c === g) && (!hit || hit.has(x.i)));
-  }, [all, g, q, day]);
+    return hit ? all.filter((x) => hit.has(x.i)) : all;
+  }, [all, q, day]);
+  const mine = useMemo(() => found.filter((x) => !g || (x.i.c === g && (!sub || subOf(x.i) === sub))), [found, g, sub]);
+  /** 小分類的數字：跟下面列出來的同一批（選了哪一家便宜也算進去） */
+  const items = useMemo(() => all.map((x) => x.i), [all]);
+  const left = useMemo(() => found.filter((x) => mode === "was" || !side || x.i.shop === side).map((x) => x.i), [found, mode, side]);
   const rows = useMemo(() => {
     const key = (x: Gap) => (by === "off" ? x.off : x.save);
     const list = mine.filter((x) => mode === "was" || !side || x.i.shop === side).sort((x, y) => key(y) - key(x) || y.save - x.save);
@@ -117,7 +124,7 @@ export default function PriceRank({ day, start = "was" }: { day: string; /** 一
           <option value="off">省最多 %</option>
           <option value="yuan">差最多元</option>
         </select>
-        <select aria-label="商品分類" value={g} onChange={(e) => pick(() => setG(e.target.value as GroupKey | ""))} className="rounded-full border border-oat-300 bg-card px-3 py-1.5 text-sm">
+        <select aria-label="商品分類" value={g} onChange={(e) => pick(() => { setG(e.target.value as GroupKey | ""); setSub(""); })} className="rounded-full border border-oat-300 bg-card px-3 py-1.5 text-sm">
           <option value="">全部分類</option>
           {(Object.keys(GROUPS) as GroupKey[]).filter((x) => x === g || all.some((p) => p.i.c === x)).map((x) => (
             <option key={x} value={x}>{GROUPS[x].emoji} {GROUPS[x].label}</option>
@@ -129,6 +136,7 @@ export default function PriceRank({ day, start = "was" }: { day: string; /** 一
           </button>
         ))}
       </div>
+      {g && <SubShelf all={items} pool={left} g={g} sub={sub} onPick={(x) => pick(() => setSub(x))} />}
       <SearchBox value={q} onChange={(x) => pick(() => setQ(x))} label="在價差排行裡找商品" placeholder="在排行裡找，例如：洗衣精、咖啡" />
       <div role="region" aria-label="價差排行" className="min-h-[26rem] space-y-2 rounded-2xl border border-accent/40 p-3">
         {failed ? <Failed retry={retry} /> : !data ? <Loading /> : !rows.length ? (
