@@ -7,6 +7,11 @@ import { CATEGORIES, periodLabel, usableIn, type Offer } from "../offers";
 import { catOf } from "../menu";
 import type { BrandNews, DrinkDeal, DrinkState } from "./drinks";
 import { findBrand } from "./drinks";
+import { isWrong } from "./deal-sense";
+import { dedupeDeals } from "../deal-dedupe";
+import { fixDates } from "../deal-dates";
+import { isAbroad } from "../drink-rules";
+import { isLive, lastDay } from "../deals";
 import type { GeminiSession } from "./gemini";
 import { menuItems, type MenuState } from "./menus";
 import { addPhotos } from "./article-photos";
@@ -81,7 +86,7 @@ type Topic = { key: string; kind: ArticleKind; score: number; angle: string; fac
 
 export function dealFact(d: DrinkDeal) {
   // guess＝系統暫定「報導日＋10 天」下架，不是活動真的期限：12/28 就這樣把只有一天的買一送一寫成「到 1/6」
-  return { 品牌: d.brand, 優惠: d.text, 方式: KIND_LABEL[d.kind], ...(d.from && { 開始: d.from }), ...(d.until && { 結束: d.guess ? "原文沒寫結束日，不要寫期限，也不要說還在進行" : d.until }), ...(d.days?.length && { 限星期: d.days.map((x) => "日一二三四五六"[x]).join("、") }), ...(d.channel !== "any" && { 通路: { store: "限門市", delivery: "限外送平台", app: "限 App／會員" }[d.channel] }), ...(d.conditions && { 條件: d.conditions }), 來源: d.src.site };
+  return { 品牌: d.brand, 優惠: d.text, 方式: KIND_LABEL[d.kind], ...(d.from && { 開始: d.from }), ...(d.until && { 結束: d.guess ? "原文沒寫結束日，不要寫期限，也不要說還在進行" : lastDay(d) }), ...(d.days?.length && { 限星期: d.days.map((x) => "日一二三四五六"[x]).join("、") }), ...(d.channel !== "any" && { 通路: { store: "限門市", delivery: "限外送平台", app: "限 App／會員" }[d.channel] }), ...(d.conditions && { 條件: d.conditions }), 來源: d.src.site };
 }
 /** 生日月 ym（YYYY-MM）的前一個月 */
 const monthBefore = (ym: string) => addDays(`${ym}-01`, -1).slice(0, 7);
@@ -127,7 +132,9 @@ export function candidates({ drinks, offers, menus, state, today, hour }: { drin
   const live = unifyGroups(offers.map((o) => normalizeOffer(o, today))).filter((o) => !o.expired);
   const written = new Map<string, Article>();
   for (const a of state.list) if (!written.has(a.topic)) written.set(a.topic, a);
-  const dealsActive = (from: string, to: string) => drinks.deals.filter((d) => (!d.from || d.from <= to) && (!d.until || d.until >= from));
+  const usable = dedupeDeals(drinks.deals.map(fixDates).filter((d) => isLive(d, today) && !isWrong(d, drinks.ended, today))) as DrinkDeal[];
+  const freshNews = (drinks.news ?? []).filter((n) => !isAbroad(n.src.title, n.brand));
+  const dealsActive = (from: string, to: string) => usable.filter((d) => (!d.from || d.from <= to) && isLive(d, from));
   const byPop = (a: DrinkDeal, b: DrinkDeal) => Number(b.kind === "bogo") - Number(a.kind === "bogo") || (drinks.brands[b.key]?.count ?? 0) - (drinks.brands[a.key]?.count ?? 0);
 
   // 固定專題：週一（當週還沒寫）
@@ -136,7 +143,7 @@ export function candidates({ drinks, offers, menus, state, today, hour }: { drin
     const end = addDays(wk, 6);
     const deals = dealsActive(today, end).sort(byPop).slice(0, 20);
     const fresh = live.filter((o) => o.createdAt && o.createdAt >= addDays(today, -7)).slice(0, 10);
-    const news = (drinks.news ?? []).filter((n) => n.at >= addDays(today, -7)).slice(0, 8);
+    const news = freshNews.filter((n) => n.at >= addDays(today, -7)).slice(0, 8);
     if (deals.length + fresh.length + news.length >= 5)
       out.push({
         key: `weekly:${wk}`,
@@ -191,7 +198,7 @@ export function candidates({ drinks, offers, menus, state, today, hour }: { drin
   }
 
   // 每日：品牌新品（3 天內）——幾家媒體報同一品牌、品牌越大，分數越高
-  const recentNews = (drinks.news ?? []).filter((n) => n.at >= addDays(today, -3));
+  const recentNews = freshNews.filter((n) => n.at >= addDays(today, -3));
   const byBrand = new Map<string, BrandNews[]>();
   for (const n of recentNews) (byBrand.get(n.brand) ?? byBrand.set(n.brand, []).get(n.brand)!).push(n);
   for (const [brand, list] of byBrand) {
@@ -199,7 +206,7 @@ export function candidates({ drinks, offers, menus, state, today, hour }: { drin
     const offer = live.find((o) => o.brand === brand || o.aliases?.includes(brand));
     const sites = new Set(list.map((n) => n.src.site)).size;
     const kw = keywordsOf(list.map((n) => n.what).join(" "));
-    const deals = key ? drinks.deals.filter((d) => d.key === key && (!d.until || d.until >= today)) : [];
+    const deals = key ? usable.filter((d) => d.key === key) : [];
     const facts = {
       品牌: brand,
       新品: list.map((n) => ({ 內容: n.what, 類型: NEWS_LABEL[n.kind], ...(n.from && { 開賣: n.from }), ...(n.until && { 到: n.until }), ...(n.price && { 價錢: n.price }), 來源: n.src.site })),
@@ -223,7 +230,7 @@ export function candidates({ drinks, offers, menus, state, today, hour }: { drin
     });
   }
   // 每日：品牌新優惠（2 天內新增；買一送一優先）
-  const newDeals = drinks.deals.filter((d) => d.at >= addDays(today, -2) && (!d.until || d.until >= today));
+  const newDeals = usable.filter((d) => d.at >= addDays(today, -2));
   const dealBrands = new Map<string, DrinkDeal[]>();
   for (const d of newDeals) (dealBrands.get(d.key) ?? dealBrands.set(d.key, []).get(d.key)!).push(d);
   for (const [key, list] of dealBrands) {

@@ -50,9 +50,21 @@ export const CHANNEL_LABEL: Record<Channel, string> = { store: "限門市", deli
 /** 今天能不能用：已經開始、還沒結束、星期幾對得上 */
 export const usableOn = (d: Pick<Deal, "from" | "until" | "days">, day: string, dow = new Date(`${day}T00:00:00Z`).getUTCDay()) =>
   (!d.from || d.from <= day) && (!d.until || d.until >= day) && (!d.days?.length || d.days.includes(dow));
-export const isLive = (d: Pick<Deal, "until">, day: string) => !d.until || d.until >= day;
+/**
+ * 最後一個真的能用的日子。「每週一、到 12/31（週四）」最後一次是 12/28，過了就等於結束
+ * （2026-12-30 的文章就這樣介紹了已經用不到的星巴克週一買一送一）。期限是系統暫定的（guess）照原樣。
+ */
+export function lastDay(d: Pick<Deal, "until" | "days" | "guess">): string | undefined {
+  if (!d.until || !d.days?.length || d.guess) return d.until;
+  for (let i = 0; i < 7; i++) {
+    const t = new Date(Date.parse(d.until) - i * 86400_000);
+    if (d.days.includes(t.getUTCDay())) return t.toISOString().slice(0, 10);
+  }
+  return d.until;
+}
+export const isLive = (d: Pick<Deal, "until" | "days" | "guess">, day: string) => !d.until || lastDay(d)! >= day;
 /** 還剩幾天（最後一天＝0）；沒寫期限的不算 */
-export const daysLeft = (d: Pick<Deal, "until" | "guess">, day: string) => (d.until && !d.guess ? Math.round((Date.parse(d.until) - Date.parse(day)) / 86400_000) : null);
+export const daysLeft = (d: Pick<Deal, "until" | "days" | "guess">, day: string) => (d.until && !d.guess ? Math.round((Date.parse(lastDay(d)!) - Date.parse(day)) / 86400_000) : null);
 
 export type DealSort = "" | "soon" | "new";
 export type DealF = { q: string; /** 可以多選；空的＝不限 */ cats: DealCat[]; kinds: DealKind[]; today: boolean; noMember: boolean; radius: number; sort: DealSort; /** 只看我標記過會員的品牌 */ mine: boolean };

@@ -34,6 +34,14 @@ export function regionalKeys(rows: readonly (readonly [string, string, string, .
   return new Set([...by].filter(([k, x]) => x.n >= 10 && x.cities.size < NATIONWIDE && Boolean(count.get(k)) && x.n >= count.get(k)! * 0.7).map(([k]) => k));
 }
 
+/**
+ * 標題寫明是國外門市的（「日本星巴克…東京烘焙工坊元旦開賣」）：台灣買不到，不當成這裡的新品。
+ * 2026-12-30 的文章就把東京限定的達摩組寫成台灣開賣。
+ */
+const ABROAD = "日本|東京|大阪|京都|福岡|沖繩|韓國|首爾|釜山|中國|港澳|香港|澳門|泰國|曼谷|新加坡|美國|海外";
+export const isAbroad = (title: string, brand: string) =>
+  !/台灣|臺灣|全台|全臺|登台|來台/.test(title) && new RegExp(`(?:${ABROAD})\\s*${brand.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i").test(title);
+
 /** 不是品牌：通路、平台、統稱 */
 const NOT_BRAND = /^(?:各大)?(?:超商|四大超商|便利商店|超市|量販店?|手搖飲?|咖啡|飲料店)$|^line|foodpanda|熊貓|uber|電商|外送平台|momo|蝦皮/i;
 export const isDrinkBrand = (name: string) => !NOT_BRAND.test(name.replace(/\s+/g, ""));

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { byUrgency, daysLeft, dealList, EMPTY_DEAL, usableOn, type Deal, type DealData } from "../src/lib/deals";
+import { byUrgency, daysLeft, dealList, EMPTY_DEAL, isLive, lastDay, usableOn, type Deal, type DealData } from "../src/lib/deals";
 import type { DealItem } from "../src/lib/agents/drinks";
 import { beforeDay, checkDeals, emptyFoodDeals, foldDeals, guardDeal, hasBirthdayToo, isFoodDealTitle, linkFood, mergeFoodDeals, reviewDeals, splitDeals, tidyFoodDeals } from "../src/lib/agents/food-deals";
 import { readFirst } from "../src/lib/agents/run";
@@ -10,6 +10,16 @@ const TODAY = "2026-12-23";
 const item = (p: Partial<DealItem>): DealItem => ({ brand: "石二鍋", cat: "hotpot", text: "套餐買一送一", kind: "bogo", from: "", until: "", days: [], channel: "any", conditions: "", ...p });
 const src = (p: Partial<Deal["src"]> = {}) => ({ title: "t", url: "https://a.tw/1", date: TODAY, site: "a.tw", ...p });
 const deal = (p: Partial<Deal>): Deal => ({ id: "1", brand: "石二鍋", key: "石二鍋", text: "套餐買一送一", kind: "bogo", channel: "any", src: src(), at: TODAY, ...p });
+
+test("限星期幾的優惠：截止日前最後一個那天過了，就算結束", () => {
+  const mon = deal({ days: [1], until: "2026-12-31" }); // 12/31 是週四，最後一個週一是 12/28
+  assert.equal(lastDay(mon), "2026-12-28");
+  assert.deepEqual([isLive(mon, "2026-12-28"), isLive(mon, "2026-12-29"), daysLeft(mon, "2026-12-28")], [true, false, 0]);
+  assert.equal(lastDay(deal({ days: [2, 4], until: "2026-12-31" })), "2026-12-31"); // 截止日當天就能用
+  assert.equal(lastDay(deal({ until: "2026-12-31" })), "2026-12-31"); // 沒限星期幾
+  assert.equal(lastDay(deal({ days: [1], until: "2026-12-31", guess: true })), "2026-12-31"); // 暫定的期限不推算
+  assert.equal(isLive(deal({ days: [1] }), "2026-12-31"), true); // 沒寫期限
+});
 
 test("標題：餐廳優惠收，社會、財經、信用卡、國外旅遊不收", () => {
   for (const t of ["肉多多買一送一！石二鍋連２天免費送湯圓", "聖誕吃爆！8大速食「大薯買1送1、比薩買大送大」", "水灣餐廳碧潭店推敬老優惠 65歲以上平日用餐享65折", "萬豪酒店鐵板燒買1送1！午間套餐假日同享優惠", "湊湊火鍋聖誕套餐67折起"]) assert.equal(isFoodDealTitle(t), true, t);

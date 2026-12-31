@@ -1,7 +1,7 @@
 // 手搖頁的規則：會員、品項＋預算、哪些算手搖、重複優惠、這一區有沒有店
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { dealNeedsMember, isDrinkBrand, isDrinkDeal, menuHits, regionalKeys, sameDealText } from "../src/lib/drink-rules";
+import { dealNeedsMember, isAbroad, isDrinkBrand, isDrinkDeal, menuHits, regionalKeys, sameDealText } from "../src/lib/drink-rules";
 import { canonDrinks, emptyDrinks, keyOf, mergeDeals, type DealItem } from "../src/lib/agents/drinks";
 import type { MenuRow } from "../src/lib/menu";
 
@@ -58,4 +58,12 @@ test("這裡沒有店：收錄完整又只在少數縣市的才說沒有，其�
   const all = ["臺北市", "新北市", "桃園市", "臺中市", "臺南市", "高雄市", "基隆市", "新竹市"];
   const rows = [...many("連鎖", 40, all), ...many("地方", 12, ["高雄市", "臺南市"]), ...many("收錄不全", 6, ["臺北市"]), ...many("不知店數", 12, ["臺北市"])];
   assert.deepEqual([...regionalKeys(rows, new Map([["連鎖", 45], ["地方", 13], ["收錄不全", 305]]))], ["地方"]);
+});
+
+test("國外門市的商品不當成台灣新品", () => {
+  assert.equal(isAbroad("日本星巴克達摩喝完咖啡才睜眼！東京烘焙工坊元旦開賣，羊年黑白馬克杯", "星巴克"), true);
+  assert.equal(isAbroad("韓國星巴克笑笑羊聯名來了！", "星巴克"), true);
+  assert.equal(isAbroad("星巴克跨年開喝紫耀抹茶！2027招財貓新品", "星巴克"), false);
+  assert.equal(isAbroad("日本星巴克同款達摩杯來了，台灣 1/5 開賣", "星巴克"), false); // 有寫台灣
+  assert.equal(isAbroad("來自日本的一蘭拉麵新口味", "一蘭拉麵"), false); // 日本品牌在台灣
 });
